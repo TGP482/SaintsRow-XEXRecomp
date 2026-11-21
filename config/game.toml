@@ -1,28 +1,111 @@
-# Placeholder. build.bat replaces it on the first build with the config xex_symbols writes for the game's XEX:
-#   out\build\release\xex_symbols.exe assets\default.xex <sdk>\xdk --library SaintsRow.dll --out config\game.toml
-# Names left at 0 become trapping stubs; find them in Ghidra, which loads the xex itself, and fill them in by hand.
+# Recompiler input for default.xex, written by xex_symbols
+
 [xex]
 path = "assets/default.xex"
+title = 0x545107D1
+entry = 0x827178B0
+xdk = 3215
 out = "generated/game"
+partitions = 64
+code_sections = [".text", "BINK"]  # every executable section
 library = "SaintsRow.dll"  # <exe>.dll, which the executable delay loads
-partitions = 128
 
-# Optional fixes, added by hand:
-# data_ranges = [[0x82150000, 0x82150040]]  # in [xex]: words in code sections that are never code, end exclusive
-#
-# [[hook]]                   # calls void FixSomething(PPCContext& ctx, uint8_t* base), defined by the game
-# at = 0x8212ABC0            # guest instruction inside a recompiled function
-# call = "FixSomething"
-# after = false              # true runs it after the instruction (not after branches or blr)
-# on_true = "ret"            # with on_true or on_false the hook returns bool: "ret" returns as the function's blr does,
-# on_false = 0x8212AC00      # an address jumps to that instruction of the same function
-# regs = ["r3", "f1"]        # optional, every register it reads or writes: only those are stored and reloaded, so
-#                            # the function stays exact for its callers; leave it out when the hook calls guest code
-#
-# [[function]]               # entry the analysis missed or ran past
-# at = 0x82123450
-# end = 0x82123520           # optional, decode no further (exclusive)
-#
-# [[switch]]                 # bctr whose table detection was wrong
-# at = 0x82123480
-# targets = [0x82123490, 0x821234A8]
+# extra entry points: XDK library functions the host does not replace, by library
+[functions]
+"0x825D1680" = "D3D::BeginVertices"         # DrawVerticesUP 825D1B30 calls it, most titles inline the copy after it
+"0x825D1B78" = "D3D::BeginIndexedVertices"  # DrawIndexedVerticesUP's core, its wrapper inlined into 82199B70
+"0x825D14A0" = "D3D::SetFVF"
+"0x825CFF98" = "D3D::SetStreamSource"
+"0x825D4218" = "D3D::ZPassReport"           # Query Issue's packet, Issue itself inlined into the title
+"0x825DAE10" = "D3D::GpuLoadConstants"      # titles' constants loaded by the GPU from memory
+"0x825E25B0" = "D3D::InitializeEngines"
+"0x825D3218" = "D3D::SubmitIndirect"
+
+# functions the host replaces or calls by name, 0 where the image has none
+[symbols]
+# the C runtime's setjmp and longjmp
+Crt_SetJmp                          = 0x8275B080
+Crt_LongJmp                         = 0x82701790
+# Direct3D 9, drawn by the host
+D3D_InterruptHandler                = 0x825D3BA0
+D3D_MakeSpace                       = 0x825D38C0
+D3DDevice_BeginTiling               = 0x825D9368
+D3DDevice_ClearF                    = 0x825D7620
+D3DDevice_CreatePixelShader         = 0x825D0FA0
+D3DDevice_CreateVertexShader        = 0x825D1280
+D3DDevice_DrawIndexedVertices       = 0x825D2478
+D3DDevice_DrawVertices              = 0x825D2070
+D3DDevice_DrawVerticesUP            = 0x825D1B30
+D3DDevice_EndTiling                 = 0x825D9778
+D3DDevice_Resolve                   = 0x825D8490
+D3DDevice_SetPredication            = 0x825D91E0
+D3DDevice_SetViewport               = 0x825CFD70
+D3DDevice_Swap                      = 0x825E54A8
+D3DQuery_GetData                    = 0x825D4748
+D3DQuery_Issue                      = 0  # inlined into the title, which calls ZPassReport 825D4218 itself
+# XAudio, mixed by the host
+XAudioCreateSourceVoice              = 0x82604E10
+XAudioCreateSubmixVoice              = 0x82604E70
+XAudioInitialize                     = 0x82604B00
+XAudioRegisterRenderCallback         = 0x82604D10
+XAudioShutDown                       = 0x82604C10
+XAudioSourceVoice_FlushPackets       = 0x826047A8
+XAudioSourceVoice_GetPacketPosition  = 0x82604908
+XAudioSourceVoice_SetPacketLoopCount = 0x826049B8
+XAudioSourceVoice_SetPacketPosition  = 0x82604960
+XAudioSourceVoice_SetPitch           = 0x82604A88
+XAudioSourceVoice_Start              = 0x82604800
+XAudioSourceVoice_SubmitPacket       = 0x82604748
+XAudioUnregisterRenderCallback       = 0x82604D90
+XAudioVoice_GetVoiceState            = 0x826046F0
+XAudioVoice_Release                  = 0x82604568
+XAudioVoice_SetEffectParam           = 0x826045D0
+XAudioVoice_SetVoiceOutput           = 0x82604640
+XAudioVoice_SetVoiceOutputVolume     = 0x82604698
+XAudioVoice_SetVolume                = 0x82604A10
+XAudioVoice_Stop                     = 0x82604848
+
+[data]
+
+# jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)
+[[switch]]
+at = 0x821E5298  # halfword copy tail, the table after the bctr; index 0 to 4 as the bctr at 821E5260
+targets = [0x821E52B0, 0x821E52B8, 0x821E52E0, 0x821E52FC, 0x821E5318]
+
+[[switch]]
+at = 0x82334270  # index checked <= 7 at 82334254 after a reload
+targets = [0x82334294, 0x82334394, 0x823343D0, 0x82334548, 0x82334574, 0x823342C4, 0x823345B4, 0x823345D0]
+
+[[switch]]
+at = 0x82392470  # index checked <= 8 at 82392454 after a reload
+targets = [0x82392498, 0x823924A0, 0x82392498, 0x823924A0, 0x823924A0, 0x823924A0, 0x82392498, 0x82392498, 0x82392498]
+
+[[switch]]
+at = 0x82394C24  # index checked <= 22 at 82394C08 after a reload
+targets = [0x82394C84, 0x82395D28, 0x82395D28, 0x82395D28, 0x82395D28, 0x82395D28, 0x82394CC4, 0x82394FF4, 0x82394D40,
+           0x82395070, 0x82394DBC, 0x823950EC, 0x823952AC, 0x82395328, 0x82394E8C, 0x823951CC, 0x823953A4, 0x82395420,
+           0x82394F68, 0x8239549C, 0x823954D4, 0x8239550C, 0x82395544]
+
+[[switch]]
+at = 0x823955C0  # index checked <= 22 at 823955A4 after a reload
+targets = [0x82395620, 0x82395D28, 0x82395D28, 0x82395D28, 0x82395D28, 0x82395D28, 0x82395660, 0x8239585C, 0x82395698,
+           0x82395894, 0x823956D0, 0x823958CC, 0x823959F4, 0x82395B14, 0x82395754, 0x82395960, 0x82395A84, 0x82395BA4,
+           0x823957D8, 0x82395C34, 0x82395C88, 0x82395CC0, 0x82395CF8]
+
+[[switch]]
+at = 0x82460C30  # index checked <= 125 at 82460C14, a call's result
+targets = [0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E44, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E44, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E44, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E2C, 0x82460E34, 0x82460E64, 0x82460E2C, 0x82460E34, 0x82460E3C, 0x82460E64,
+           0x82460E2C, 0x82460E34, 0x82460E3C, 0x82460E4C, 0x82460E54, 0x82460E5C, 0x82460E44, 0x82460E4C, 0x82460E54,
+           0x82460E5C, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64,
+           0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64, 0x82460E64]
+

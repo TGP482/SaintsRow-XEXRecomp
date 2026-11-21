@@ -29,6 +29,7 @@ Crt_LongJmp                         = 0x82701790
 # Direct3D 9, drawn by the host
 D3D_InterruptHandler                = 0x825D3BA0
 D3D_MakeSpace                       = 0x825D38C0
+D3DDevice_BeginCommandBuffer        = 0x825D9C40
 D3DDevice_BeginTiling               = 0x825D9368
 D3DDevice_ClearF                    = 0x825D7620
 D3DDevice_CreatePixelShader         = 0x825D0FA0
@@ -38,6 +39,7 @@ D3DDevice_DrawVertices              = 0x825D2070
 D3DDevice_DrawVerticesUP            = 0x825D1B30
 D3DDevice_EndTiling                 = 0x825D9778
 D3DDevice_Resolve                   = 0x825D8490
+D3DDevice_RunCommandBuffer          = 0x825DA380
 D3DDevice_SetPredication            = 0x825D91E0
 D3DDevice_SetViewport               = 0x825CFD70
 D3DDevice_Swap                      = 0x825E54A8

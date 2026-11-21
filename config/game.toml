@@ -12,7 +12,6 @@ library = "SaintsRow.dll"  # <exe>.dll, which the executable delay loads
 
 # extra entry points: XDK library functions the host does not replace, by library
 [functions]
-"0x825D1680" = "D3D::BeginVertices"         # DrawVerticesUP 825D1B30 calls it, most titles inline the copy after it
 "0x825D1B78" = "D3D::BeginIndexedVertices"  # DrawIndexedVerticesUP's core, its wrapper inlined into 82199B70
 "0x825D14A0" = "D3D::SetFVF"
 "0x825CFF98" = "D3D::SetStreamSource"
@@ -30,6 +29,7 @@ Crt_LongJmp                         = 0x82701790
 D3D_InterruptHandler                = 0x825D3BA0
 D3D_MakeSpace                       = 0x825D38C0
 D3DDevice_BeginCommandBuffer        = 0x825D9C40
+D3DDevice_BeginVertices             = 0x825D1680  # the title writes the vertices and ends it inline
 D3DDevice_BeginTiling               = 0x825D9368
 D3DDevice_ClearF                    = 0x825D7620
 D3DDevice_CreatePixelShader         = 0x825D0FA0

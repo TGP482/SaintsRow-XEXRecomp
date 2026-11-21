@@ -46,6 +46,7 @@ D3DQuery_Issue                      = 0  # inlined into the title, which calls Z
 # XAudio, mixed by the host
 XAudioCreateSourceVoice              = 0x82604E10
 XAudioCreateSubmixVoice              = 0x82604E70
+XAudioCreateSubmixVoiceInner         = 0x8260F990  # 82105FE8 inlines the wrapper
 XAudioInitialize                     = 0x82604B00
 XAudioRegisterRenderCallback         = 0x82604D10
 XAudioShutDown                       = 0x82604C10
@@ -57,6 +58,7 @@ XAudioSourceVoice_SetPitch           = 0x82604A88
 XAudioSourceVoice_Start              = 0x82604800
 XAudioSourceVoice_SubmitPacket       = 0x82604748
 XAudioUnregisterRenderCallback       = 0x82604D90
+XAudioVoice_AddRef                   = 0x82604500
 XAudioVoice_GetVoiceState            = 0x826046F0
 XAudioVoice_Release                  = 0x82604568
 XAudioVoice_SetEffectParam           = 0x826045D0

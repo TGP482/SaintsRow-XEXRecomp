@@ -19,5 +19,11 @@ const app::GameInfo app::kGame = {
     .ui = nullptr,
     .pad = nullptr,
     .rumble = nullptr,
-    .compiler_colours = {},
+    // the main menu: its panel, the logo's silver, unselected rows, the gold highlight and its black label
+    .compiler_colours = {.background = 0xFF100B09,
+                         .text = 0xFFCECECE,
+                         .dim = 0xFF5C5A59,
+                         .bar_empty = 0xFF342A0F,
+                         .bar_full = 0xFF9C7D2C,
+                         .lit_text = 0xFF000000},
 };

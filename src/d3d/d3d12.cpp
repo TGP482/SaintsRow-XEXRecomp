@@ -2981,6 +2981,13 @@ void D3D12Backend::ShowFrame(const xenos::TextureFetch& t) {
     cl_->ClearRenderTargetView(rh, black, 0, nullptr);
     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
     auto resolved = resolved_.find(ResolvedKey(t.base, 0));
+    // diag
+    static auto diag_at = std::chrono::steady_clock::now();
+    if (std::chrono::steady_clock::now() - diag_at >= std::chrono::seconds(1)) {
+        diag_at = std::chrono::steady_clock::now();
+        LOGR("diag present: front %08X format %u %ux%u from a resolve %d", t.base, uint32_t(t.format), t.width,
+             t.height, resolved != resolved_.end());
+    }
     if (resolved != resolved_.end()) {
         Resolved& r = resolved->second;
         BlitToSwap(r.res.Get(), r.state, r.format, ComponentMapping(t), uint32_t(std::ceil(r.width * r.scale)),
@@ -3038,7 +3045,7 @@ void D3D12Backend::Present(const uint32_t front[6]) {
             skipped_draws_ = 0;
         }
     }
-    if (diag::Perf()) LogPerf();
+    LogPerf();  // diag
     if (float scale = app::RenderScale(guest_h_); scale != scale_) {
         Submit(true);
         DropTargets();

@@ -16,7 +16,6 @@ library = "SaintsRow.dll"  # <exe>.dll, which the executable delay loads
 "0x825D14A0" = "D3D::SetFVF"
 "0x825CFF98" = "D3D::SetStreamSource"
 "0x825D4218" = "D3D::ZPassReport"           # Query Issue's packet, Issue itself inlined into the title
-"0x825DAE10" = "D3D::GpuLoadConstants"      # titles' constants loaded by the GPU from memory
 "0x825E25B0" = "D3D::InitializeEngines"
 "0x825D3218" = "D3D::SubmitIndirect"
 
@@ -38,6 +37,7 @@ D3DDevice_DrawIndexedVertices       = 0x825D2478
 D3DDevice_DrawVertices              = 0x825D2070
 D3DDevice_DrawVerticesUP            = 0x825D1B30
 D3DDevice_EndTiling                 = 0x825D9778
+D3DDevice_GpuLoadShaderConstantF4   = 0x825DAE10  # skinning bones loaded by the GPU from memory
 D3DDevice_Resolve                   = 0x825D8490
 D3DDevice_RunCommandBuffer          = 0x825DA380
 D3DDevice_SetPredication            = 0x825D91E0

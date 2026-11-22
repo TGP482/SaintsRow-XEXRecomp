@@ -155,7 +155,10 @@ const std::vector<Row>& InputRows() {
                                 {Kind::Value, kInvertX, "INVERT X-AXIS"},
                                 {Kind::Value, kInvertY, "INVERT Y-AXIS"},
                                 {Kind::Heading, -1, "ON FOOT"}};
-        for (int i = 0; i < keys::kActionCount; i++) out.push_back({Kind::Bind, i, keys::Label(i)});
+        for (int i = 0; i < keys::kActionCount; i++) {
+            if (i == keys::kFirstVehicleAction) out.push_back({Kind::Heading, -1, "VEHICLE"});
+            out.push_back({Kind::Bind, i, keys::Label(i)});
+        }
         return out;
     }();
     return rows;
@@ -508,7 +511,9 @@ void PollCapture() {
 
 void DrawBind(const Row& r) {
     int cleared = -1;
+    ImGui::PushID(r.id);  // labels repeat across the sections
     int box = BindRow(r.label, KeyBoxes(r.id), g_capture == r.id ? g_capture_slot : -1, cleared);
+    ImGui::PopID();
     // a Delete that answered a capture is no clear
     if (!CaptureSettled()) return;
     if (box >= 0) {

@@ -55,6 +55,25 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"next_song", "NEXT SONG", VK_OEM_PERIOD, 0, Target::Button, input::kDpadRight},
     {"map", "MAP", 'M', 0, Target::Button, input::kBack},
     {"pause", "PAUSE", VK_ESCAPE, 0, Target::Button, input::kStart},
+    {"vehicle_accelerate", "ACCELERATE", 'W', 0, Target::Button, input::kA},
+    {"vehicle_reverse", "BRAKE / REVERSE", 'S', 0, Target::Button, input::kX},
+    {"vehicle_steer_left", "STEER LEFT", 'A', 0, Target::MoveLeft, 0},
+    {"vehicle_steer_right", "STEER RIGHT", 'D', 0, Target::MoveRight, 0},
+    {"vehicle_handbrake", "HANDBRAKE", VK_SPACE, 0, Target::LeftTrigger, 0},
+    {"vehicle_fire", "FIRE", VK_LBUTTON, 0, Target::RightTrigger, 0},
+    {"vehicle_exit", "EXIT VEHICLE", 'E', 'F', Target::Button, input::kY},
+    {"vehicle_weapon_select", "WEAPON SELECT", 'Q', 0, Target::Button, input::kB},
+    {"vehicle_look_left", "LOOK LEFT", 'Z', 0, Target::Button, input::kLeftShoulder},
+    {"vehicle_look_right", "LOOK RIGHT", 'C', 0, Target::Button, input::kRightShoulder},
+    {"vehicle_look_behind", "LOOK BEHIND", 'V', 0, Target::Button, input::kLeftShoulder | input::kRightShoulder},
+    {"vehicle_horn", "HORN / HYDRAULICS", 'H', 0, Target::Button, input::kLeftThumb},
+    {"vehicle_nitrous", "NITROUS / HYDRAULIC JUMP", VK_SHIFT, 0, Target::Button, input::kRightThumb},
+    {"vehicle_homies", "RECRUIT / DISMISS HOMIES", 'G', 0, Target::Button, input::kDpadUp},
+    {"vehicle_cancel_activity", "CANCEL ACTIVITY", 'X', 0, Target::Button, input::kDpadDown},
+    {"vehicle_previous_station", "PREVIOUS STATION", VK_OEM_COMMA, 0, Target::Button, input::kDpadLeft},
+    {"vehicle_next_station", "NEXT STATION", VK_OEM_PERIOD, 0, Target::Button, input::kDpadRight},
+    {"vehicle_map", "MAP", 'M', 0, Target::Button, input::kBack},
+    {"vehicle_pause", "PAUSE", VK_ESCAPE, 0, Target::Button, input::kStart},
 };
 
 // keys that always press the same control, for the game's menus
@@ -179,7 +198,11 @@ void Merge(input::Pad& pad) {
     int x = 0;
     int y = 0;
     bool walk = false;
-    for (int i = 0; i < kActionCount; i++) {
+    // menus and films take the on foot keys
+    bool vehicle = play && !OnFoot();
+    int first = vehicle ? kFirstVehicleAction : 0;
+    int last = vehicle ? kActionCount : kFirstVehicleAction;
+    for (int i = first; i < last; i++) {
         if (!Held(i, play)) continue;
         switch (kActions[i].target) {
             case Target::Button: pad.buttons |= kActions[i].button; break;

@@ -9,11 +9,15 @@ struct Pad;
 
 namespace sr::keys {
 
-// the console layout on foot, in panel order
+// the console layout on foot, then in a vehicle, in panel order
 enum Action : int {
     kMoveForward, kMoveBack, kMoveLeft, kMoveRight, kWalk, kSprint, kJump, kCrouch, kFire, kLeftPunch, kKick, kReload,
-    kAction, kWeaponSelect, kZoom, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause, kActionCount
+    kAction, kWeaponSelect, kZoom, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause,
+    kAccelerate, kReverse, kSteerLeft, kSteerRight, kHandbrake, kVehicleFire, kExitVehicle, kVehicleWeaponSelect,
+    kLookLeft, kLookRight, kLookBehind, kHorn, kNitrous, kVehicleHomies, kVehicleCancelActivity, kPreviousStation,
+    kNextStation, kVehicleMap, kVehiclePause, kActionCount
 };
+constexpr int kFirstVehicleAction = kAccelerate;
 
 const char* Label(int action);
 uint8_t Key(int action, int slot);  // 0 for none

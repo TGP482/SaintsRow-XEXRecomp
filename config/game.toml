@@ -76,6 +76,7 @@ XAudioVoice_Stop                     = 0x82604848
 # the follow camera (src/common/mouse.cpp)
 Camera_Yaw                           = 0x8210CFE0  # f1 the frame's yaw from the turn rates the input wrote (8216C418)
 Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Camera +0x160, within the pitch limits
+Camera_OnFootInput                   = 0x8216C418  # the stick turn rates on foot; vehicles use the handlers at 827D7AD8
 
 [data]
 Camera = 0x827D9778  # the follow camera every input mode turns, on foot and in vehicles

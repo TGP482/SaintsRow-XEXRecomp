@@ -29,6 +29,7 @@ constexpr uint64_t kPlayTimeoutMs = 250;  // the camera stops running in menus a
 constexpr double kRadiansPerCount = 0.05 * std::numbers::pi / 180.0;  // at sensitivity 1
 
 std::atomic<uint64_t> g_play_ms{0};
+std::atomic<uint64_t> g_on_foot_ms{0};
 std::atomic<int64_t> g_dx{0};
 std::atomic<int64_t> g_dy{0};
 std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
@@ -97,6 +98,8 @@ namespace sr {
 
 bool InPlay() { return NowMs() - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
 
+bool OnFoot() { return NowMs() - g_on_foot_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
+
 int TakeWheel() {
     int delta = g_wheel.load();
     int notches = delta / WHEEL_DELTA;
@@ -139,6 +142,12 @@ bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Camera_Yaw));
 PPC_EXTERN_FUNC(GUEST_ORIG(Camera_Pitch));
+PPC_EXTERN_FUNC(GUEST_ORIG(Camera_OnFootInput));
+
+PPC_FUNC(GUEST(Camera_OnFootInput)) {
+    g_on_foot_ms.store(NowMs(), std::memory_order_relaxed);
+    GUEST_ORIG(Camera_OnFootInput)(ctx, base);
+}
 
 // the frame's yaw turns on by the mouse's, the camera keeps it as its own
 PPC_FUNC(GUEST(Camera_Yaw)) {

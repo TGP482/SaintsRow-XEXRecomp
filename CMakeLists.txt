@@ -1,7 +1,7 @@
 # Saints Row (Xbox 360), statically recompiled
 
 cmake_minimum_required(VERSION 3.25)
-project(saintsrow LANGUAGES C CXX)
+project(saintsrow LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,3 +38,16 @@ if(NOT GAME_PARTITIONS)
 endif()
 
 add_xex_image(SaintsRow default.xex game.toml ${GAME_PARTITIONS} game)
+
+# build_info.h for the version resource, rewritten only when the commit changes
+find_package(Git QUIET)
+set(BUILD_INFO ${CMAKE_CURRENT_BINARY_DIR}/build_info.h)
+add_custom_target(build_info
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${BUILD_INFO} -DGIT=${GIT_EXECUTABLE}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/build_info.cmake
+    BYPRODUCTS ${BUILD_INFO}
+    VERBATIM)
+set_source_files_properties(src/common/version.rc PROPERTIES
+    INCLUDE_DIRECTORIES ${CMAKE_CURRENT_BINARY_DIR} OBJECT_DEPENDS ${BUILD_INFO})
+target_sources(SaintsRow PRIVATE src/common/version.rc)
+add_dependencies(SaintsRow build_info)

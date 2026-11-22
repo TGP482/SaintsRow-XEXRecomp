@@ -77,6 +77,8 @@ XAudioVoice_Stop                     = 0x82604848
 Frame_DrawOverlays                   = 0x82200700  # debug overlays, last the frame rate while ShowFps is set
 # the frame limiter (src/common/frame_limit.cpp)
 Frame_Limit                          = 0x8262FFE0  # (quantize, quantum, fixed step) waits out FrameTimeMin, measures the frame
+# PC prompts (src/common/prompts.cpp)
+Text_ButtonTag                       = 0x8251D0C0  # (text in out, icon out) a "<btn name>" tag, for draw, measure, wrap
 # TOGGLE HUD (src/common/hud.cpp)
 Hud_Draw                             = 0x822E1508  # each frame from Frame_DrawOverlays, every element while HudShown
 # the main menu watermark (src/common/watermark.cpp)
@@ -108,6 +110,7 @@ Camera_OnFootInput                   = 0x8216C418  # the stick turn rates on foo
 Input_ActionAxis                     = 0x8216F128  # (action) f1 its axis through the control scheme, look 6/7, vehicle 20/21
 
 [data]
+ControlScheme = 0x829CC818  # the active control scheme's actions, {button, second button, input, name} each
 HudShown = 0x827AEDF2  # u8, the show_hud console toggle the game sets for films and menus
 MenuList = 0x8370DDC4  # the list the current menu fills
 YesText = 0x827AC264  # UTF-16 pointer, CONTROL_YES

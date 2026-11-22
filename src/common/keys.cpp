@@ -353,6 +353,27 @@ void Merge(input::Pad& pad) {
     was_kbm = g_kbm;
 }
 
+std::string ControlKeys(Control control, uint16_t button) {
+    if (control == Control::RightStick) return "MOUSE";
+    bool vehicle = InPlay() && !OnFoot();
+    int first = vehicle ? kFirstVehicleAction : 0;
+    int last = vehicle ? kFirstGeneralAction : kFirstVehicleAction;
+    std::string keys;
+    for (int i = first; i < last; i++) {
+        Target t = kActions[i].target;
+        bool move = t == Target::MoveUp || t == Target::MoveDown || t == Target::MoveLeft || t == Target::MoveRight;
+        bool match = (control == Control::LeftStick && move) ||
+                     (control == Control::LeftTrigger && t == Target::LeftTrigger) ||
+                     (control == Control::RightTrigger && t == Target::RightTrigger) ||
+                     (control == Control::Button && t == Target::Button && kActions[i].button == button);
+        if (!match || !Key(i, 0)) continue;
+        std::string name = KeyLabel(Key(i, 0));
+        if (control != Control::LeftStick) return name;
+        keys += keys.empty() ? name : "/" + name;
+    }
+    return keys;
+}
+
 bool KbmActive() { return g_kbm; }
 
 bool HudHidden() { return g_hud_hidden; }

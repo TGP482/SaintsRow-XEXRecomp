@@ -33,6 +33,13 @@ std::string KeyName(uint8_t vk);   // as the settings file names it, "" for none
 std::string KeyLabel(uint8_t vk);  // as the player's layout prints it
 uint8_t PressedKey();  // a bindable key or mouse button held now, 0 for none
 
+// the pad controls a prompt names
+enum class Control : uint8_t { Button, LeftTrigger, RightTrigger, LeftStick, RightStick };
+
+// the key or keys that press a control now, as prompts print them: on foot or in a vehicle as the player is;
+// "" when nothing is bound to it
+std::string ControlKeys(Control control, uint16_t button);
+
 // the held keys onto the keyboard port's pad, while the game window has the keyboard
 void Merge(input::Pad& pad);
 

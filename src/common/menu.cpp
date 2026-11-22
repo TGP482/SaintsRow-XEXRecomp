@@ -122,6 +122,7 @@ enum RowId {
     kMaxFps,
     kColourBlind,
     kMsaa,
+    kSmaa,
     kAniso,
     kPauseOnFocusLoss,
     kLanguage,
@@ -147,6 +148,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kColourBlind, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kMsaa, "MSAA"},
+    {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
@@ -341,6 +343,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kMsaa:
             std::snprintf(text, sizeof(text), "%s", kMsaaNames[StepTable(kMsaaValues, s.msaa, step)]);
             break;
+        case kSmaa:
+            Flip(Get().smaa, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().smaa));
+            break;
         case kAniso:
             std::snprintf(text, sizeof(text), "%s", kAnisoNames[StepTable(kAnisoValues, s.aniso, step)]);
             break;
@@ -417,6 +423,7 @@ void RestoreDefaults(int page) {
     s.vsync = def.vsync;
     Get().hdr_output = Settings{}.hdr_output;
     Get().colour_blind = Settings{}.colour_blind;
+    Get().smaa = Settings{}.smaa;
     s.fps_cap = def.fps_cap;
     s.msaa = def.msaa;
     s.aniso = def.aniso;

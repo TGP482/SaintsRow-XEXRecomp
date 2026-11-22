@@ -104,6 +104,8 @@ IntroSecondMovie_return              = 0x822828CC  # 822827B0 starts logo_voliti
 Camera_Yaw                           = 0x8210CFE0  # f1 the frame's yaw from the turn rates the input wrote (8216C418)
 Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Camera +0x160, within the pitch limits
 Camera_OnFootInput                   = 0x8216C418  # the stick turn rates on foot; vehicles use the handlers at 827D7AD8
+# the controller's look (src/common/pad_look.cpp)
+Input_ActionAxis                     = 0x8216F128  # (action) f1 its axis through the control scheme, look 6/7, vehicle 20/21
 
 [data]
 HudShown = 0x827AEDF2  # u8, the show_hud console toggle the game sets for films and menus
@@ -116,6 +118,7 @@ UiScaleX = 0x82FFB4E8  # float, the menus' scale for the output width
 UiScaleY = 0x82FFB4EC  # float, and for its height
 FrameTimeMin = 0x827AA6D8  # float seconds, the limiter's floor
 ShowFps = 0x829E1237  # u8, the show_fps console toggle Frame_DrawOverlays reads
+PadInvert = 0x829B83F2  # u8, the controls options: 0x40 invert rotation, 0x20 invert y
 Camera = 0x827D9778  # the follow camera every input mode turns, on foot and in vehicles
 
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)

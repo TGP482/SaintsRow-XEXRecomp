@@ -2,6 +2,8 @@
 #pragma once
 #include <string>
 
+#include "common/gyro.h"
+
 namespace sr {
 
 struct Settings {
@@ -15,6 +17,9 @@ struct Settings {
     float mouse_sensitivity_y = 1.0f;
     bool invert_mouse_x = false;
     bool invert_mouse_y = false;
+    float pad_sensitivity_x = 1.0f;  // the right stick's look, on foot and in vehicles
+    float pad_sensitivity_y = 1.0f;
+    gyro::Settings gyro;  // the controller's gyro turns the view, beside the right stick
 };
 
 Settings& Get();

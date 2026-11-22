@@ -26,6 +26,7 @@
 
 #include "app/app.h"
 #include "audio/xaudio2.h"
+#include "common/gyro.h"
 #include "common/keys.h"
 #include "common/monitor.h"
 #include "common/mouse.h"
@@ -136,6 +137,15 @@ enum RowId {
     kSensitivityY,
     kInvertX,
     kInvertY,
+    kPadSensitivityX,
+    kPadSensitivityY,
+    kGyroAiming,
+    kGyroSensitivity,
+    kGyroAxis,
+    kGyroButton,
+    kGyroButtonMode,
+    kGyroRecenter,
+    kGyroCalibrate,
 };
 
 constexpr Row kSettingsRows[] = {
@@ -183,9 +193,24 @@ const std::vector<Row>& InputRows() {
     return rows;
 }
 
-const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD"};
+constexpr Row kControllerRows[] = {
+    {Kind::Heading, -1, "GENERAL"},
+    {Kind::Value, kPadSensitivityX, "HORIZONTAL SENSITIVITY"},
+    {Kind::Value, kPadSensitivityY, "VERTICAL SENSITIVITY"},
+    {Kind::Heading, -1, "GYRO"},
+    {Kind::Value, kGyroAiming, "GYRO AIMING"},
+    {Kind::Value, kGyroSensitivity, "GYRO SENSITIVITY"},
+    {Kind::Value, kGyroAxis, "GYRO AXIS"},
+    {Kind::Value, kGyroButton, "GYRO BUTTON"},
+    {Kind::Value, kGyroButtonMode, "GYRO BUTTON MODE"},
+    {Kind::Value, kGyroRecenter, "RECENTER BUTTON"},
+    {Kind::Value, kGyroCalibrate, "CALIBRATE GYRO"},
+};
+
+const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER"};
 constexpr int kSettingsPage = 0;
 constexpr int kKeyboardPage = 1;
+constexpr int kControllerPage = 2;
 
 bool DisplayRow(int id) { return id == kMonitor || id == kDisplayMode || id == kResolution; }
 
@@ -296,6 +321,37 @@ void StepMonitor(int step, app::Settings& s, char (&text)[64]) {
     std::snprintf(text, sizeof(text), format, d.number, d.desktop.width, d.desktop.height);
 }
 
+template <size_t N>
+void StepName(uint32_t& value, const char* const (&names)[N], int step, char (&text)[64]) {
+    value = uint32_t(StepIndex(int(std::min<size_t>(value, N - 1)), step, int(N)));
+    std::snprintf(text, sizeof(text), "%s", names[value]);
+}
+
+void StepGyroRow(int id, int step, char (&text)[64]) {
+    gyro::Settings& g = Get().gyro;
+    switch (id) {
+        case kGyroAiming:
+            Flip(g.enabled, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(g.enabled));
+            break;
+        case kGyroSensitivity: {
+            // 0.1 to 5.0 in steps of 0.1
+            int tenths = StepRange(int(std::lround(g.sensitivity * 10.0f)), 1, 50, 1, step);
+            if (step) g.sensitivity = float(tenths) / 10.0f;
+            std::snprintf(text, sizeof(text), "%.1f", float(tenths) / 10.0f);
+            break;
+        }
+        case kGyroAxis: StepName(g.axis, gyro::kAxisNames, step, text); break;
+        case kGyroButton: StepName(g.button, gyro::kButtonNames, step, text); break;
+        case kGyroButtonMode: StepName(g.button_mode, gyro::kButtonModeNames, step, text); break;
+        case kGyroRecenter: StepName(g.recenter_button, gyro::kButtonNames, step, text); break;
+        case kGyroCalibrate:
+            if (step) gyro::StartCalibration();
+            std::snprintf(text, sizeof(text), "%s", gyro::Calibrating() ? "KEEP STILL" : "START");
+            break;
+    }
+}
+
 void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
     switch (id) {
         case kMonitor:
@@ -403,6 +459,21 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().invert_mouse_y, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().invert_mouse_y));
             break;
+        case kPadSensitivityX:
+            StepSensitivity(Get().pad_sensitivity_x, step, text);
+            break;
+        case kPadSensitivityY:
+            StepSensitivity(Get().pad_sensitivity_y, step, text);
+            break;
+        case kGyroAiming:
+        case kGyroSensitivity:
+        case kGyroAxis:
+        case kGyroButton:
+        case kGyroButtonMode:
+        case kGyroRecenter:
+        case kGyroCalibrate:
+            StepGyroRow(id, step, text);
+            break;
     }
 }
 
@@ -420,9 +491,20 @@ std::string RowText(int id, int step, app::Settings& s = app::Get()) {
 }
 
 void RestoreDefaults(int page) {
+    const Settings defaults;
     if (page == kKeyboardPage) {
-        Get() = Settings{};
+        Get().mouse_sensitivity_x = defaults.mouse_sensitivity_x;
+        Get().mouse_sensitivity_y = defaults.mouse_sensitivity_y;
+        Get().invert_mouse_x = defaults.invert_mouse_x;
+        Get().invert_mouse_y = defaults.invert_mouse_y;
         keys::ResetBinds();
+        Changed(false);
+        return;
+    }
+    if (page == kControllerPage) {
+        Get().pad_sensitivity_x = defaults.pad_sensitivity_x;
+        Get().pad_sensitivity_y = defaults.pad_sensitivity_y;
+        Get().gyro = defaults.gyro;
         Changed(false);
         return;
     }
@@ -516,6 +598,7 @@ int OptionRow(const char* label, const char* value) {
 std::span<const Row> PageRows(int page) {
     if (page == kSettingsPage) return kSettingsRows;
     if (page == kKeyboardPage) return InputRows();
+    if (page == kControllerPage) return kControllerRows;
     return {};
 }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include <toml++/toml.hpp>
 
@@ -40,6 +41,15 @@ void LoadSettings(const void* table) {
     s.mouse_sensitivity_y = LoadSensitivity(t, "mouse_sensitivity_y", s.mouse_sensitivity_y);
     s.invert_mouse_x = t["invert_mouse_x"].value_or(s.invert_mouse_x);
     s.invert_mouse_y = t["invert_mouse_y"].value_or(s.invert_mouse_y);
+    s.pad_sensitivity_x = LoadSensitivity(t, "pad_sensitivity_x", s.pad_sensitivity_x);
+    s.pad_sensitivity_y = LoadSensitivity(t, "pad_sensitivity_y", s.pad_sensitivity_y);
+    uint32_t last_button = uint32_t(std::size(gyro::kButtonNames) - 1);
+    s.gyro.enabled = t["gyro_aiming"].value_or(s.gyro.enabled);
+    s.gyro.sensitivity = std::clamp(t["gyro_sensitivity"].value_or(s.gyro.sensitivity), 0.1f, 5.0f);
+    s.gyro.axis = std::min(t["gyro_axis"].value_or(s.gyro.axis), uint32_t(gyro::kWorld));
+    s.gyro.button = std::min(t["gyro_button"].value_or(s.gyro.button), last_button);
+    s.gyro.button_mode = std::min(t["gyro_button_mode"].value_or(s.gyro.button_mode), uint32_t(gyro::kToggle));
+    s.gyro.recenter_button = std::min(t["gyro_recenter_button"].value_or(s.gyro.recenter_button), last_button);
     keys::Load(table);
 }
 
@@ -56,6 +66,14 @@ void SaveSettings(void* table) {
     t.insert_or_assign("mouse_sensitivity_y", Rounded(s.mouse_sensitivity_y));
     t.insert_or_assign("invert_mouse_x", s.invert_mouse_x);
     t.insert_or_assign("invert_mouse_y", s.invert_mouse_y);
+    t.insert_or_assign("pad_sensitivity_x", Rounded(s.pad_sensitivity_x));
+    t.insert_or_assign("pad_sensitivity_y", Rounded(s.pad_sensitivity_y));
+    t.insert_or_assign("gyro_aiming", s.gyro.enabled);
+    t.insert_or_assign("gyro_sensitivity", Rounded(s.gyro.sensitivity));
+    t.insert_or_assign("gyro_axis", int64_t(s.gyro.axis));
+    t.insert_or_assign("gyro_button", int64_t(s.gyro.button));
+    t.insert_or_assign("gyro_button_mode", int64_t(s.gyro.button_mode));
+    t.insert_or_assign("gyro_recenter_button", int64_t(s.gyro.recenter_button));
     keys::Save(table);
 }
 

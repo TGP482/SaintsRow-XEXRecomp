@@ -16,6 +16,7 @@
 #include "app/app.h"
 #include "common/keys.h"
 #include "common/menu.h"
+#include "common/pad_look.h"
 #include "common/settings.h"
 #include "xdk/hle.h"
 
@@ -34,6 +35,7 @@ std::atomic<uint64_t> g_on_foot_ms{0};
 std::atomic<int64_t> g_dx{0};
 std::atomic<int64_t> g_dy{0};
 std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
+sr::GyroLook g_gyro;  // guest thread, taken by Camera_Yaw for Camera_Pitch after it
 bool g_captured = false;  // window thread
 
 uint64_t NowMs() {
@@ -155,13 +157,15 @@ PPC_FUNC(GUEST(Camera_OnFootInput)) {
 PPC_FUNC(GUEST(Camera_Yaw)) {
     g_play_ms.store(NowMs(), std::memory_order_relaxed);
     GUEST_ORIG(Camera_Yaw)(ctx, base);
-    ctx.f[1] += TakeYaw();
+    g_gyro = sr::TakeGyroLook();
+    ctx.f[1] += TakeYaw() + g_gyro.yaw;
 }
 
-// before the pitch limits apply
+// before the pitch limits apply; the gyro's recenter levels the view
 PPC_FUNC(GUEST(Camera_Pitch)) {
     uint32_t at = SYM_Camera + kCameraPitch;
-    float pitch = GF(at) + float(TakePitch());
+    float pitch = g_gyro.recenter ? 0.0f : GF(at) + float(TakePitch() + g_gyro.pitch);
+    g_gyro = {};
     uint32_t raw;
     std::memcpy(&raw, &pitch, 4);
     kernel::W32(at, raw);

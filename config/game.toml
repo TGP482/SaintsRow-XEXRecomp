@@ -85,6 +85,15 @@ Draw_SetColour                       = 0x8263E7D8  # (r, g, b, a) for the 2D dra
 Screen_Size                          = 0x8263D818  # the 2D target's {width, height}
 Screen_SafeX                         = 0x8263DEB8  # the side margin in pixels
 Screen_SafeY                         = 0x8263DFB0  # the top and bottom margin in pixels
+# Exit to Desktop on the main menu (src/common/exit_menu.cpp)
+Menu_AddItem                         = 0x8228BAB0  # (text, widget, select, id, enabled, flag) onto MenuList
+Menu_SetSelection                    = 0x8228BE98  # (item) selects it, the main menu build's last list call
+MainMenuSelection_return             = 0x82286184  # 822852B0, the main menu build
+Menu_PlaySound                       = 0x82287FC0  # (sound, two play flags) a menu sound
+MainMenuPick_return                  = 0x8228667C  # 822861F0 picked an item, its switch on 0 to 6 follows
+Screen_Push                          = 0x8229B6C8  # (screen, 1) opens a screen over the current one
+QuitBox_Result                       = 0x822B6DE0  # (1 yes, 2 back) the quit dialog's callback
+Strings_Get                          = 0x8251EBC8  # (key) its UTF-16 text in the game's language
 # the boot movies (src/common/intro.cpp)
 Movie_Play                           = 0x821FB318  # (name, file, fullscreen), opens and starts a Bink movie
 IntroFirstMovie_return               = 0x82282798  # 822826B0 starts logo_thq_hd.bik
@@ -95,6 +104,9 @@ Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Came
 Camera_OnFootInput                   = 0x8216C418  # the stick turn rates on foot; vehicles use the handlers at 827D7AD8
 
 [data]
+MenuList = 0x8370DDC4  # the list the current menu fills
+YesText = 0x827AC264  # UTF-16 pointer, CONTROL_YES
+NoText = 0x827AC268  # UTF-16 pointer, CONTROL_NO
 MenuFont = 0x827D6D1C  # s32, px_thin, the font the menu lists draw in
 MainMenuShown = 0x827B0900  # float, 1 on the main menu, down to 0 as attract mode starts
 UiScaleX = 0x82FFB4E8  # float, the menus' scale for the output width

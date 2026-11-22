@@ -32,6 +32,7 @@
 #include "common/mouse.h"
 #include "common/panel_colors.h"
 #include "common/settings.h"
+#include "core/input.h"
 
 namespace sr {
 
@@ -130,6 +131,7 @@ enum RowId {
     kPauseOnFocusLoss,
     kLanguage,
     kAudioOutput,
+    kPlayer1,
     kTextureReplacement,
     kTextureDumping,
     kDumpFormat,
@@ -168,6 +170,8 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
     {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
+    {Kind::Heading, -1, "INPUT DEVICES"},
+    {Kind::Value, kPlayer1, "PLAYER 1"},
     {Kind::Heading, -1, "TEXTURES"},
     {Kind::Value, kTextureReplacement, "TEXTURE REPLACEMENT"},
     {Kind::Value, kTextureDumping, "TEXTURE DUMPING"},
@@ -287,6 +291,48 @@ void StepSensitivity(float& stored, int step, char (&text)[64]) {
         stored = float(tenths) / 50.0f;
     }
     std::snprintf(text, sizeof(text), "%.1f", float(tenths) / 10.0f);
+}
+
+// Players: the game has no local multiplayer, so only player 1 picks its devices
+
+constexpr app::Port kPlayerChoices[] = {{true, 0},  {true, 1},  {true, 2},  {true, 3}, {true, -1},
+                                        {false, 0}, {false, 1}, {false, 2}, {false, 3}};
+
+std::string PortText(const app::Port& p) {
+    if (p.keyboard && p.pad >= 0) return "KEYBOARD + CONTROLLER " + std::to_string(p.pad + 1);
+    if (p.keyboard) return "KEYBOARD";
+    if (p.pad >= 0) return "CONTROLLER " + std::to_string(p.pad + 1);
+    return "NOT CONNECTED";
+}
+
+bool SamePort(const app::Port& a, const app::Port& b) { return a.keyboard == b.keyboard && a.pad == b.pad; }
+
+// a port's devices without those a choice takes
+app::Port Without(app::Port p, const app::Port& choice) {
+    if (choice.keyboard) p.keyboard = false;
+    if (choice.pad >= 0 && choice.pad == p.pad) p.pad = -1;
+    return p;
+}
+
+// player 1's choice takes its devices from the other ports
+void SetPlayer1(app::Settings& s, const app::Port& choice) {
+    s.players[0] = choice;
+    for (int i = 1; i < app::kPorts; i++) s.players[i] = Without(s.players[i], choice);
+}
+
+// an unplugged controller is left out unless player 1 has it now
+void StepPlayer1(app::Settings& s, int step, char (&text)[64]) {
+    std::vector<app::Port> list;
+    int i = 0;
+    for (const app::Port& c : kPlayerChoices) {
+        bool current = SamePort(c, s.players[0]);
+        if (current) i = int(list.size());
+        if (current || c.pad < 0 || input::PadConnected(c.pad)) list.push_back(c);
+    }
+    if (step) SetPlayer1(s, list[size_t(StepIndex(i, step, int(list.size())))]);
+    const app::Port& now = s.players[0];
+    bool unplugged = now.pad >= 0 && !input::PadConnected(now.pad);
+    std::snprintf(text, sizeof(text), unplugged ? "%s (UNPLUGGED)" : "%s", PortText(now).c_str());
 }
 
 // automatic, then the languages the game ships; the game reads it at boot
@@ -432,6 +478,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "%s", kAudioOutputNames[i]);
             break;
         }
+        case kPlayer1:
+            StepPlayer1(s, step, text);
+            break;
         case kTextureReplacement:
             Flip(s.custom_textures, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(s.custom_textures));
@@ -528,6 +577,7 @@ void RestoreDefaults(int page) {
     s.language = def.language;
     s.audio_output = def.audio_output;
     audio::SetOutputMode(s.audio_output);
+    std::copy(std::begin(def.players), std::end(def.players), s.players);
     s.custom_textures = def.custom_textures;
     s.dump_textures = def.dump_textures;
     s.texture_dump_format = def.texture_dump_format;

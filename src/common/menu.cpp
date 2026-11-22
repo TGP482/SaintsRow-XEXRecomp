@@ -120,6 +120,7 @@ enum RowId {
     kVsync,
     kHdrOutput,
     kMaxFps,
+    kFpsCounter,
     kColourBlind,
     kMsaa,
     kSmaa,
@@ -146,6 +147,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kVsync, "VERTICAL SYNC"},
     {Kind::Value, kHdrOutput, "HDR OUTPUT"},
     {Kind::Value, kMaxFps, "MAX FRAME RATE"},
+    {Kind::Value, kFpsCounter, "FPS COUNTER"},
     {Kind::Value, kColourBlind, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kMsaa, "MSAA"},
@@ -336,6 +338,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             else std::snprintf(text, sizeof(text), "UNLIMITED");
             break;
         }
+        case kFpsCounter:
+            Flip(Get().fps_counter, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().fps_counter));
+            break;
         case kColourBlind: {
             uint32_t& mode = Get().colour_blind;
             if (step) mode = uint32_t(StepIndex(int(std::min(mode, 3u)), step, 4));
@@ -431,6 +437,7 @@ void RestoreDefaults(int page) {
     Get().colour_blind = Settings{}.colour_blind;
     Get().smaa = Settings{}.smaa;
     s.fps_cap = def.fps_cap;
+    Get().fps_counter = Settings{}.fps_counter;
     s.msaa = def.msaa;
     s.aniso = def.aniso;
     Get().skip_intros = Settings{}.skip_intros;

@@ -73,6 +73,8 @@ XAudioVoice_SetVoiceOutput           = 0x82604640
 XAudioVoice_SetVoiceOutputVolume     = 0x82604698
 XAudioVoice_SetVolume                = 0x82604A10
 XAudioVoice_Stop                     = 0x82604848
+# the frame's overlays (src/common/fps_counter.cpp)
+Frame_DrawOverlays                   = 0x82200700  # debug overlays, last the frame rate while ShowFps is set
 # the boot movies (src/common/intro.cpp)
 Movie_Play                           = 0x821FB318  # (name, file, fullscreen), opens and starts a Bink movie
 IntroFirstMovie_return               = 0x82282798  # 822826B0 starts logo_thq_hd.bik
@@ -83,6 +85,7 @@ Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Came
 Camera_OnFootInput                   = 0x8216C418  # the stick turn rates on foot; vehicles use the handlers at 827D7AD8
 
 [data]
+ShowFps = 0x829E1237  # u8, the show_fps console toggle Frame_DrawOverlays reads
 Camera = 0x827D9778  # the follow camera every input mode turns, on foot and in vehicles
 
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)

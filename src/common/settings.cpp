@@ -32,6 +32,7 @@ void LoadSettings(const void* table) {
     Settings& s = Get();
     s.monitor = t["monitor"].value_or(s.monitor);
     s.skip_intros = t["skip_intros"].value_or(s.skip_intros);
+    s.fps_counter = t["fps_counter"].value_or(s.fps_counter);
     s.hdr_output = t["hdr_output"].value_or(s.hdr_output);
     s.colour_blind = std::min(t["colour_blind"].value_or(s.colour_blind), 3u);
     s.smaa = t["smaa"].value_or(s.smaa);
@@ -47,6 +48,7 @@ void SaveSettings(void* table) {
     const Settings& s = Get();
     t.insert_or_assign("monitor", s.monitor);
     t.insert_or_assign("skip_intros", s.skip_intros);
+    t.insert_or_assign("fps_counter", s.fps_counter);
     t.insert_or_assign("hdr_output", s.hdr_output);
     t.insert_or_assign("colour_blind", int64_t(s.colour_blind));
     t.insert_or_assign("smaa", s.smaa);

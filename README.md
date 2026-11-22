@@ -11,21 +11,47 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 
 - Put your game files in the `assets` folder. This can be an ISO, or the extracted data files.
 - Run `SaintsRow.exe`. The first start compiles the game's code for your PC, this only happens once.
-- Recomp settings can be adjusted in `settings.toml` beside the exe.
+- Recomp settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with F10 by default.
 
 ## Features
 
 ### Display
-
+- **Monitor** - Picks the monitor the game shows on, for Fullscreen and Borderless (and where Windowed opens). Lists every connected monitor by its Windows number and desktop resolution.
+- **Display Mode** - Switch between Fullscreen, Borderless and Windowed.
+- **Resolution** - Lists every mode your monitor reports and defaults to your desktop resolution, replacing the original 1280x720 resolution.
+- **Render Resolution** - Renders the game at 20% to 200% of the output resolution, allowing supersampling or downscaling independent of the window size.
+- **V-Sync** - Reduces screen tearing.
+- **HDR Output** - Enables HDR10 output on displays with Windows HDR turned on, detected automatically. Highlights extend up to the display's peak brightness.
+- **Max Frame Rate** - Caps the frame rate to your monitor's refresh rate or a custom value, or removes the cap entirely, replacing the Xbox 360's 30 FPS limiter.
+- **FPS Counter** - Displays the frame rate on screen.
+- **Colour Blind Mode** - Adjusts the colours for Protanopia, Deuteranopia or Tritanopia.
 
 ### Graphics
-
-### Controller
-Supports Xbox, PlayStation and Switch controllers, with hot plugging and rumble.
+- **Multisample Antialiasing (MSAA)** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image. MSAA does not smooth alpha-tested edges such as fences and foliage.
+- **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
+- **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
 ### General
+- **Skip Intros** - Skips the intro movies.
+- **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
+- **Language** - Choose between Automatic, which follows the Windows display language, English, French, German, Italian and Spanish.
+- **Audio Output** - Choose between Automatic, which follows the speakers set up in Windows, Mono, 2.0 Stereo and 5.1 Surround.
+- **Exit to Desktop** - Adds an Exit to Desktop option to the main menu.
+
+### Textures
+- **Texture Replacement** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe.
+- **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder beside the exe as you play.
+- **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
+
+### Input
+- **Mouse and Keyboard** - Full keyboard and mouse support with raw input, adjustable horizontal and vertical sensitivity and rebindable controls. Button prompts and menu text show your keys instead of the Xbox 360 buttons.
+- **Controller** - Controller with SDL3 support, for Xbox, PlayStation and Switch controllers, with hot plugging and rumble.
+- **Gyro Aiming** - Adds gyro aiming for controllers with motion sensors, such as the DualSense, DualShock 4 and Switch Pro Controller. Works together with the right stick.
+- **Input Devices** - Picks whether Player 1 uses the keyboard and mouse or a controller.
+- **Toggle HUD** - Hides the HUD with a key, unbound by default.
 
 ### Miscellaneous
+- **Custom Menu Cursor** - Place a `cursor.png` (or `cursor.dds`) beside the exe to replace the Windows arrow in the game's menus.
 - **Boot Splash** - Place a `splash.png` (or `.bmp`) beside the exe to display a splash screen at launch.
 
 ## System Requirements
@@ -33,7 +59,13 @@ Supports Xbox, PlayStation and Switch controllers, with hot plugging and rumble.
 ### Minimum
 - **OS**
   - Windows 10 64-bit
+- **CPU** with support for SSE4.2 and POPCNT
+  - Intel Nehalem (Intel Core 1st Generation)
+  - AMD Bulldozer (AMD FX series)
 - **GPU** with support for Direct3D 12
+  - NVIDIA GeForce GT 630 (Kepler)
+  - AMD Radeon HD 7750
+  - Intel HD Graphics 510 (Skylake)
 
 ## Building
 

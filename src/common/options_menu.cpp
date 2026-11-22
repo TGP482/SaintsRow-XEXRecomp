@@ -1,0 +1,323 @@
+// RECOMP SETTINGS, MOUSE AND KEYBOARD and CONTROLLER in the game's OPTIONS menu, after CONTROLS, DISPLAY and AUDIO.
+// Each opens on a list of its categories, then a category's rows, the F10 panel's own; Left and Right change a
+// value, A on a bind waits for the key, B goes back up. The pages run in the CONTROLS page's menu state (0x16) with
+// its build and input replaced, so the game draws them as any options page, a value in a one choice widget.
+#include "common/options_menu.h"
+
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include "app/app.h"
+#include "common/keys.h"
+#include "common/menu.h"
+#include "kernel/memory.h"
+#include "xdk/hle.h"
+
+using namespace kernel;
+namespace O = sr::options;
+
+namespace {
+
+// menu list: +0x3E u16 selected item, +0x188 the scroll arrows' flag the pages clear
+constexpr uint32_t kListSelected = 0x3E;
+constexpr uint32_t kListArrows = 0x188;
+constexpr uint32_t kOptionsItems = 3;  // CONTROLS, DISPLAY, AUDIO
+constexpr uint32_t kControlsState = 0x16;
+constexpr uint32_t kOptionsState = 0x15;
+// the input actions the options pages read
+constexpr uint32_t kUp = 0x25;
+constexpr uint32_t kDown = 0x26;
+constexpr uint32_t kLeft = 0x27;
+constexpr uint32_t kRight = 0x28;
+constexpr uint32_t kBack = 0x38;
+
+// one choice widget a value row draws (vtable 82068024): +0x10 the choices' texts, +0x110 their ids, +0x210 their
+// colours, +0x310 count, +0x314 the choice shown, +0x318 u8 drawn with its arrows
+constexpr uint32_t kChoiceVtable = 0x82068024;
+constexpr uint32_t kChoiceTexts = 0x10;
+constexpr uint32_t kChoiceIds = 0x110;
+constexpr uint32_t kChoiceColours = 0x210;
+constexpr uint32_t kChoiceCount = 0x310;
+constexpr uint32_t kChoiceArrows = 0x318;
+constexpr uint32_t kChoiceBytes = 0x340;
+
+constexpr uint32_t kMaxRows = 48;
+constexpr uint32_t kTextChars = 64;
+constexpr uint32_t kTextBytes = kTextChars * 2;
+
+// guest block: the header's title and subtitle pointers, then per row a label, a value text and a widget
+struct Block {
+    uint32_t header = 0;
+    uint32_t title = 0;
+    uint32_t labels = 0;
+    uint32_t values = 0;
+    uint32_t widgets = 0;
+};
+Block g_block;
+
+// what the page shows: none, the page's categories, or one category's rows
+int g_page = -1;
+int g_category = -1;  // its heading's index in the page's rows, -1 for the categories
+std::vector<O::Row> g_rows;  // the rows on the list now, in list order
+int g_capture = -1;  // the list item of the bind waiting for a key
+bool g_capture_armed = false;
+constexpr char kResetLabel[] = "RESET TO DEFAULT";
+
+bool EnsureBlock() {
+    if (g_block.header) return true;
+    uint32_t size = 16 + kTextBytes + kMaxRows * (kTextBytes * 2 + kChoiceBytes);
+    uint32_t base = mem::AllocSystem(size);
+    if (!base) return false;
+    g_block.header = base;
+    g_block.title = base + 16;
+    g_block.labels = g_block.title + kTextBytes;
+    g_block.values = g_block.labels + kMaxRows * kTextBytes;
+    g_block.widgets = g_block.values + kMaxRows * kTextBytes;
+    return true;
+}
+
+void PutText(uint32_t at, std::string_view text) {
+    uint32_t n = 0;
+    for (; n < text.size() && n + 1 < kTextChars; n++) W16(at + n * 2, uint8_t(text[n]));
+    W16(at + n * 2, 0);
+}
+
+// a guest call that leaves the hook's own return address as it was
+uint64_t Call(PPCContext& ctx, uint32_t fn, std::initializer_list<uint32_t> args) {
+    uint64_t lr = ctx.lr;
+    uint64_t r = CallGuest(ctx, fn, args);
+    ctx.lr = lr;
+    return r;
+}
+
+bool Pressed(PPCContext& ctx, uint32_t fn, std::initializer_list<uint32_t> args) {
+    return (Call(ctx, fn, args) & 0xFF) && (Call(ctx, SYM_Menu_InputReady, {}) & 0xFF);
+}
+
+uint32_t Widget(uint32_t row) { return g_block.widgets + row * kChoiceBytes; }
+
+void UpdateValue(uint32_t row) { PutText(g_block.values + row * kTextBytes, O::Value(g_rows[row])); }
+
+// a one choice widget showing the row's value
+uint32_t ValueWidget(uint32_t row) {
+    uint32_t w = Widget(row);
+    for (uint32_t i = 0; i < kChoiceBytes; i += 4) W32(w + i, 0);
+    W32(w, kChoiceVtable);
+    W32(w + kChoiceTexts, g_block.values + row * kTextBytes);
+    W32(w + kChoiceIds, 0xFFFFFFFFu);
+    W32(w + kChoiceColours, R32(SYM_MenuTextColour));
+    W32(w + kChoiceCount, 1);
+    W8(w + kChoiceArrows, 1);
+    UpdateValue(row);
+    return w;
+}
+
+// the page's categories, then RESET TO DEFAULT; or the category's rows
+void FillRows() {
+    g_rows.clear();
+    std::vector<O::Row> all = O::Rows(g_page);
+    if (g_category < 0) {
+        for (const O::Row& r : all) {
+            if (r.kind == O::Row::Heading) g_rows.push_back(r);
+        }
+        g_rows.push_back({O::Row::Heading, -1, kResetLabel});
+        return;
+    }
+    for (size_t i = size_t(g_category) + 1; i < all.size() && all[i].kind != O::Row::Heading; i++) {
+        g_rows.push_back(all[i]);
+    }
+}
+
+// as the CONTROLS page builds itself: header, then a list item per row
+void Build(PPCContext& ctx, int selected) {
+    if (!EnsureBlock()) return;
+    FillRows();
+    if (g_rows.size() > kMaxRows) g_rows.resize(kMaxRows);
+    std::string title = O::PageTitle(g_page);
+    if (g_category >= 0) title = O::Rows(g_page)[size_t(g_category)].label;
+    PutText(g_block.title, title);
+    uint32_t options_title = R32(SYM_OptionsTitle);
+    // the front end frames the page itself, the pause menu keeps its own frame
+    if (Call(ctx, SYM_Options_Context, {}) == 0) {
+        Call(ctx, SYM_Menu_ResetTitle, {});
+        Call(ctx, SYM_Menu_ResetTabs, {});
+        Call(ctx, SYM_Menu_ResetHints, {});
+        Call(ctx, SYM_Menu_ResetPrompts, {});
+        W32(SYM_MenuBackPrompt, uint32_t(Call(ctx, SYM_Strings_Get, {SYM_BackPromptKey})));
+        W32(SYM_MenuBackPrompt - 4, 0);
+        Call(ctx, SYM_Menu_Title, {0xFFFFFFFFu, options_title});
+    }
+    W32(g_block.header, options_title);
+    W32(g_block.header + 4, g_block.title);
+    Call(ctx, SYM_Menu_Init, {g_block.header, 2, 0, 1, 0});
+    for (uint32_t i = 0; i < g_rows.size(); i++) {
+        const O::Row& r = g_rows[i];
+        uint32_t label = g_block.labels + i * kTextBytes;
+        PutText(label, r.label);
+        uint32_t widget = r.kind == O::Row::Heading ? 0 : ValueWidget(i);
+        Call(ctx, SYM_Menu_AddItem, {label, widget, i == uint32_t(selected), 0xFFFFFFFFu, 1, 0});
+    }
+    uint32_t list = R32(SYM_MenuList);
+    Call(ctx, SYM_Menu_SetSelection, {uint32_t(selected)});
+    W32(list + kListArrows, 0);
+    W32(SYM_MenuRebuild, 1);
+    ctx.f[1] = 0.0;
+    Call(ctx, SYM_Menu_Layout, {0xFFFFFFFFu, 0xFFFFFFFFu});
+}
+
+void Open(PPCContext& ctx, int category, int selected) {
+    g_category = category;
+    g_capture = -1;
+    Build(ctx, selected);
+}
+
+// the category's heading index on its page
+int CategoryIndex(int item) {
+    std::vector<O::Row> all = O::Rows(g_page);
+    int seen = -1;
+    for (size_t i = 0; i < all.size(); i++) {
+        if (all[i].kind == O::Row::Heading && ++seen == item) return int(i);
+    }
+    return -1;
+}
+
+int CategoryItem(int category) {
+    std::vector<O::Row> all = O::Rows(g_page);
+    int seen = -1;
+    for (int i = 0; i <= category && i < int(all.size()); i++) {
+        if (all[size_t(i)].kind == O::Row::Heading) seen++;
+    }
+    return seen;
+}
+
+// Escape cancels, any other key or mouse button binds once the keys that started it are up
+void PollCapture(PPCContext& ctx) {
+    uint8_t vk = sr::keys::PressedKey();
+    if (!g_capture_armed) {
+        g_capture_armed = vk == 0;
+        return;
+    }
+    if (!vk) return;
+    uint32_t row = uint32_t(g_capture);
+    if (vk != VK_ESCAPE) {
+        sr::keys::Bind(g_rows[row].id, vk, 0);
+        app::Save();
+    }
+    g_capture = -1;
+    UpdateValue(row);
+    Call(ctx, SYM_Menu_PlaySound, {R32(SYM_SelectSound), 1, 1});
+}
+
+void Back(PPCContext& ctx) {
+    Call(ctx, SYM_Menu_PlaySound, {R32(SYM_BackSound), 0, 1});
+    if (g_category >= 0) {
+        Open(ctx, -1, CategoryItem(g_category));
+        return;
+    }
+    g_page = -1;
+    W32(SYM_MenuRebuild, 1);
+    W32(SYM_MenuState, kOptionsState);
+}
+
+void Confirm(PPCContext& ctx, uint32_t item) {
+    const O::Row& r = g_rows[item];
+    Call(ctx, SYM_Menu_PlaySound, {R32(SYM_SelectSound), 1, 1});
+    // RESET TO DEFAULT is the categories' last item
+    if (g_category < 0 && item + 1 == g_rows.size()) {
+        O::Reset(g_page);
+        return;
+    }
+    if (g_category < 0) {
+        Open(ctx, CategoryIndex(int(item)), 0);
+        return;
+    }
+    if (r.kind == O::Row::Bind) {
+        g_capture = int(item);
+        g_capture_armed = false;
+        PutText(g_block.values + item * kTextBytes, "PRESS A KEY");
+        return;
+    }
+    O::Step(r, 1);
+    UpdateValue(item);
+}
+
+void Change(PPCContext& ctx, uint32_t item, int step) {
+    const O::Row& r = g_rows[item];
+    if (g_category < 0 || r.kind != O::Row::Value) return;
+    O::Step(r, step);
+    UpdateValue(item);
+    Call(ctx, SYM_Menu_PlaySound, {R32(SYM_SelectSound), 0, 1});
+}
+
+// as the CONTROLS page reads its input
+void Input(PPCContext& ctx) {
+    uint32_t list = R32(SYM_MenuList);
+    if (g_capture >= 0) {
+        PollCapture(ctx);
+    } else if (Pressed(ctx, SYM_Input_Held, {kUp})) {
+        Call(ctx, SYM_Menu_Up, {1});
+    } else if (Pressed(ctx, SYM_Input_Held, {kDown})) {
+        Call(ctx, SYM_Menu_Down, {1});
+    } else if (Pressed(ctx, SYM_Input_Pressed, {kBack})) {
+        Back(ctx);
+    } else {
+        uint32_t item = R16(list + kListSelected);
+        bool valid = item < g_rows.size();
+        if (valid && Pressed(ctx, SYM_Input_Confirm, {})) Confirm(ctx, item);
+        else if (valid && Pressed(ctx, SYM_Input_Held, {kLeft})) Change(ctx, item, -1);
+        else if (valid && Pressed(ctx, SYM_Input_Held, {kRight})) Change(ctx, item, 1);
+    }
+    Call(ctx, SYM_Menu_InputEnd, {});
+}
+
+}  // namespace
+
+void sr::AddOptionsItems(PPCContext& ctx) {
+    if (!EnsureBlock()) return;
+    g_page = -1;
+    uint64_t selection = ctx.r[3];
+    for (int page = 0; page < O::PageCount(); page++) {
+        uint32_t label = g_block.labels + uint32_t(page) * kTextBytes;
+        PutText(label, O::PageTitle(page));
+        Call(ctx, SYM_Menu_AddItem, {label, 0, 0, 0xFFFFFFFFu, 1, 0});
+    }
+    ctx.r[3] = selection;
+}
+
+void sr::PickOptionsItem(PPCContext&) {
+    uint32_t item = R16(R32(SYM_MenuList) + kListSelected);
+    if (item < kOptionsItems || item >= kOptionsItems + uint32_t(O::PageCount())) return;
+    g_page = int(item - kOptionsItems);
+    g_category = -1;
+    W32(SYM_MenuRebuild, 1);
+    W32(SYM_MenuState, kControlsState);
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Controls_Build));
+PPC_EXTERN_FUNC(GUEST_ORIG(Controls_Input));
+
+PPC_FUNC(GUEST(Controls_Build)) {
+    if (g_page < 0) {
+        GUEST_ORIG(Controls_Build)(ctx, base);
+        return;
+    }
+    Open(ctx, -1, 0);
+}
+
+PPC_FUNC(GUEST(Controls_Input)) {
+    if (g_page < 0) {
+        GUEST_ORIG(Controls_Input)(ctx, base);
+        return;
+    }
+    Input(ctx);
+}

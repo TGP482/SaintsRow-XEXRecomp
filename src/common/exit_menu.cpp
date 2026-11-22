@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include "app/app.h"
+#include "common/options_menu.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -108,6 +109,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(QuitBox_Result));
 
 // the main menu's build ends by restoring its selection; the item goes in before that, last on the list
 PPC_FUNC(GUEST(Menu_SetSelection)) {
+    if (uint32_t(ctx.lr) == SYM_OptionsSelection_return) sr::AddOptionsItems(ctx);
     if (uint32_t(ctx.lr) == SYM_MainMenuSelection_return && EnsureBlock()) {
         uint64_t selection = ctx.r[3];
         uint64_t lr = ctx.lr;
@@ -122,7 +124,9 @@ PPC_FUNC(GUEST(Menu_SetSelection)) {
 // the main menu plays the select sound once A picked an item, then acts on items 0 to 6
 PPC_FUNC(GUEST(Menu_PlaySound)) {
     bool main_menu = uint32_t(ctx.lr) == SYM_MainMenuPick_return;
+    bool options = uint32_t(ctx.lr) == SYM_OptionsPick_return;
     GUEST_ORIG(Menu_PlaySound)(ctx, base);
+    if (options) sr::PickOptionsItem(ctx);
     if (main_menu && g_exit_index >= 0 && R16(R32(SYM_MenuList) + kListSelected) == g_exit_index) Ask(ctx);
 }
 

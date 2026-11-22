@@ -895,6 +895,34 @@ void DrawPanel() {
 
 }  // namespace
 
+int options::PageCount() { return int(std::size(kPages)); }
+
+const char* options::PageTitle(int page) { return kPages[page]; }
+
+std::vector<options::Row> options::Rows(int page) {
+    std::vector<options::Row> out;
+    for (const Row& r : PageRows(page)) {
+        options::Row::Kind kind = options::Row::Value;
+        if (r.kind == Kind::Heading) kind = options::Row::Heading;
+        if (r.kind == Kind::Bind) kind = options::Row::Bind;
+        out.push_back({kind, r.id, r.label});
+    }
+    return out;
+}
+
+std::string options::Value(const options::Row& row) {
+    if (row.kind == options::Row::Heading) return {};
+    if (row.kind == options::Row::Value) return RowText(row.id, 0);
+    std::array<std::string, 2> keys = KeyBoxes(row.id);
+    return keys[1].empty() ? keys[0] : keys[0] + " / " + keys[1];
+}
+
+void options::Step(const options::Row& row, int step) {
+    if (row.kind == options::Row::Value) RowText(row.id, step);
+}
+
+void options::Reset(int page) { RestoreDefaults(page); }
+
 bool MenuOpen() { return g_open.load(std::memory_order_relaxed); }
 
 void ToggleMenu() {

@@ -81,6 +81,26 @@ Frame_Limit                          = 0x8262FFE0  # (quantize, quantum, fixed s
 Strings_Find                         = 0x8251F318  # (table, key hash) the text in the loaded strings.txt, 0 for none
 # PC prompts (src/common/prompts.cpp)
 Text_ButtonTag                       = 0x8251D0C0  # (text in out, icon out) a "<btn name>" tag, for draw, measure, wrap
+# the port's pages in OPTIONS (src/common/options_menu.cpp), drawn as the CONTROLS page
+OptionsSelection_return              = 0x82348F3C  # 823487B8, the OPTIONS build's Menu_SetSelection
+OptionsPick_return                   = 0x823490E4  # 82349018 picked an item, it acts on 0 to 2 only
+Options_Context                      = 0x823494D0  # 0 in the front end, else the pause menu's options
+Controls_Build                       = 0x82345E38  # menu state 0x16 entered
+Controls_Input                       = 0x82346B98  # menu state 0x16 each frame
+Menu_Init                            = 0x8228B9D0  # (header texts, count, 0, 1, 0) an empty list under the header
+Menu_Layout                          = 0x8228CAD8  # (f1 0, -1, -1) places the list's items
+Menu_Up                              = 0x8228CBA0  # (1) the selection one up
+Menu_Down                            = 0x8228CC90  # (1) the selection one down
+Menu_Title                           = 0x8228FC50  # (-1, text) the frame's title
+Menu_ResetTitle                      = 0x8228FB88  # the front end frame's title, cleared
+Menu_ResetTabs                       = 0x82290310  # its tabs
+Menu_ResetHints                      = 0x8228F878  # its hints
+Menu_ResetPrompts                    = 0x8228F638  # its button prompts
+Menu_InputReady                      = 0x82288750  # the menus take input now
+Menu_InputEnd                        = 0x82139EE8  # every options page's input ends with it
+Input_Held                           = 0x8216ED48  # (action) pressed or repeating while held
+Input_Pressed                        = 0x8216EE80  # (action) pressed this frame, then taken
+Input_Confirm                        = 0x8216FCA0  # A or Enter pressed
 # TOGGLE HUD (src/common/hud.cpp)
 Hud_Draw                             = 0x822E1508  # each frame from Frame_DrawOverlays, every element while HudShown
 # the main menu watermark (src/common/watermark.cpp)
@@ -114,7 +134,15 @@ Input_ActionAxis                     = 0x8216F128  # (action) f1 its axis throug
 [data]
 ControlScheme = 0x829CC818  # the active control scheme's actions, {button, second button, input, name} each
 HudShown = 0x827AEDF2  # u8, the show_hud console toggle the game sets for films and menus
-MenuList = 0x8370DDC4  # the list the current menu fills
+MenuList = 0x8370DDC4
+MenuState = 0x8370DDB0  # u32, the front end's menu state: 0x15 OPTIONS, 0x16 CONTROLS
+MenuRebuild = 0x8370DDCC  # u32, set when a menu state's list is new
+MenuTextColour = 0x82816CF0  # u32, the options pages' value colour
+MenuBackPrompt = 0x82FFE410  # UTF-16 pointer, the frame's back prompt; its flag before it
+BackPromptKey = 0x820487D0  # the back prompt's string key
+OptionsTitle = 0x840BBF1C  # UTF-16 pointer, OPTIONS as the OPTIONS build looked it up
+SelectSound = 0x827B05B8  # u32, the menus' select sound
+BackSound = 0x827B05BC  # u32, and their back sound  # the list the current menu fills
 YesText = 0x827AC264  # UTF-16 pointer, CONTROL_YES
 NoText = 0x827AC268  # UTF-16 pointer, CONTROL_NO
 MenuFont = 0x827D6D1C  # s32, px_thin, the font the menu lists draw in

@@ -14,6 +14,7 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "common/mouse.h"
 #include "core/input.h"
 
 namespace sr::keys {
@@ -103,9 +104,34 @@ uint8_t ParseName(std::string_view name) {
     return 0;
 }
 
+constexpr int kTapPolls = 2;  // a wheel notch holds the dpad this many polls, then releases it as long
+
 bool Down(uint8_t vk) { return vk && (GetAsyncKeyState(vk) & 0x8000); }
 
-bool Held(int action) { return Down(Key(action, 0)) || Down(Key(action, 1)); }
+bool IsMouse(uint8_t vk) {
+    return vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
+}
+
+// in menus the mouse buttons press no binds
+bool BindDown(uint8_t vk, bool play) { return Down(vk) && (play || !IsMouse(vk)); }
+
+bool Held(int action, bool play) { return BindDown(Key(action, 0), play) || BindDown(Key(action, 1), play); }
+
+// guest thread: wheel notches as dpad up and down taps in menus
+uint16_t WheelTap(bool play) {
+    static int queued = 0;
+    static int polls = 0;
+    static uint16_t button = 0;
+    int notches = TakeWheel();
+    if (!play) queued += notches;
+    if (polls == 0 && queued != 0) {
+        button = queued > 0 ? input::kDpadUp : input::kDpadDown;
+        queued += queued > 0 ? -1 : 1;
+        polls = kTapPolls * 2;
+    }
+    if (polls == 0) return 0;
+    return polls-- > kTapPolls ? button : 0;
+}
 
 }  // namespace
 
@@ -147,10 +173,11 @@ uint8_t PressedKey() {
 void Merge(input::Pad& pad) {
     if (GetForegroundWindow() != static_cast<HWND>(app::Window())) return;
     pad.connected = true;
+    bool play = InPlay();
     int x = 0;
     int y = 0;
     for (int i = 0; i < kActionCount; i++) {
-        if (!Held(i)) continue;
+        if (!Held(i, play)) continue;
         switch (kActions[i].target) {
             case Target::Button: pad.buttons |= kActions[i].button; break;
             case Target::LeftTrigger: pad.left_trigger = 255; break;
@@ -163,6 +190,8 @@ void Merge(input::Pad& pad) {
     }
     for (const Fixed& f : kFixed)
         if (Down(f.vk)) pad.buttons |= f.button;
+    if (!play && Down(VK_RBUTTON)) pad.buttons |= input::kB;
+    pad.buttons |= WheelTap(play);
     if (!x && !y) return;
     // a diagonal stays on the stick's circle
     double scale = 32767.0 / std::hypot(double(x), double(y));

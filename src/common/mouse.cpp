@@ -31,6 +31,7 @@ constexpr double kRadiansPerCount = 0.05 * std::numbers::pi / 180.0;  // at sens
 std::atomic<uint64_t> g_play_ms{0};
 std::atomic<int64_t> g_dx{0};
 std::atomic<int64_t> g_dy{0};
+std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
 bool g_captured = false;  // window thread
 
 uint64_t NowMs() {
@@ -39,8 +40,6 @@ uint64_t NowMs() {
 }
 
 HWND Hwnd() { return static_cast<HWND>(app::Window()); }
-
-bool InPlay() { return NowMs() - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
 
 // the cursor held on the window's middle pixel, hidden by WM_SETCURSOR
 void Capture() {
@@ -64,7 +63,7 @@ void Release() {
 }
 
 void UpdateCapture() {
-    bool hold = InPlay() && !sr::MenuOpen() && GetForegroundWindow() == Hwnd();
+    bool hold = sr::InPlay() && !sr::MenuOpen() && GetForegroundWindow() == Hwnd();
     if (hold) Capture();
     else Release();
 }
@@ -96,6 +95,15 @@ double TakePitch() {
 
 namespace sr {
 
+bool InPlay() { return NowMs() - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
+
+int TakeWheel() {
+    int delta = g_wheel.load();
+    int notches = delta / WHEEL_DELTA;
+    g_wheel -= notches * WHEEL_DELTA;
+    return notches;
+}
+
 void MouseWindow(void* hwnd) {
     RAWINPUTDEVICE mouse{0x01, 0x02, 0, static_cast<HWND>(hwnd)};  // generic desktop, mouse
     RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
@@ -106,6 +114,9 @@ bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
     switch (msg) {
         case WM_INPUT:
             if (g_captured) RawMouse(lp);
+            return false;
+        case WM_MOUSEWHEEL:
+            if (!MenuOpen()) g_wheel += GET_WHEEL_DELTA_WPARAM(wp);
             return false;
         case WM_TIMER:
             if (wp != kCursorTimer) return false;

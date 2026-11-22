@@ -73,11 +73,12 @@ constexpr bool kShaderObjects = kPsContainer != xdk::kUnknown && kPsCode != xdk:
 constexpr uint32_t kDevBanks[] = {XDK_Device_Reg2000, XDK_Device_Reg2080, XDK_Device_Reg2100, XDK_Device_Reg2180,
                                   XDK_Device_Reg2200, XDK_Device_Reg2280, XDK_Device_Reg2300, XDK_Device_Reg2380};
 constexpr uint32_t kLastBankRegs = 8;
-// the command ring: write pointer, segment end, limit, base, segment size, segment start
+// the command ring: write pointer, segment end, limit, base, end, segment size, segment start
 constexpr uint32_t kDevRingWrite = XDK_Device_RingWrite;
 constexpr uint32_t kDevRingSegmentEnd = XDK_Device_RingSegmentEnd;
 constexpr uint32_t kDevRingLimit = XDK_Device_RingLimit;
 constexpr uint32_t kDevRingBase = XDK_Device_RingBase;
+constexpr uint32_t kDevRingEnd = XDK_Device_RingEnd;
 constexpr uint32_t kDevRingSegment = XDK_Device_RingSegment;
 constexpr uint32_t kDevRingSegmentStart = XDK_Device_RingSegmentStart;
 constexpr uint32_t kRingReserve = 0xA0;  // bytes the library keeps free at a segment's end
@@ -103,12 +104,6 @@ constexpr uint32_t kQueryOcclusion = 9;
 constexpr uint32_t kHrPending = 1;  // S_FALSE
 
 std::recursive_mutex g_lock;
-
-// diag
-struct DiagCounts {
-    uint32_t swaps, draws, recorded, no_shader, replayed, clears, resolves, begins, begins_recorded;
-};
-DiagCounts g_diag{};
 std::unique_ptr<gpu::Backend> g_backend;
 
 // fences pass as the render thread runs past them where the library's waits on one are known
@@ -159,11 +154,15 @@ void RequireLayout() {
 #ifdef SUB_D3D_InterruptHandler
     XDK_REQUIRE("d3d9", XDK_KEY(Device_Vblank));
 #endif
-#ifdef SUB_D3DDevice_BeginVertices
+#if defined(SUB_D3DDevice_BeginVertices) || defined(SUB_D3DDevice_BeginIndexedVertices)
     XDK_REQUIRE("d3d9", XDK_KEY(Device_VerticesEnd));
 #endif
 #ifdef SUB_D3DDevice_GpuLoadShaderConstantF4
     XDK_REQUIRE("d3d9", XDK_KEY(Device_ConstantsDirty));
+#endif
+#ifdef SUB_D3DDevice_QueryBufferSpace
+    XDK_REQUIRE("d3d9", XDK_KEY(Device_TilingFlags), XDK_KEY(Device_TilingOn), XDK_KEY(Device_RingBase),
+                XDK_KEY(Device_RingEnd));
 #endif
 }
 
@@ -620,6 +619,7 @@ struct Recorded {
     bool has_rect = false;
     gpu::ResolveArgs resolve;
     std::vector<uint8_t> vertices;  // a BeginVertices draw's copy of what the title wrote
+    std::vector<uint8_t> indices;   // and a BeginIndexedVertices draw's indices
     std::vector<GpuLoad> loads;     // read again each time it runs, as the GPU does
 };
 
@@ -652,10 +652,7 @@ bool Snapshot(uint32_t dev, const gpu::DrawArgs& a, uint32_t up_data, uint32_t u
               Recorded& r) {
     Backend();
     ShaderEntry* vs = nullptr;
-    if (!ReadState(dev, r.state, nullptr, vs)) {
-        g_diag.no_shader++;  // diag
-        return false;
-    }
+    if (!ReadState(dev, r.state, nullptr, vs)) return false;
     CopyBanks(r.state, r);
     LoadsFor(dev, r.loads);
     Streams(dev, *vs, up_data, up_bytes, up_stride, r.streams);
@@ -698,6 +695,8 @@ struct PendingVertices {
     uint32_t ring_at = 0;  // the ring write pointer at the begin, which the end moves
     uint32_t data = 0;
     uint32_t bytes = 0;
+    uint32_t index_data = 0;
+    uint32_t index_bytes = 0;
 };
 std::unordered_map<uint32_t, PendingVertices> g_pending;  // by device, under g_lock
 
@@ -727,6 +726,11 @@ void FlushVertices(uint32_t dev) {
     g_pending.erase(it);
     const uint8_t* from = static_cast<const uint8_t*>(HostPtr(p.data));
     p.draw.vertices.assign(from, from + p.bytes);
+    if (p.index_bytes) {
+        const uint8_t* indices = static_cast<const uint8_t*>(HostPtr(p.index_data));
+        p.draw.indices.assign(indices, indices + p.index_bytes);
+        p.draw.draw.indices = p.draw.indices.data();
+    }
     for (gpu::StreamFetch& sf : p.draw.streams) {
         if (sf.data) sf.data = p.draw.vertices.data();
     }
@@ -755,16 +759,13 @@ void Replay(uint32_t dev, uint32_t buffer) {
     auto it = g_buffers.find(buffer);
     if (it == g_buffers.end()) return;
     gpu::Backend* backend = Backend();
-    g_diag.replayed += uint32_t(it->second.size());  // diag
     for (Recorded& r : it->second) RunRecorded(backend, r);
 }
 
 void Draw(uint32_t dev, gpu::DrawArgs& a, uint32_t up_data = 0, uint32_t up_bytes = 0, uint32_t up_stride = 0) {
     std::lock_guard lock(g_lock);
     FlushVertices(dev);
-    g_diag.draws++;  // diag
     if (uint32_t buffer = RecordingTo(dev)) {
-        g_diag.recorded++;  // diag
         RecordDraw(dev, buffer, a, up_data, up_bytes, up_stride);
         return;
     }
@@ -772,10 +773,7 @@ void Draw(uint32_t dev, gpu::DrawArgs& a, uint32_t up_data = 0, uint32_t up_byte
     static gpu::State s;  // kept from draw to draw, under g_lock: its 4 KB of registers are cleared once
     static uint32_t raw[gpu::kRegCount];  // s's registers in guest order
     ShaderEntry* vs = nullptr;
-    if (!ReadState(dev, s, raw, vs)) {
-        g_diag.no_shader++;  // diag
-        return;
-    }
+    if (!ReadState(dev, s, raw, vs)) return;
     static std::vector<GpuLoad> loads;  // kept from draw to draw, under g_lock
     LoadsFor(dev, loads);
     ApplyLoads(loads, static_cast<uint8_t*>(HostPtr(dev + kDevConsts)));
@@ -810,7 +808,6 @@ void PassFence(uint32_t writeback, uint32_t fence) {
     if (!flags) return;
     std::lock_guard lock(g_lock);
     FlushVertices(dev);
-    g_diag.clears++;  // diag
     gpu::State s;
     ReadRegisters(dev, s);
     float rgba[4] = {};
@@ -840,6 +837,7 @@ struct ResolveCall {
     const gpu::Rect* rect = nullptr;
     int32_t dst_x = 0;
     int32_t dst_y = 0;
+    uint32_t face = 0;
     uint32_t color = 0;  // the clear's guest float4, 0 for black
     float z = 1;
     uint32_t stencil = 0;
@@ -849,7 +847,6 @@ void ResolveTo(uint32_t dev, const ResolveCall& c) {
     if (!c.tex) return;
     std::lock_guard lock(g_lock);
     FlushVertices(dev);
-    g_diag.resolves++;  // diag
     gpu::State s;
     ReadRegisters(dev, s);
     gpu::ResolveArgs r;
@@ -871,6 +868,11 @@ void ResolveTo(uint32_t dev, const ResolveCall& c) {
     r.rect = c.rect ? *c.rect : gpu::Rect{0, 0, int32_t(width), int32_t(r.dst_height)};
     r.dst_x = c.dst_x;
     r.dst_y = c.dst_y;
+    constexpr uint32_t kDimensionCube = 3;  // fetch dword 5 bits 9 to 10
+    if ((R32(f + 20) >> 9 & 3) == kDimensionCube && width == r.dst_height && c.face < 6) {
+        r.dst_faces = 6;
+        r.dst_face = c.face;
+    }
     if (c.flags & kResolveClearTarget && r.source != kResolveSourceDepth) r.clear |= 1u << r.source;
     if (c.flags & kResolveClearDepth) r.clear |= kClearDepth | kClearStencil;
     if (c.color) {
@@ -999,6 +1001,7 @@ HLE_FUNC(D3DDevice_Resolve) {
         c.dst_x = int32_t(R32(a[4]));
         c.dst_y = int32_t(R32(a[4] + 4));
     }
+    c.face = a[6];
     c.color = a[7];
     c.z = float(a.Float(0));
     c.stencil = a[kClearStencilArg];
@@ -1126,6 +1129,22 @@ HLE_FUNC(D3DDevice_EndTiling) {
 }
 #endif
 
+#ifdef SUB_D3DDevice_QueryBufferSpace
+PPC_EXTERN_FUNC(GUEST_ORIG(D3DDevice_QueryBufferSpace));
+
+// (device, used out, remaining out): while tiling the console counts the ring the GPU has yet to read, and titles skip
+// draws when that is short (Saints Row's sky under 64 KB); nothing reads the host's ring, so all of it is free
+PPC_FUNC(GUEST(D3DDevice_QueryBufferSpace)) {
+    uint32_t dev = uint32_t(ctx.r[3]);
+    if (!(R8(dev + kDevTilingFlags) & kTilingOn)) {
+        GUEST_ORIG(D3DDevice_QueryBufferSpace)(ctx, base);
+        return;
+    }
+    W32(uint32_t(ctx.r[4]), 0);
+    W32(uint32_t(ctx.r[5]), R32(dev + kDevRingEnd) - R32(dev + kDevRingBase));
+}
+#endif
+
 #ifdef SUB_D3DDevice_SetPredication
 PPC_EXTERN_FUNC(GUEST_ORIG(D3DDevice_SetPredication));
 
@@ -1145,17 +1164,6 @@ HLE_FUNC(D3DDevice_Swap) {
     app::HandoverSwap();
     {
         std::lock_guard lock(g_lock);
-        // diag
-        g_diag.swaps++;
-        static uint64_t diag_at = 0;
-        if (GetTickCount64() - diag_at >= 1000) {
-            diag_at = GetTickCount64();
-            LOGR("diag d3d: %u swaps, %u draws (%u recorded, %u replayed), %u BeginVertices (%u recorded), %u without "
-                 "a known shader, %u clears, %u resolves, %zu shaders",
-                 g_diag.swaps, g_diag.draws, g_diag.recorded, g_diag.replayed, g_diag.begins, g_diag.begins_recorded,
-                 g_diag.no_shader, g_diag.clears, g_diag.resolves, g_shaders.size());
-            g_diag = {};
-        }
         // another thread may swap while the title writes them
         if (VerticesEnded(a[0])) FlushVertices(a[0]);
         UseCpuFences(a[0]);
@@ -1246,8 +1254,6 @@ HLE_FUNC(D3DDevice_BeginVertices) {
     uint32_t bytes = a[2] * a[3];
     std::lock_guard lock(g_lock);
     FlushVertices(dev);
-    g_diag.begins++;  // diag
-    if (RecordingTo(dev)) g_diag.begins_recorded++;  // diag
     uint32_t room = RoomFor(dev, bytes);
     // the title's own end sets the ring write pointer to this: a dword on, so the end shows
     uint32_t ring_at = R32(dev + kDevRingWrite);
@@ -1263,6 +1269,45 @@ HLE_FUNC(D3DDevice_BeginVertices) {
     p.bytes = bytes;
     g_pending[dev] = std::move(p);
     return room;
+}
+#endif
+
+#ifdef SUB_D3DDevice_BeginIndexedVertices
+// (device, primitive, base vertex, vertex count, index count, index format, stride, index room out, vertex room out):
+// as BeginVertices, the title writing the indices too
+HLE_FUNC(D3DDevice_BeginIndexedVertices) {
+    constexpr uint32_t kIndex32 = 4;  // the format's bit for D3DFMT_INDEX32
+    constexpr uint32_t kIndexAlign = 16;
+    uint32_t dev = a[0];
+    uint32_t stride = a[6];
+    bool index32 = a[5] & kIndex32;
+    uint32_t bytes = (a[2] + a[3]) * stride;
+    uint32_t index_at = (bytes + kIndexAlign - 1) & ~(kIndexAlign - 1);
+    uint32_t index_bytes = a[4] * (index32 ? 4 : 2);
+    std::lock_guard lock(g_lock);
+    FlushVertices(dev);
+    uint32_t room = RoomFor(dev, index_at + index_bytes);
+    W32(a[7], room + index_at);
+    W32(a[8], room);
+    uint32_t ring_at = R32(dev + kDevRingWrite);
+    W32(dev + kDevVerticesEnd, ring_at + 4);
+    PendingVertices p;
+    gpu::DrawArgs d;
+    d.prim = a[1];
+    d.count = a[4];
+    d.base_vertex = int32_t(a[2]);
+    d.index32 = index32;
+    // the title's own big endian indices
+    d.index_endian = index32 ? 2 : 1;
+    if (!Snapshot(dev, d, room, bytes, stride, p.draw)) return 0;
+    p.buffer = RecordingTo(dev);
+    p.ring_at = ring_at;
+    p.data = room;
+    p.bytes = bytes;
+    p.index_data = room + index_at;
+    p.index_bytes = index_bytes;
+    g_pending[dev] = std::move(p);
+    return 0;
 }
 #endif
 

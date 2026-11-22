@@ -12,7 +12,6 @@ library = "SaintsRow.dll"  # <exe>.dll, which the executable delay loads
 
 # extra entry points: XDK library functions the host does not replace, by library
 [functions]
-"0x825D1B78" = "D3D::BeginIndexedVertices"  # DrawIndexedVerticesUP's core, its wrapper inlined into 82199B70
 "0x825D14A0" = "D3D::SetFVF"
 "0x825CFF98" = "D3D::SetStreamSource"
 "0x825D4218" = "D3D::ZPassReport"           # Query Issue's packet, Issue itself inlined into the title
@@ -28,6 +27,7 @@ Crt_LongJmp                         = 0x82701790
 D3D_InterruptHandler                = 0x825D3BA0
 D3D_MakeSpace                       = 0x825D38C0
 D3DDevice_BeginCommandBuffer        = 0x825D9C40
+D3DDevice_BeginIndexedVertices      = 0x825D1B78  # its one caller (an 8 vertex box, 82199A58) writes and ends it inline
 D3DDevice_BeginVertices             = 0x825D1680  # the title writes the vertices and ends it inline
 D3DDevice_BeginTiling               = 0x825D9368
 D3DDevice_ClearF                    = 0x825D7620
@@ -38,6 +38,7 @@ D3DDevice_DrawVertices              = 0x825D2070
 D3DDevice_DrawVerticesUP            = 0x825D1B30
 D3DDevice_EndTiling                 = 0x825D9778
 D3DDevice_GpuLoadShaderConstantF4   = 0x825DAE10  # skinning bones loaded by the GPU from memory
+D3DDevice_QueryBufferSpace          = 0x825DA240  # 82183DC0 skips a draw when it reports under 64 KB
 D3DDevice_Resolve                   = 0x825D8490
 D3DDevice_RunCommandBuffer          = 0x825DA380
 D3DDevice_SetPredication            = 0x825D91E0

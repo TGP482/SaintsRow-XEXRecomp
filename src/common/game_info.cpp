@@ -29,7 +29,12 @@ const app::GameInfo app::kGame = {
         if (sr::MenuOpen()) pad = input::Pad{.connected = pad.connected};
         else if (port == input::KeyboardPort()) sr::keys::Merge(pad);
     },
-    .rumble = nullptr,
+    // no rumble on keyboard and mouse
+    .rumble = [](int port, uint16_t& left, uint16_t& right) {
+        if (port != input::KeyboardPort() || !sr::keys::KbmActive()) return;
+        left = 0;
+        right = 0;
+    },
     // the main menu: its panel, the logo's silver, unselected rows, the gold highlight and its black label
     .compiler_colours = {.background = 0xFF100B09,
                          .text = 0xFFCECECE,

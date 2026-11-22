@@ -14,6 +14,7 @@
 #include <numbers>
 
 #include "app/app.h"
+#include "common/keys.h"
 #include "common/menu.h"
 #include "common/settings.h"
 #include "xdk/hle.h"
@@ -76,6 +77,7 @@ void RawMouse(intptr_t lp) {
     if (raw.header.dwType != RIM_TYPEMOUSE || (raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return;
     g_dx += raw.data.mouse.lLastX;
     g_dy += raw.data.mouse.lLastY;
+    sr::keys::NoteKbm();
 }
 
 // motion since the last take, as radians

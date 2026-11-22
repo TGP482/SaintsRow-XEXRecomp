@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <mutex>
 
 #include <toml++/toml.hpp>
@@ -159,6 +160,10 @@ constexpr double kWalkSpeed = 0.4;  // of a full stick
 constexpr int kTapPolls = 2;  // a wheel notch holds its key this many polls, then releases it as long
 
 std::atomic<uint8_t> g_wheel_held{0};  // the wheel key a notch holds down now
+std::atomic<bool> g_kbm{false};
+
+constexpr uint8_t kPadTrigger = 0x20;  // a trigger past this, or a stick past kPadStick, is the controller in use
+constexpr int kPadStick = 16000;
 
 bool Down(uint8_t vk) {
     if (vk == kWheelUp || vk == kWheelDown) return g_wheel_held == vk;
@@ -237,7 +242,25 @@ uint8_t PressedKey() {
     return 0;
 }
 
-void Merge(input::Pad& pad) {
+namespace {
+
+// a new button press, a pulled trigger or a pushed stick; a drifting stick stays under the threshold
+bool PadUsed(const input::Pad& pad) {
+    static uint16_t last_buttons = 0;
+    uint16_t pressed = pad.buttons & ~last_buttons;
+    last_buttons = pad.buttons;
+    bool triggers = pad.left_trigger > kPadTrigger || pad.right_trigger > kPadTrigger;
+    bool sticks = std::abs(pad.lx) > kPadStick || std::abs(pad.ly) > kPadStick || std::abs(pad.rx) > kPadStick ||
+                  std::abs(pad.ry) > kPadStick;
+    return pressed || triggers || sticks;
+}
+
+bool KeysUsed(const input::Pad& before, const input::Pad& after) {
+    return after.buttons != before.buttons || after.left_trigger != before.left_trigger ||
+           after.right_trigger != before.right_trigger || after.lx != before.lx || after.ly != before.ly;
+}
+
+void PressKeys(input::Pad& pad) {
     if (GetForegroundWindow() != static_cast<HWND>(app::Window())) return;
     pad.connected = true;
     UpdateWheel();
@@ -274,6 +297,23 @@ void Merge(input::Pad& pad) {
     pad.lx = int16_t(std::lround(x * scale));
     pad.ly = int16_t(std::lround(y * scale));
 }
+
+}  // namespace
+
+void Merge(input::Pad& pad) {
+    input::Pad before = pad;
+    PressKeys(pad);
+    if (PadUsed(before)) g_kbm = false;
+    else if (KeysUsed(before, pad)) g_kbm = true;
+    // a motor left running when the keyboard took over, which the game may not set again
+    static bool was_kbm = false;
+    if (g_kbm && !was_kbm) input::Rumble(input::KeyboardPort(), 0, 0);
+    was_kbm = g_kbm;
+}
+
+bool KbmActive() { return g_kbm; }
+
+void NoteKbm() { g_kbm = true; }
 
 void Load(const void* table) {
     ResetBinds();

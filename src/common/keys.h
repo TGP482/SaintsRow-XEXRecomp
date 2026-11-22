@@ -35,6 +35,10 @@ uint8_t PressedKey();  // a bindable key or mouse button held now, 0 for none
 // the held keys onto the keyboard port's pad, while the game window has the keyboard
 void Merge(input::Pad& pad);
 
+// the keyboard or mouse was used after the keyboard port's controller; any thread
+bool KbmActive();
+void NoteKbm();
+
 void Load(const void* table);
 void Save(void* table);
 

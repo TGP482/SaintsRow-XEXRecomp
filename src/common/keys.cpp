@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <mutex>
 
 #include <toml++/toml.hpp>
@@ -18,6 +19,7 @@
 #include "app/app.h"
 #include "common/mouse.h"
 #include "core/input.h"
+#include "xdk/hle.h"
 
 namespace sr::keys {
 
@@ -79,7 +81,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"toggle_hud", "TOGGLE HUD", 0, 0, Target::Host, 0},
 };
 
-// keys that always press the same control, for the game's menus
+// keys that press the same control in the game's menus, whatever is bound to them
 struct Fixed {
     uint8_t vk;
     uint16_t button;
@@ -182,6 +184,26 @@ bool BindDown(uint8_t vk, bool play) { return Down(vk) && (play || !IsMouse(vk))
 
 bool Held(int action, bool play) { return BindDown(Key(action, 0), play) || BindDown(Key(action, 1), play); }
 
+// a film skips on A; these keys skip it as they come up, so the key that skips presses nothing after it
+constexpr uint8_t kSkipKeys[] = {VK_SHIFT, VK_RETURN, VK_SPACE, VK_ESCAPE, VK_LBUTTON};
+
+bool MoviePlaying() { return kernel::R32(SYM_MovieHandle) != 0; }
+
+// guest thread: A held for kTapPolls once a skip key comes up while a film plays, never past the film's end
+bool UpdateMovieSkip() {
+    static uint8_t was_down = 0;
+    static int polls = 0;
+    uint8_t down = 0;
+    for (size_t i = 0; i < std::size(kSkipKeys); i++) down |= uint8_t(Down(kSkipKeys[i])) << i;
+    bool playing = MoviePlaying();
+    if (!playing) polls = 0;
+    else if (was_down & ~down) polls = kTapPolls;
+    was_down = down;
+    if (!polls) return false;
+    polls--;
+    return true;
+}
+
 // guest thread: each press of TOGGLE HUD flips the HUD
 void UpdateHud() {
     static bool was_held = false;
@@ -275,6 +297,12 @@ void PressKeys(input::Pad& pad) {
     pad.connected = true;
     UpdateWheel();
     UpdateHud();
+    // a film takes only its skip
+    bool skip = UpdateMovieSkip();
+    if (MoviePlaying()) {
+        if (skip) pad.buttons |= input::kA;
+        return;
+    }
     bool play = InPlay();
     int x = 0;
     int y = 0;
@@ -285,8 +313,10 @@ void PressKeys(input::Pad& pad) {
     int last = vehicle ? kFirstGeneralAction : kFirstVehicleAction;
     for (int i = first; i < last; i++) {
         if (!Held(i, play)) continue;
+        // in menus the pause key backs out, as B does
+        bool back = !play && i == kPause;
         switch (kActions[i].target) {
-            case Target::Button: pad.buttons |= kActions[i].button; break;
+            case Target::Button: pad.buttons |= back ? input::kB : kActions[i].button; break;
             case Target::LeftTrigger: pad.left_trigger = 255; break;
             case Target::RightTrigger: pad.right_trigger = 255; break;
             case Target::MoveUp: y++; break;
@@ -298,7 +328,7 @@ void PressKeys(input::Pad& pad) {
         }
     }
     for (const Fixed& f : kFixed)
-        if (Down(f.vk)) pad.buttons |= f.button;
+        if (!play && Down(f.vk)) pad.buttons |= f.button;
     if (!play && Down(VK_RBUTTON)) pad.buttons |= input::kB;
     // in menus the wheel steps the selection
     if (!play && g_wheel_held == kWheelUp) pad.buttons |= input::kDpadUp;

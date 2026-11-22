@@ -117,6 +117,7 @@ MainMenuShown = 0x827B0900  # float, 1 on the main menu, down to 0 as attract mo
 UiScaleX = 0x82FFB4E8  # float, the menus' scale for the output width
 UiScaleY = 0x82FFB4EC  # float, and for its height
 FrameTimeMin = 0x827AA6D8  # float seconds, the limiter's floor
+MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
 ShowFps = 0x829E1237  # u8, the show_fps console toggle Frame_DrawOverlays reads
 PadInvert = 0x829B83F2  # u8, the controls options: 0x40 invert rotation, 0x20 invert y
 Camera = 0x827D9778  # the follow camera every input mode turns, on foot and in vehicles

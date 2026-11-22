@@ -5,6 +5,7 @@
 namespace sr {
 
 struct Settings {
+    bool hdr_output = false;  // HDR10 on a display with Windows HDR on
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     float mouse_sensitivity_x = 1.0f;
     float mouse_sensitivity_y = 1.0f;
@@ -13,6 +14,8 @@ struct Settings {
 };
 
 Settings& Get();
+// the game window's display has Windows HDR on (d3d12.cpp); any thread
+bool HdrDisplay();
 
 // GameInfo load and save
 void LoadSettings(const void* table);

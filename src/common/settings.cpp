@@ -31,6 +31,7 @@ void LoadSettings(const void* table) {
     auto& t = *static_cast<const toml::table*>(table);
     Settings& s = Get();
     s.monitor = t["monitor"].value_or(s.monitor);
+    s.hdr_output = t["hdr_output"].value_or(s.hdr_output);
     s.mouse_sensitivity_x = LoadSensitivity(t, "mouse_sensitivity_x", s.mouse_sensitivity_x);
     s.mouse_sensitivity_y = LoadSensitivity(t, "mouse_sensitivity_y", s.mouse_sensitivity_y);
     s.invert_mouse_x = t["invert_mouse_x"].value_or(s.invert_mouse_x);
@@ -42,6 +43,7 @@ void SaveSettings(void* table) {
     auto& t = *static_cast<toml::table*>(table);
     const Settings& s = Get();
     t.insert_or_assign("monitor", s.monitor);
+    t.insert_or_assign("hdr_output", s.hdr_output);
     t.insert_or_assign("mouse_sensitivity_x", Rounded(s.mouse_sensitivity_x));
     t.insert_or_assign("mouse_sensitivity_y", Rounded(s.mouse_sensitivity_y));
     t.insert_or_assign("invert_mouse_x", s.invert_mouse_x);

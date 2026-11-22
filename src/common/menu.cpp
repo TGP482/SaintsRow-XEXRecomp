@@ -117,6 +117,7 @@ enum RowId {
     kResolution,
     kRenderResolution,
     kVsync,
+    kHdrOutput,
     kMaxFps,
     kMsaa,
     kAniso,
@@ -139,6 +140,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kResolution, "RESOLUTION"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
     {Kind::Value, kVsync, "VERTICAL SYNC"},
+    {Kind::Value, kHdrOutput, "HDR OUTPUT"},
     {Kind::Value, kMaxFps, "MAX FRAME RATE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kMsaa, "MSAA"},
@@ -312,6 +314,14 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(s.vsync, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(s.vsync));
             break;
+        case kHdrOutput:
+            if (!HdrDisplay()) {
+                std::snprintf(text, sizeof(text), "NOT SUPPORTED");
+                break;
+            }
+            Flip(Get().hdr_output, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().hdr_output));
+            break;
         case kMaxFps: {
             uint32_t cap = kFpsCaps[StepTable(kFpsCaps, s.fps_cap, step)];
             if (cap == app::kFpsCapRefresh) std::snprintf(text, sizeof(text), "REFRESH RATE");
@@ -396,6 +406,7 @@ void RestoreDefaults(int page) {
     s.height = def.height;
     s.render_percent = def.render_percent;
     s.vsync = def.vsync;
+    Get().hdr_output = Settings{}.hdr_output;
     s.fps_cap = def.fps_cap;
     s.msaa = def.msaa;
     s.aniso = def.aniso;
@@ -621,7 +632,10 @@ void DrawRows(int page) {
             continue;
         }
         bool held = g_display_held && DisplayRow(r.id);
+        bool unsupported = r.id == kHdrOutput && !HdrDisplay();
+        ImGui::BeginDisabled(unsupported);
         int step = OptionRow(r.label, RowText(r.id, 0, held ? g_display : app::Get()).c_str());
+        ImGui::EndDisabled();
         if (step && DisplayRow(r.id)) HoldDisplay(r.id, step);
         else if (step) RowText(r.id, step);
     }

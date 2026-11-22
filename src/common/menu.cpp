@@ -675,6 +675,11 @@ void DrawUi(double) {
 
 // F10 opens and closes the panel, Escape closes it unless it cancels a bind
 bool MenuMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
+    // a lone Alt or F10 would open the window menu and stall the window thread
+    if (msg == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_KEYMENU) {
+        *result = 0;
+        return true;
+    }
     bool repeat = lp & (1 << 30);  // held down before this message
     bool key_down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !repeat;
     bool closes = wp == VK_ESCAPE && MenuOpen() && g_capture < 0;

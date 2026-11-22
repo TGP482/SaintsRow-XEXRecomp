@@ -22,7 +22,7 @@ namespace sr::keys {
 namespace {
 
 // what an action presses on the pad
-enum class Target : uint8_t { Button, LeftTrigger, RightTrigger, MoveUp, MoveDown, MoveLeft, MoveRight };
+enum class Target : uint8_t { Button, LeftTrigger, RightTrigger, MoveUp, MoveDown, MoveLeft, MoveRight, Walk };
 
 struct ActionInfo {
     const char* key;  // settings file name
@@ -38,6 +38,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"move_back", "MOVE BACK", 'S', 0, Target::MoveDown, 0},
     {"move_left", "MOVE LEFT", 'A', 0, Target::MoveLeft, 0},
     {"move_right", "MOVE RIGHT", 'D', 0, Target::MoveRight, 0},
+    {"walk", "WALK", VK_MENU, 0, Target::Walk, 0},
     {"sprint", "SPRINT", VK_SHIFT, 0, Target::Button, input::kRightShoulder},
     {"jump", "JUMP", VK_SPACE, 0, Target::Button, input::kX},
     {"crouch", "CROUCH", 'C', 0, Target::Button, input::kLeftThumb},
@@ -104,6 +105,7 @@ uint8_t ParseName(std::string_view name) {
     return 0;
 }
 
+constexpr double kWalkSpeed = 0.4;  // of a full stick
 constexpr int kTapPolls = 2;  // a wheel notch holds the dpad this many polls, then releases it as long
 
 bool Down(uint8_t vk) { return vk && (GetAsyncKeyState(vk) & 0x8000); }
@@ -176,6 +178,7 @@ void Merge(input::Pad& pad) {
     bool play = InPlay();
     int x = 0;
     int y = 0;
+    bool walk = false;
     for (int i = 0; i < kActionCount; i++) {
         if (!Held(i, play)) continue;
         switch (kActions[i].target) {
@@ -186,6 +189,7 @@ void Merge(input::Pad& pad) {
             case Target::MoveDown: y--; break;
             case Target::MoveLeft: x--; break;
             case Target::MoveRight: x++; break;
+            case Target::Walk: walk = true; break;
         }
     }
     for (const Fixed& f : kFixed)
@@ -194,7 +198,7 @@ void Merge(input::Pad& pad) {
     pad.buttons |= WheelTap(play);
     if (!x && !y) return;
     // a diagonal stays on the stick's circle
-    double scale = 32767.0 / std::hypot(double(x), double(y));
+    double scale = (walk ? kWalkSpeed : 1.0) * 32767.0 / std::hypot(double(x), double(y));
     pad.lx = int16_t(std::lround(x * scale));
     pad.ly = int16_t(std::lround(y * scale));
 }

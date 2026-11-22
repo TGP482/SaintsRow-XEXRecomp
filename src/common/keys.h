@@ -11,7 +11,7 @@ namespace sr::keys {
 
 // the console layout on foot, in panel order
 enum Action : int {
-    kMoveForward, kMoveBack, kMoveLeft, kMoveRight, kSprint, kJump, kCrouch, kFire, kLeftPunch, kKick, kReload,
+    kMoveForward, kMoveBack, kMoveLeft, kMoveRight, kWalk, kSprint, kJump, kCrouch, kFire, kLeftPunch, kKick, kReload,
     kAction, kWeaponSelect, kZoom, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause, kActionCount
 };
 

@@ -2,7 +2,9 @@
 #include "common/menu.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cctype>
 #include <cstdio>
 #include <iterator>
 #include <mutex>
@@ -22,8 +24,8 @@
 
 #include "app/app.h"
 #include "audio/xaudio2.h"
+#include "common/keys.h"
 #include "common/panel_colors.h"
-#include "core/input.h"
 
 namespace sr {
 
@@ -83,11 +85,11 @@ void Flip(bool& on, int step) {
     if (step) on = StepIndex(on, step, 2) != 0;
 }
 
-enum class Kind : uint8_t { Heading, Value };
+enum class Kind : uint8_t { Heading, Value, Bind };
 
 struct Row {
     Kind kind;
-    int id;
+    int id;  // a bind row's action
     const char* label;
 };
 
@@ -125,8 +127,19 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kDumpFormat, "DUMP FORMAT"},
 };
 
-const char* const kPages[] = {"RECOMP SETTINGS"};
+// a bind row per action
+const std::vector<Row>& InputRows() {
+    static const std::vector<Row> rows = [] {
+        std::vector<Row> out = {{Kind::Heading, -1, "ON FOOT"}};
+        for (int i = 0; i < keys::kActionCount; i++) out.push_back({Kind::Bind, i, keys::Label(i)});
+        return out;
+    }();
+    return rows;
+}
+
+const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD"};
 constexpr int kSettingsPage = 0;
+constexpr int kKeyboardPage = 1;
 
 bool DisplayRow(int id) { return id == kDisplayMode || id == kResolution; }
 
@@ -248,7 +261,12 @@ std::string RowText(int id, int step, app::Settings& s = app::Get()) {
     return text;
 }
 
-void RestoreDefaults() {
+void RestoreDefaults(int page) {
+    if (page == kKeyboardPage) {
+        keys::ResetBinds();
+        Changed(false);
+        return;
+    }
     const app::Settings def;
     app::Settings& s = app::Get();
     s.display_mode = def.display_mode;
@@ -331,10 +349,111 @@ int OptionRow(const char* label, const char* value) {
 
 std::span<const Row> PageRows(int page) {
     if (page == kSettingsPage) return kSettingsRows;
+    if (page == kKeyboardPage) return InputRows();
     return {};
 }
 
 int g_page = kSettingsPage;
+
+// the bind row being set, -1 when idle; the keys that started it must be released before a press binds
+std::atomic<int> g_capture{-1};
+int g_capture_slot = 0;  // its box: 0 the key, 1 the alternate
+bool g_capture_armed = false;
+int g_capture_done = 0;  // frame of the last bind, so the key that bound starts no other
+int g_hovered_box = -1;  // a box holding a key under the mouse or focused, this frame
+
+bool CaptureSettled() { return g_capture < 0 && ImGui::GetFrameCount() > g_capture_done + 1; }
+
+std::string KeyText(uint8_t vk) {
+    std::string name = keys::KeyName(vk);
+    for (char& c : name) c = char(std::toupper(static_cast<unsigned char>(c)));
+    return name;
+}
+
+// the action's key and its alternate as their boxes show them, the alternate blank when there is none
+std::array<std::string, 2> KeyBoxes(int action) {
+    std::string first = KeyText(keys::Key(action, 0));
+    return {first.empty() ? "UNBOUND" : first, KeyText(keys::Key(action, 1))};
+}
+
+constexpr float kKeyBoxEms = 10.0f;  // a key box's width, two to a row
+
+// label left, the key and its alternate in boxes ending where the other rows' values do; Enter or a click on a box
+// returns it, a right click or Delete on it sets cleared
+int BindRow(const char* label, const std::array<std::string, 2>& keys, int capturing, int& cleared) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float em = ImGui::GetFontSize();
+    float row_w = ImGui::GetContentRegionAvail().x;
+    float row_h = ImGui::GetFrameHeight();
+    float row_x = ImGui::GetCursorPosX();
+    float row_y = ImGui::GetCursorPosY();
+    float value_end = row_x + row_w - row_h - style.ItemSpacing.x;  // left of OptionRow's right arrow
+    float box_w = em * kKeyBoxEms;
+    int pressed = -1;
+    ImGui::PushID(label);
+    ImGui::SetCursorPos(ImVec2(row_x + style.ItemInnerSpacing.x, row_y));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    for (int i = 0; i < 2; i++) {
+        float x = value_end - float(2 - i) * box_w - float(1 - i) * style.ItemSpacing.x;
+        ImGui::SetCursorPos(ImVec2(x, row_y));
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##key", ImVec2(box_w, row_h))) pressed = i;
+        bool focused = ImGui::IsItemFocused();
+        bool hovered = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) || (focused && ImGui::IsKeyPressed(ImGuiKey_Delete, false)))
+            cleared = i;
+        if ((hovered || focused) && !keys[i].empty() && keys[i] != "UNBOUND") g_hovered_box = i;
+        bool lit = capturing == i || focused || hovered;
+        ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                                  ImGui::GetColorU32(lit ? ImGuiCol_Header : ImGuiCol_FrameBg));
+        const char* value = capturing == i ? "PRESS A KEY" : keys[i].c_str();
+        float pad = (box_w - ImGui::CalcTextSize(value).x) * 0.5f;
+        ImGui::SetCursorPos(ImVec2(x + std::max(pad, 0.0f), row_y));
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, lit ? kLitText : kText);
+        ImGui::TextUnformatted(value);
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+    ImGui::SetCursorPos(ImVec2(row_x, row_y));
+    ImGui::Dummy(ImVec2(row_w, row_h));
+    return pressed;
+}
+
+// Escape cancels, any other bindable key or mouse button binds
+void PollCapture() {
+    int action = g_capture;
+    if (action < 0) return;
+    uint8_t vk = keys::PressedKey();
+    if (!g_capture_armed) {
+        g_capture_armed = vk == 0;
+        return;
+    }
+    if (!vk) return;
+    if (vk != VK_ESCAPE) {
+        keys::Bind(action, vk, g_capture_slot);
+        app::Save();
+    }
+    g_capture = -1;
+    g_capture_done = ImGui::GetFrameCount();
+}
+
+void DrawBind(const Row& r) {
+    int cleared = -1;
+    int box = BindRow(r.label, KeyBoxes(r.id), g_capture == r.id ? g_capture_slot : -1, cleared);
+    // a Delete that answered a capture is no clear
+    if (!CaptureSettled()) return;
+    if (box >= 0) {
+        g_capture_slot = box;
+        g_capture_armed = false;
+        g_capture = r.id;
+    } else if (cleared >= 0) {
+        keys::Bind(r.id, 0, cleared);
+        app::Save();
+    }
+}
 
 // on F10 the display mode and resolution wait for Apply, as Windows' display settings do; closing drops them
 bool g_display_held = false;
@@ -367,6 +486,10 @@ void DrawRows(int page) {
             Section(r.label);
             continue;
         }
+        if (r.kind == Kind::Bind) {
+            DrawBind(r);
+            continue;
+        }
         bool held = g_display_held && DisplayRow(r.id);
         int step = OptionRow(r.label, RowText(r.id, 0, held ? g_display : app::Get()).c_str());
         if (step && DisplayRow(r.id)) HoldDisplay(r.id, step);
@@ -378,7 +501,7 @@ void DrawRows(int page) {
 void DrawTabs() {
     int count = int(std::size(kPages));
     int step = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) - ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false);
-    bool set = step != 0;
+    bool set = step != 0 && CaptureSettled();
     if (set) g_page = StepIndex(g_page, step, count);
     ImGui::PushStyleColor(ImGuiCol_Tab, kTab);
     ImGui::PushStyleColor(ImGuiCol_TabHovered, kTabHovered);
@@ -392,7 +515,10 @@ void DrawTabs() {
             ImGui::SetNextItemWidth(w);
             ImGui::PushStyleColor(ImGuiCol_Text, i == g_page ? kLitText : kText);
             if (ImGui::BeginTabItem(kPages[i], nullptr, set && i == g_page ? ImGuiTabItemFlags_SetSelected : 0)) {
-                if (!set && i != g_page) g_page = i;
+                if (!set && i != g_page) {
+                    g_page = i;
+                    g_capture = -1;
+                }
                 ImGui::EndTabItem();
             }
             ImGui::PopStyleColor();
@@ -406,8 +532,11 @@ void DrawTabs() {
 void DrawFooter() {
     float em = ImGui::GetFontSize();
     ImGui::Separator();
+    const char* hint = "Up and Down select, Left and Right change, Escape closes";
+    if (g_capture >= 0) hint = "Press a key or mouse button to bind, Escape cancels";
+    else if (g_page == kKeyboardPage && g_hovered_box >= 0) hint = "Right click or Delete clears the key";
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-    ImGui::TextUnformatted("Up and Down select, Left and Right change, Escape closes");
+    ImGui::TextUnformatted(hint);
     ImGui::PopStyleColor();
     float bw = em * 8;
     float buttons_pad = ImGui::GetContentRegionAvail().x - bw * 3 - ImGui::GetStyle().ItemSpacing.x * 2;
@@ -415,8 +544,9 @@ void DrawFooter() {
     if (ImGui::Button("Back", ImVec2(bw, 0))) ToggleMenu();
     ImGui::SameLine();
     if (ImGui::Button("Defaults", ImVec2(bw, 0))) {
-        g_display_held = false;
-        RestoreDefaults();
+        g_capture = -1;
+        if (g_page == kSettingsPage) g_display_held = false;
+        RestoreDefaults(g_page);
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!g_display_held);
@@ -444,6 +574,7 @@ void DrawPanel() {
         DrawTabs();
         float footer = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing() + em;
         ImGui::BeginChild("##rows", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+        g_hovered_box = -1;
         DrawRows(g_page);
         ImGui::EndChild();
         DrawFooter();
@@ -460,6 +591,7 @@ bool MenuOpen() { return g_open.load(std::memory_order_relaxed); }
 void ToggleMenu() {
     std::lock_guard lock(app::UiLock());
     g_open = !g_open;
+    g_capture = -1;
     g_display_held = false;
 }
 
@@ -469,23 +601,21 @@ void DrawUi(double) {
     else io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     io.KeyRepeatRate = 0.1f;  // held arrows step ten times a second, ImGui's twenty is too fast for settings
     io.FontGlobalScale = std::max(1.0f, io.DisplaySize.y / 720.0f);
-    if (MenuOpen()) DrawPanel();
+    if (MenuOpen()) {
+        PollCapture();
+        DrawPanel();
+    }
 }
 
-// F10 opens and closes the panel, Escape closes it
+// F10 opens and closes the panel, Escape closes it unless it cancels a bind
 bool MenuMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
     bool repeat = lp & (1 << 30);  // held down before this message
     bool key_down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !repeat;
-    bool closes = wp == VK_ESCAPE && MenuOpen();
+    bool closes = wp == VK_ESCAPE && MenuOpen() && g_capture < 0;
     if (!key_down || (wp != VK_F10 && !closes)) return false;
     ToggleMenu();
     *result = 0;
     return true;
-}
-
-// the game sees no buttons while the panel has the controller
-void MenuPad(int, input::Pad& pad) {
-    if (MenuOpen()) pad = input::Pad{.connected = pad.connected};
 }
 
 }  // namespace sr

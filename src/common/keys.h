@@ -1,0 +1,31 @@
+// keyboard and mouse binds: a key and an alternate per action, as Windows virtual keys, pressing the pad's controls
+#pragma once
+#include <cstdint>
+#include <string>
+
+namespace input {
+struct Pad;
+}
+
+namespace sr::keys {
+
+// the console layout on foot, in panel order
+enum Action : int {
+    kMoveForward, kMoveBack, kMoveLeft, kMoveRight, kSprint, kJump, kCrouch, kFire, kLeftPunch, kKick, kReload,
+    kAction, kWeaponSelect, kZoom, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause, kActionCount
+};
+
+const char* Label(int action);
+uint8_t Key(int action, int slot);  // 0 for none
+void Bind(int action, uint8_t vk, int slot);  // 0 clears
+void ResetBinds();
+std::string KeyName(uint8_t vk);  // "" for none
+uint8_t PressedKey();  // a bindable key or mouse button held now, 0 for none
+
+// the held keys onto the keyboard port's pad, while the game window has the keyboard
+void Merge(input::Pad& pad);
+
+void Load(const void* table);
+void Save(void* table);
+
+}  // namespace sr::keys

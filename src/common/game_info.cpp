@@ -1,5 +1,7 @@
 #include "app/app.h"
+#include "common/keys.h"
 #include "common/menu.h"
+#include "core/input.h"
 
 const app::GameInfo app::kGame = {
     .title = L"Saints Row - XEX Recomp",
@@ -11,14 +13,18 @@ const app::GameInfo app::kGame = {
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xex with its folders beside it.",
     .images = {{"default.xex", "SaintsRow"}},
     .options = {},
-    .load = nullptr,
-    .save = nullptr,
+    .load = sr::keys::Load,
+    .save = sr::keys::Save,
     .init = nullptr,
     .loaded = nullptr,
     .window = nullptr,
     .message = sr::MenuMessage,
     .ui = sr::DrawUi,
-    .pad = sr::MenuPad,
+    // the game sees no buttons while the panel has the controller
+    .pad = [](int port, input::Pad& pad) {
+        if (sr::MenuOpen()) pad = input::Pad{.connected = pad.connected};
+        else if (port == input::KeyboardPort()) sr::keys::Merge(pad);
+    },
     .rumble = nullptr,
     // the main menu: its panel, the logo's silver, unselected rows, the gold highlight and its black label
     .compiler_colours = {.background = 0xFF100B09,

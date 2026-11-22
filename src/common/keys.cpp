@@ -1,0 +1,196 @@
+#include "common/keys.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cmath>
+#include <mutex>
+
+#include <toml++/toml.hpp>
+
+#include "app/app.h"
+#include "core/input.h"
+
+namespace sr::keys {
+
+namespace {
+
+// what an action presses on the pad
+enum class Target : uint8_t { Button, LeftTrigger, RightTrigger, MoveUp, MoveDown, MoveLeft, MoveRight };
+
+struct ActionInfo {
+    const char* key;  // settings file name
+    const char* label;
+    uint8_t first;
+    uint8_t second;
+    Target target;
+    uint16_t button;  // for Target::Button
+};
+
+constexpr ActionInfo kActions[kActionCount] = {
+    {"move_forward", "MOVE FORWARD", 'W', 0, Target::MoveUp, 0},
+    {"move_back", "MOVE BACK", 'S', 0, Target::MoveDown, 0},
+    {"move_left", "MOVE LEFT", 'A', 0, Target::MoveLeft, 0},
+    {"move_right", "MOVE RIGHT", 'D', 0, Target::MoveRight, 0},
+    {"sprint", "SPRINT", VK_SHIFT, 0, Target::Button, input::kRightShoulder},
+    {"jump", "JUMP", VK_SPACE, 0, Target::Button, input::kX},
+    {"crouch", "CROUCH", 'C', 0, Target::Button, input::kLeftThumb},
+    {"fire", "FIRE / RIGHT PUNCH", VK_LBUTTON, 0, Target::RightTrigger, 0},
+    {"left_punch", "LEFT PUNCH / LIGHT TOSS", VK_RBUTTON, 0, Target::LeftTrigger, 0},
+    {"kick", "KICK", 'V', 0, Target::Button, input::kLeftShoulder},
+    {"reload", "RELOAD / PICK UP WEAPON", 'R', 0, Target::Button, input::kA},
+    {"action", "ENTER VEHICLE / ACTION", 'E', 'F', Target::Button, input::kY},
+    {"weapon_select", "WEAPON SELECT", 'Q', 0, Target::Button, input::kB},
+    {"zoom", "ZOOM", VK_MBUTTON, 0, Target::Button, input::kRightThumb},
+    {"homies", "RECRUIT / DISMISS HOMIES", 'G', 0, Target::Button, input::kDpadUp},
+    {"cancel_activity", "CANCEL ACTIVITY", 'X', 0, Target::Button, input::kDpadDown},
+    {"previous_song", "PREVIOUS SONG", VK_OEM_COMMA, 0, Target::Button, input::kDpadLeft},
+    {"next_song", "NEXT SONG", VK_OEM_PERIOD, 0, Target::Button, input::kDpadRight},
+    {"map", "MAP", 'M', 0, Target::Button, input::kBack},
+    {"pause", "PAUSE", VK_ESCAPE, 0, Target::Button, input::kStart},
+};
+
+// keys that always press the same control, for the game's menus
+struct Fixed {
+    uint8_t vk;
+    uint16_t button;
+};
+constexpr Fixed kFixed[] = {
+    {VK_UP, input::kDpadUp}, {VK_DOWN, input::kDpadDown}, {VK_LEFT, input::kDpadLeft},
+    {VK_RIGHT, input::kDpadRight}, {VK_RETURN, input::kA}, {VK_BACK, input::kB},
+};
+
+struct Name {
+    uint8_t vk;
+    const char* name;
+};
+
+// F3 dumps threads and F10 opens the panel, so they are no binds
+constexpr Name kNames[] = {
+    {VK_LBUTTON, "LMB"}, {VK_RBUTTON, "RMB"}, {VK_MBUTTON, "MMB"}, {VK_XBUTTON1, "Mouse4"}, {VK_XBUTTON2, "Mouse5"},
+    {VK_SPACE, "Space"}, {VK_RETURN, "Enter"}, {VK_ESCAPE, "Escape"}, {VK_BACK, "Backspace"}, {VK_TAB, "Tab"},
+    {VK_SHIFT, "Shift"}, {VK_CONTROL, "Ctrl"}, {VK_MENU, "Alt"}, {VK_CAPITAL, "CapsLock"},
+    {VK_UP, "Up"}, {VK_DOWN, "Down"}, {VK_LEFT, "Left"}, {VK_RIGHT, "Right"},
+    {VK_INSERT, "Insert"}, {VK_DELETE, "Delete"}, {VK_HOME, "Home"}, {VK_END, "End"},
+    {VK_PRIOR, "PageUp"}, {VK_NEXT, "PageDown"},
+    {'A', "A"}, {'B', "B"}, {'C', "C"}, {'D', "D"}, {'E', "E"}, {'F', "F"}, {'G', "G"}, {'H', "H"}, {'I', "I"},
+    {'J', "J"}, {'K', "K"}, {'L', "L"}, {'M', "M"}, {'N', "N"}, {'O', "O"}, {'P', "P"}, {'Q', "Q"}, {'R', "R"},
+    {'S', "S"}, {'T', "T"}, {'U', "U"}, {'V', "V"}, {'W', "W"}, {'X', "X"}, {'Y', "Y"}, {'Z', "Z"},
+    {'0', "0"}, {'1', "1"}, {'2', "2"}, {'3', "3"}, {'4', "4"}, {'5', "5"}, {'6', "6"}, {'7', "7"}, {'8', "8"},
+    {'9', "9"},
+    {VK_F1, "F1"}, {VK_F2, "F2"}, {VK_F4, "F4"}, {VK_F5, "F5"}, {VK_F6, "F6"}, {VK_F7, "F7"},
+    {VK_F8, "F8"}, {VK_F9, "F9"}, {VK_F11, "F11"}, {VK_F12, "F12"},
+    {VK_NUMPAD0, "Numpad0"}, {VK_NUMPAD1, "Numpad1"}, {VK_NUMPAD2, "Numpad2"}, {VK_NUMPAD3, "Numpad3"},
+    {VK_NUMPAD4, "Numpad4"}, {VK_NUMPAD5, "Numpad5"}, {VK_NUMPAD6, "Numpad6"}, {VK_NUMPAD7, "Numpad7"},
+    {VK_NUMPAD8, "Numpad8"}, {VK_NUMPAD9, "Numpad9"}, {VK_ADD, "NumpadPlus"}, {VK_SUBTRACT, "NumpadMinus"},
+    {VK_MULTIPLY, "NumpadStar"}, {VK_DIVIDE, "NumpadSlash"}, {VK_DECIMAL, "NumpadPeriod"},
+    {VK_OEM_3, "Backtick"}, {VK_OEM_MINUS, "Minus"}, {VK_OEM_PLUS, "Equals"}, {VK_OEM_4, "LBracket"},
+    {VK_OEM_6, "RBracket"}, {VK_OEM_5, "Backslash"}, {VK_OEM_1, "Semicolon"}, {VK_OEM_7, "Quote"},
+    {VK_OEM_COMMA, "Comma"}, {VK_OEM_PERIOD, "Period"}, {VK_OEM_2, "Slash"},
+};
+
+std::mutex g_bind_lock;
+uint8_t g_binds[kActionCount][2];
+
+uint8_t ParseName(std::string_view name) {
+    for (const Name& n : kNames)
+        if (name == n.name) return n.vk;
+    return 0;
+}
+
+bool Down(uint8_t vk) { return vk && (GetAsyncKeyState(vk) & 0x8000); }
+
+bool Held(int action) { return Down(Key(action, 0)) || Down(Key(action, 1)); }
+
+}  // namespace
+
+const char* Label(int action) { return kActions[action].label; }
+
+uint8_t Key(int action, int slot) {
+    std::lock_guard lock(g_bind_lock);
+    return g_binds[action][slot];
+}
+
+void Bind(int action, uint8_t vk, int slot) {
+    std::lock_guard lock(g_bind_lock);
+    g_binds[action][slot] = vk;
+}
+
+void ResetBinds() {
+    std::lock_guard lock(g_bind_lock);
+    for (int i = 0; i < kActionCount; i++) {
+        g_binds[i][0] = kActions[i].first;
+        g_binds[i][1] = kActions[i].second;
+    }
+}
+
+// the defaults stand until a settings file holds binds
+const bool g_defaults = (ResetBinds(), true);
+
+std::string KeyName(uint8_t vk) {
+    for (const Name& n : kNames)
+        if (vk && n.vk == vk) return n.name;
+    return {};
+}
+
+uint8_t PressedKey() {
+    for (const Name& n : kNames)
+        if (Down(n.vk)) return n.vk;
+    return 0;
+}
+
+void Merge(input::Pad& pad) {
+    if (GetForegroundWindow() != static_cast<HWND>(app::Window())) return;
+    pad.connected = true;
+    int x = 0;
+    int y = 0;
+    for (int i = 0; i < kActionCount; i++) {
+        if (!Held(i)) continue;
+        switch (kActions[i].target) {
+            case Target::Button: pad.buttons |= kActions[i].button; break;
+            case Target::LeftTrigger: pad.left_trigger = 255; break;
+            case Target::RightTrigger: pad.right_trigger = 255; break;
+            case Target::MoveUp: y++; break;
+            case Target::MoveDown: y--; break;
+            case Target::MoveLeft: x--; break;
+            case Target::MoveRight: x++; break;
+        }
+    }
+    for (const Fixed& f : kFixed)
+        if (Down(f.vk)) pad.buttons |= f.button;
+    if (!x && !y) return;
+    // a diagonal stays on the stick's circle
+    double scale = 32767.0 / std::hypot(double(x), double(y));
+    pad.lx = int16_t(std::lround(x * scale));
+    pad.ly = int16_t(std::lround(y * scale));
+}
+
+void Load(const void* table) {
+    ResetBinds();
+    const toml::table* binds = (*static_cast<const toml::table*>(table))["keys"].as_table();
+    if (!binds) return;
+    for (int i = 0; i < kActionCount; i++) {
+        std::optional<std::string> v = (*binds)[kActions[i].key].value<std::string>();
+        if (!v) continue;
+        size_t comma = v->find(',');
+        Bind(i, ParseName(std::string_view(*v).substr(0, comma)), 0);
+        Bind(i, comma == std::string::npos ? 0 : ParseName(std::string_view(*v).substr(comma + 1)), 1);
+    }
+}
+
+void Save(void* table) {
+    toml::table binds;
+    for (int i = 0; i < kActionCount; i++) {
+        std::string v = KeyName(Key(i, 0));
+        if (Key(i, 1)) v += "," + KeyName(Key(i, 1));
+        binds.insert(kActions[i].key, v);
+    }
+    static_cast<toml::table*>(table)->insert_or_assign("keys", std::move(binds));
+}
+
+}  // namespace sr::keys

@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "common/menu.h"
 
 const app::GameInfo app::kGame = {
     .title = L"Saints Row - XEX Recomp",
@@ -15,9 +16,9 @@ const app::GameInfo app::kGame = {
     .init = nullptr,
     .loaded = nullptr,
     .window = nullptr,
-    .message = nullptr,
-    .ui = nullptr,
-    .pad = nullptr,
+    .message = sr::MenuMessage,
+    .ui = sr::DrawUi,
+    .pad = sr::MenuPad,
     .rumble = nullptr,
     // the main menu: its panel, the logo's silver, unselected rows, the gold highlight and its black label
     .compiler_colours = {.background = 0xFF100B09,

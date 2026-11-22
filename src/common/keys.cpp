@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
 #include <cmath>
 #include <mutex>
 
@@ -113,6 +114,7 @@ constexpr Name kNames[] = {
     {VK_OEM_3, "Backtick"}, {VK_OEM_MINUS, "Minus"}, {VK_OEM_PLUS, "Equals"}, {VK_OEM_4, "LBracket"},
     {VK_OEM_6, "RBracket"}, {VK_OEM_5, "Backslash"}, {VK_OEM_1, "Semicolon"}, {VK_OEM_7, "Quote"},
     {VK_OEM_COMMA, "Comma"}, {VK_OEM_PERIOD, "Period"}, {VK_OEM_2, "Slash"},
+    {kWheelUp, "WheelUp"}, {kWheelDown, "WheelDown"},
 };
 
 std::mutex g_bind_lock;
@@ -125,12 +127,18 @@ uint8_t ParseName(std::string_view name) {
 }
 
 constexpr double kWalkSpeed = 0.4;  // of a full stick
-constexpr int kTapPolls = 2;  // a wheel notch holds the dpad this many polls, then releases it as long
+constexpr int kTapPolls = 2;  // a wheel notch holds its key this many polls, then releases it as long
 
-bool Down(uint8_t vk) { return vk && (GetAsyncKeyState(vk) & 0x8000); }
+std::atomic<uint8_t> g_wheel_held{0};  // the wheel key a notch holds down now
+
+bool Down(uint8_t vk) {
+    if (vk == kWheelUp || vk == kWheelDown) return g_wheel_held == vk;
+    return vk && (GetAsyncKeyState(vk) & 0x8000);
+}
 
 bool IsMouse(uint8_t vk) {
-    return vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
+    return vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2 ||
+           vk == kWheelUp || vk == kWheelDown;
 }
 
 // in menus the mouse buttons press no binds
@@ -138,20 +146,19 @@ bool BindDown(uint8_t vk, bool play) { return Down(vk) && (play || !IsMouse(vk))
 
 bool Held(int action, bool play) { return BindDown(Key(action, 0), play) || BindDown(Key(action, 1), play); }
 
-// guest thread: wheel notches as dpad up and down taps in menus
-uint16_t WheelTap(bool play) {
+// guest thread: each wheel notch taps its wheel key
+void UpdateWheel() {
     static int queued = 0;
     static int polls = 0;
-    static uint16_t button = 0;
-    int notches = TakeWheel();
-    if (!play) queued += notches;
+    static uint8_t vk = 0;
+    queued += TakeWheel();
     if (polls == 0 && queued != 0) {
-        button = queued > 0 ? input::kDpadUp : input::kDpadDown;
+        vk = queued > 0 ? kWheelUp : kWheelDown;
         queued += queued > 0 ? -1 : 1;
         polls = kTapPolls * 2;
     }
-    if (polls == 0) return 0;
-    return polls-- > kTapPolls ? button : 0;
+    g_wheel_held = polls > kTapPolls ? vk : 0;
+    if (polls) polls--;
 }
 
 }  // namespace
@@ -194,6 +201,7 @@ uint8_t PressedKey() {
 void Merge(input::Pad& pad) {
     if (GetForegroundWindow() != static_cast<HWND>(app::Window())) return;
     pad.connected = true;
+    UpdateWheel();
     bool play = InPlay();
     int x = 0;
     int y = 0;
@@ -218,7 +226,9 @@ void Merge(input::Pad& pad) {
     for (const Fixed& f : kFixed)
         if (Down(f.vk)) pad.buttons |= f.button;
     if (!play && Down(VK_RBUTTON)) pad.buttons |= input::kB;
-    pad.buttons |= WheelTap(play);
+    // in menus the wheel steps the selection
+    if (!play && g_wheel_held == kWheelUp) pad.buttons |= input::kDpadUp;
+    if (!play && g_wheel_held == kWheelDown) pad.buttons |= input::kDpadDown;
     if (!x && !y) return;
     // a diagonal stays on the stick's circle
     double scale = (walk ? kWalkSpeed : 1.0) * 32767.0 / std::hypot(double(x), double(y));

@@ -119,7 +119,7 @@ bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
             if (g_captured) RawMouse(lp);
             return false;
         case WM_MOUSEWHEEL:
-            if (!MenuOpen()) g_wheel += GET_WHEEL_DELTA_WPARAM(wp);
+            g_wheel += GET_WHEEL_DELTA_WPARAM(wp);
             return false;
         case WM_TIMER:
             if (wp != kCursorTimer) return false;

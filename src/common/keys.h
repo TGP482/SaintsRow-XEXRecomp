@@ -19,6 +19,10 @@ enum Action : int {
 };
 constexpr int kFirstVehicleAction = kAccelerate;
 
+// the wheel's notches as keys, on virtual key codes Windows leaves unassigned
+constexpr uint8_t kWheelUp = 0x0E;
+constexpr uint8_t kWheelDown = 0x0F;
+
 const char* Label(int action);
 uint8_t Key(int action, int slot);  // 0 for none
 void Bind(int action, uint8_t vk, int slot);  // 0 clears

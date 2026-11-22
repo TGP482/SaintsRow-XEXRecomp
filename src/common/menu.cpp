@@ -26,6 +26,7 @@
 #include "app/app.h"
 #include "audio/xaudio2.h"
 #include "common/keys.h"
+#include "common/mouse.h"
 #include "common/panel_colors.h"
 #include "common/settings.h"
 
@@ -491,11 +492,14 @@ int BindRow(const char* label, const std::array<std::string, 2>& keys, int captu
     return pressed;
 }
 
-// Escape cancels, any other bindable key or mouse button binds
+// Escape cancels, any other bindable key, mouse button or wheel notch binds; notches scrolling the panel reach no
+// bind and not the game
 void PollCapture() {
+    int notches = TakeWheel();
     int action = g_capture;
     if (action < 0) return;
     uint8_t vk = keys::PressedKey();
+    if (notches) vk = notches > 0 ? keys::kWheelUp : keys::kWheelDown;
     if (!g_capture_armed) {
         g_capture_armed = vk == 0;
         return;

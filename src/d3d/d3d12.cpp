@@ -89,6 +89,7 @@ constexpr float kSdrWhiteUnit = 0.08f;   // Windows' SDR white level: 1000 is 80
 constexpr uint32_t kNullRtv = kRtvCount + kFrames;  // a target slot between bound ones, written nowhere
 constexpr DXGI_FORMAT kNullRtvFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr uint32_t kOutRtv = kNullRtv + 1;  // the HDR10 output's frame and panel targets
+constexpr int kResolveConsts = 20;  // kResolveHlsl's cbuffer, zero past what a caller sets
 
 std::atomic<bool> g_hdr_display{false};
 
@@ -188,6 +189,34 @@ float SdrWhiteNits(HMONITOR mon) {
         return float(white.SDRWhiteLevel) * kSdrWhiteUnit;
     }
     return kDefaultPaperNits;
+}
+
+// Colour blind modes: Machado 2009 simulation at full severity, then Fidaner's daltonize, which moves the difference
+// the eye loses into channels it still sees. Rows of protanopia, deuteranopia, tritanopia.
+constexpr float kColourBlindSimulate[3][9] = {
+    {0.152286f, 1.052583f, -0.204868f, 0.114503f, 0.786281f, 0.099216f, -0.003882f, -0.048116f, 1.051998f},
+    {0.367322f, 0.860646f, -0.227968f, 0.280085f, 0.672501f, 0.047413f, -0.011820f, 0.042940f, 0.968881f},
+    {1.255528f, -0.076749f, -0.178779f, -0.078411f, 0.930809f, 0.147602f, 0.004733f, 0.691367f, 0.303900f},
+};
+constexpr float kColourBlindShift[3][9] = {
+    {0, 0, 0, 0.7f, 1, 0, 0.7f, 0, 1},
+    {0, 0, 0, 0.7f, 1, 0, 0.7f, 0, 1},
+    {1, 0, 0.7f, 0, 1, 0.7f, 0, 0, 0},
+};
+
+// mode 1 to 3: identity + shift * (identity - simulate)
+std::array<float, 9> ColourBlindMatrix(uint32_t mode) {
+    const float* sim = kColourBlindSimulate[mode - 1];
+    const float* shift = kColourBlindShift[mode - 1];
+    std::array<float, 9> m{};
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            float lost = 0;
+            for (int k = 0; k < 3; k++) lost += shift[r * 3 + k] * (float(k == c) - sim[k * 3 + c]);
+            m[r * 3 + c] = float(r == c) + lost;
+        }
+    }
+    return m;
 }
 
 // render target formats (RB_COLOR_INFO), held in the closest host format with at least their range
@@ -417,7 +446,7 @@ struct Query {
 };
 
 const char* kResolveHlsl = R"(
-cbuffer R : register(b0) { float4 src_rect; float4 opts; };
+cbuffer R : register(b0) { float4 src_rect; float4 opts; float4 colour[3]; };
 struct O { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 O vs(uint id : SV_VertexID) {
     O o;
@@ -449,6 +478,11 @@ float4 ps(O i) : SV_Target {
     c = opts.y != 0 ? 1 - c.xxxx : c;
     c.rgb *= opts.z != 0 ? opts.z : 1;
     c *= opts.w != 0 ? opts.w : 1;
+    // colour[0].w: the rows hold a colour matrix, applied to linear colour
+    if (colour[0].w > 0) {
+        float3x3 m = float3x3(colour[0].xyz, colour[1].xyz, colour[2].xyz);
+        c.rgb = pow(saturate(mul(m, pow(saturate(c.rgb), 2.2))), 1 / 2.2);
+    }
     return c;
 }
 )";
@@ -3019,8 +3053,8 @@ void D3D12Backend::CopyResolve(Target& src, Resolved& dst, const ResolveArgs& r)
     // source in its own host pixels, destination at the render scale
     float ss = src.scale;
     float bias = src.depth ? 1.0f : std::exp2(float(r.exp_bias));
-    float cb[8] = {r.rect.x1 * ss, r.rect.y1 * ss, (r.rect.x2 - r.rect.x1) * ss, (r.rect.y2 - r.rect.y1) * ss,
-                   float(src.samples), src.depth ? 1.0f : 0.0f, 0, bias};
+    float cb[kResolveConsts] = {r.rect.x1 * ss, r.rect.y1 * ss, (r.rect.x2 - r.rect.x1) * ss,
+                                (r.rect.y2 - r.rect.y1) * ss, float(src.samples), src.depth ? 1.0f : 0.0f, 0, bias};
     D3D12_GPU_VIRTUAL_ADDRESS addr = UploadConstants(cb, sizeof(cb));
     D3D12_CPU_DESCRIPTOR_HANDLE rtv = Rtv(dst.view);
     if (dst.faces > 1) {
@@ -3141,7 +3175,13 @@ void D3D12Backend::BlitToSwap(ID3D12Resource* src, D3D12_RESOURCE_STATES& state,
     v.Texture2D.MipLevels = 1;
     Transition(src, state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     dev_->CreateShaderResourceView(src, &v, ViewCpu(views));
-    float cb[8] = {0, 0, float(w), float(h), 1, 0, 0, 0};
+    float cb[kResolveConsts] = {0, 0, float(w), float(h), 1, 0, 0, 0};
+    uint32_t mode = std::min(sr::Get().colour_blind, 3u);
+    if (mode) {
+        std::array<float, 9> colour = ColourBlindMatrix(mode);
+        for (int row = 0; row < 3; row++) std::memcpy(cb + 8 + row * 4, colour.data() + row * 3, 3 * sizeof(float));
+        cb[11] = 1;
+    }
     D3D12_GPU_VIRTUAL_ADDRESS addr = UploadConstants(cb, sizeof(cb));
     D3D12_VIEWPORT vp{(swap_w_ - vw) / 2, (swap_h_ - vh) / 2, vw, vh, 0, 1};
     D3D12_RECT sc{0, 0, LONG(swap_w_), LONG(swap_h_)};
@@ -3567,7 +3607,7 @@ void D3D12Backend::CapSave(ID3D12Resource* res, D3D12_RESOURCE_STATES& state, DX
     v.Texture2D.MipLevels = 1;
     Transition(res, state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     dev_->CreateShaderResourceView(res, &v, ViewCpu(views));
-    float cb[8] = {0, 0, float(w), float(h), float(samples), depth ? 1.0f : 0.0f, mul, 0};
+    float cb[kResolveConsts] = {0, 0, float(w), float(h), float(samples), depth ? 1.0f : 0.0f, mul, 0};
     D3D12_GPU_VIRTUAL_ADDRESS addr = UploadConstants(cb, sizeof(cb));
     D3D12_CPU_DESCRIPTOR_HANDLE rh = Rtv(rtv);
     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);

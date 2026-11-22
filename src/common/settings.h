@@ -6,6 +6,7 @@ namespace sr {
 
 struct Settings {
     bool hdr_output = false;  // HDR10 on a display with Windows HDR on
+    uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     float mouse_sensitivity_x = 1.0f;
     float mouse_sensitivity_y = 1.0f;

@@ -49,6 +49,7 @@ constexpr uint32_t kAudioOutputs[] = {audio::kOutputAuto, audio::kOutputMono, au
 const char* const kAudioOutputNames[] = {"AUTOMATIC", "MONO", "2.0 STEREO", "5.1 SURROUND"};
 constexpr uint32_t kDumpFormats[] = {0, 1};
 const char* const kDumpFormatNames[] = {"PNG", "DDS"};
+const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
 const char* LanguageName(uint32_t language) {
@@ -119,6 +120,7 @@ enum RowId {
     kVsync,
     kHdrOutput,
     kMaxFps,
+    kColourBlind,
     kMsaa,
     kAniso,
     kPauseOnFocusLoss,
@@ -142,6 +144,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kVsync, "VERTICAL SYNC"},
     {Kind::Value, kHdrOutput, "HDR OUTPUT"},
     {Kind::Value, kMaxFps, "MAX FRAME RATE"},
+    {Kind::Value, kColourBlind, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kMsaa, "MSAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
@@ -329,6 +332,12 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             else std::snprintf(text, sizeof(text), "UNLIMITED");
             break;
         }
+        case kColourBlind: {
+            uint32_t& mode = Get().colour_blind;
+            if (step) mode = uint32_t(StepIndex(int(std::min(mode, 3u)), step, 4));
+            std::snprintf(text, sizeof(text), "%s", kColourBlindNames[std::min(mode, 3u)]);
+            break;
+        }
         case kMsaa:
             std::snprintf(text, sizeof(text), "%s", kMsaaNames[StepTable(kMsaaValues, s.msaa, step)]);
             break;
@@ -407,6 +416,7 @@ void RestoreDefaults(int page) {
     s.render_percent = def.render_percent;
     s.vsync = def.vsync;
     Get().hdr_output = Settings{}.hdr_output;
+    Get().colour_blind = Settings{}.colour_blind;
     s.fps_cap = def.fps_cap;
     s.msaa = def.msaa;
     s.aniso = def.aniso;

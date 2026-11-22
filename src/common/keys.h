@@ -1,4 +1,5 @@
-// keyboard and mouse binds: a key and an alternate per action, as Windows virtual keys, pressing the pad's controls
+// keyboard and mouse binds: a key and an alternate per action, pressing the pad's controls; a bind names the US
+// layout key at a position, so it stays where it is on any layout
 #pragma once
 #include <cstdint>
 #include <string>
@@ -27,7 +28,8 @@ const char* Label(int action);
 uint8_t Key(int action, int slot);  // 0 for none
 void Bind(int action, uint8_t vk, int slot);  // 0 clears
 void ResetBinds();
-std::string KeyName(uint8_t vk);  // "" for none
+std::string KeyName(uint8_t vk);   // as the settings file names it, "" for none
+std::string KeyLabel(uint8_t vk);  // as the player's layout prints it
 uint8_t PressedKey();  // a bindable key or mouse button held now, 0 for none
 
 // the held keys onto the keyboard port's pad, while the game window has the keyboard

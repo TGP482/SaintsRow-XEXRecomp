@@ -117,6 +117,35 @@ constexpr Name kNames[] = {
     {kWheelUp, "WheelUp"}, {kWheelDown, "WheelDown"},
 };
 
+// the US layout's keys that other layouts print differently, by scan code
+struct Position {
+    uint8_t vk;
+    uint8_t scan;
+};
+constexpr Position kPositions[] = {
+    {'1', 0x02}, {'2', 0x03}, {'3', 0x04}, {'4', 0x05}, {'5', 0x06}, {'6', 0x07}, {'7', 0x08}, {'8', 0x09},
+    {'9', 0x0A}, {'0', 0x0B}, {VK_OEM_MINUS, 0x0C}, {VK_OEM_PLUS, 0x0D},
+    {'Q', 0x10}, {'W', 0x11}, {'E', 0x12}, {'R', 0x13}, {'T', 0x14}, {'Y', 0x15}, {'U', 0x16}, {'I', 0x17},
+    {'O', 0x18}, {'P', 0x19}, {VK_OEM_4, 0x1A}, {VK_OEM_6, 0x1B},
+    {'A', 0x1E}, {'S', 0x1F}, {'D', 0x20}, {'F', 0x21}, {'G', 0x22}, {'H', 0x23}, {'J', 0x24}, {'K', 0x25},
+    {'L', 0x26}, {VK_OEM_1, 0x27}, {VK_OEM_7, 0x28}, {VK_OEM_3, 0x29}, {VK_OEM_5, 0x2B},
+    {'Z', 0x2C}, {'X', 0x2D}, {'C', 0x2E}, {'V', 0x2F}, {'B', 0x30}, {'N', 0x31}, {'M', 0x32},
+    {VK_OEM_COMMA, 0x33}, {VK_OEM_PERIOD, 0x34}, {VK_OEM_2, 0x35},
+};
+
+// the layout the player types with, per window thread
+HKL Layout() { return GetKeyboardLayout(GetWindowThreadProcessId(static_cast<HWND>(app::Window()), nullptr)); }
+
+// the key the player's layout has where the US layout has vk
+UINT LiveKey(uint8_t vk) {
+    for (const Position& p : kPositions) {
+        if (p.vk != vk) continue;
+        UINT live = MapVirtualKeyExW(p.scan, MAPVK_VSC_TO_VK_EX, Layout());
+        return live ? live : vk;
+    }
+    return vk;
+}
+
 std::mutex g_bind_lock;
 uint8_t g_binds[kActionCount][2];
 
@@ -133,7 +162,7 @@ std::atomic<uint8_t> g_wheel_held{0};  // the wheel key a notch holds down now
 
 bool Down(uint8_t vk) {
     if (vk == kWheelUp || vk == kWheelDown) return g_wheel_held == vk;
-    return vk && (GetAsyncKeyState(vk) & 0x8000);
+    return vk && (GetAsyncKeyState(int(LiveKey(vk))) & 0x8000);
 }
 
 bool IsMouse(uint8_t vk) {
@@ -190,6 +219,16 @@ std::string KeyName(uint8_t vk) {
     for (const Name& n : kNames)
         if (vk && n.vk == vk) return n.name;
     return {};
+}
+
+std::string KeyLabel(uint8_t vk) {
+    UINT live = LiveKey(vk);
+    if (live == vk) return KeyName(vk);
+    if ((live >= 'A' && live <= 'Z') || (live >= '0' && live <= '9')) return std::string(1, char(live));
+    // the top bit flags a dead key
+    UINT c = MapVirtualKeyExW(live, MAPVK_VK_TO_CHAR, Layout()) & 0x7FFF;
+    if (c > ' ' && c < 0x7F) return std::string(1, char(c));
+    return KeyName(vk);
 }
 
 uint8_t PressedKey() {

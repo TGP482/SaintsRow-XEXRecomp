@@ -435,7 +435,7 @@ int g_hovered_box = -1;  // a box holding a key under the mouse or focused, this
 bool CaptureSettled() { return g_capture < 0 && ImGui::GetFrameCount() > g_capture_done + 1; }
 
 std::string KeyText(uint8_t vk) {
-    std::string name = keys::KeyName(vk);
+    std::string name = keys::KeyLabel(vk);
     for (char& c : name) c = char(std::toupper(static_cast<unsigned char>(c)));
     return name;
 }

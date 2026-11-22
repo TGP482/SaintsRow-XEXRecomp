@@ -124,6 +124,7 @@ enum RowId {
     kMsaa,
     kSmaa,
     kAniso,
+    kSkipIntros,
     kPauseOnFocusLoss,
     kLanguage,
     kAudioOutput,
@@ -151,6 +152,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Heading, -1, "GENERAL"},
+    {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
     {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
@@ -350,6 +352,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kAniso:
             std::snprintf(text, sizeof(text), "%s", kAnisoNames[StepTable(kAnisoValues, s.aniso, step)]);
             break;
+        case kSkipIntros:
+            Flip(Get().skip_intros, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().skip_intros));
+            break;
         case kPauseOnFocusLoss:
             Flip(s.pause_on_focus_loss, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(s.pause_on_focus_loss));
@@ -427,6 +433,7 @@ void RestoreDefaults(int page) {
     s.fps_cap = def.fps_cap;
     s.msaa = def.msaa;
     s.aniso = def.aniso;
+    Get().skip_intros = Settings{}.skip_intros;
     s.pause_on_focus_loss = def.pause_on_focus_loss;
     s.language = def.language;
     s.audio_output = def.audio_output;

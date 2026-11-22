@@ -73,6 +73,10 @@ XAudioVoice_SetVoiceOutput           = 0x82604640
 XAudioVoice_SetVoiceOutputVolume     = 0x82604698
 XAudioVoice_SetVolume                = 0x82604A10
 XAudioVoice_Stop                     = 0x82604848
+# the boot movies (src/common/intro.cpp)
+Movie_Play                           = 0x821FB318  # (name, file, fullscreen), opens and starts a Bink movie
+IntroFirstMovie_return               = 0x82282798  # 822826B0 starts logo_thq_hd.bik
+IntroSecondMovie_return              = 0x822828CC  # 822827B0 starts logo_volition_hd.bik
 # the follow camera (src/common/mouse.cpp)
 Camera_Yaw                           = 0x8210CFE0  # f1 the frame's yaw from the turn rates the input wrote (8216C418)
 Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Camera +0x160, within the pitch limits

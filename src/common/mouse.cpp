@@ -1,0 +1,147 @@
+#include "common/mouse.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <numbers>
+
+#include "app/app.h"
+#include "common/menu.h"
+#include "common/settings.h"
+#include "xdk/hle.h"
+
+namespace {
+
+// Camera
+constexpr uint32_t kCameraPitch = 0x160;  // float radians, clamped by Camera_Pitch
+
+constexpr UINT_PTR kCursorTimer = 0x53524D53;  // "SRMS", no other timer on the window
+constexpr UINT kCursorPollMs = 16;
+constexpr uint64_t kPlayTimeoutMs = 250;  // the camera stops running in menus and on loading screens
+constexpr double kRadiansPerCount = 0.05 * std::numbers::pi / 180.0;  // at sensitivity 1
+
+std::atomic<uint64_t> g_play_ms{0};
+std::atomic<int64_t> g_dx{0};
+std::atomic<int64_t> g_dy{0};
+bool g_captured = false;  // window thread
+
+uint64_t NowMs() {
+    auto since = std::chrono::steady_clock::now().time_since_epoch();
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
+}
+
+HWND Hwnd() { return static_cast<HWND>(app::Window()); }
+
+bool InPlay() { return NowMs() - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
+
+// the cursor held on the window's middle pixel, hidden by WM_SETCURSOR
+void Capture() {
+    if (g_captured) return;
+    g_captured = true;
+    RECT r;
+    GetClientRect(Hwnd(), &r);
+    POINT centre{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    ClientToScreen(Hwnd(), &centre);
+    RECT hold{centre.x, centre.y, centre.x + 1, centre.y + 1};
+    ClipCursor(&hold);
+    SetCursor(nullptr);
+}
+
+void Release() {
+    if (!g_captured) return;
+    g_captured = false;
+    ClipCursor(nullptr);
+    g_dx = 0;
+    g_dy = 0;
+}
+
+void UpdateCapture() {
+    bool hold = InPlay() && !sr::MenuOpen() && GetForegroundWindow() == Hwnd();
+    if (hold) Capture();
+    else Release();
+}
+
+void RawMouse(intptr_t lp) {
+    RAWINPUT raw;
+    UINT size = sizeof(raw);
+    if (GetRawInputData(HRAWINPUT(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == UINT(-1)) return;
+    if (raw.header.dwType != RIM_TYPEMOUSE || (raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return;
+    g_dx += raw.data.mouse.lLastX;
+    g_dy += raw.data.mouse.lLastY;
+}
+
+// motion since the last take, as radians
+double TakeYaw() {
+    const sr::Settings& s = sr::Get();
+    double yaw = double(g_dx.exchange(0)) * kRadiansPerCount * s.mouse_sensitivity_x;
+    return s.invert_mouse_x ? -yaw : yaw;
+}
+
+// the camera's pitch grows looking down, as the mouse's y does
+double TakePitch() {
+    const sr::Settings& s = sr::Get();
+    double pitch = double(g_dy.exchange(0)) * kRadiansPerCount * s.mouse_sensitivity_y;
+    return s.invert_mouse_y ? -pitch : pitch;
+}
+
+}  // namespace
+
+namespace sr {
+
+void MouseWindow(void* hwnd) {
+    RAWINPUTDEVICE mouse{0x01, 0x02, 0, static_cast<HWND>(hwnd)};  // generic desktop, mouse
+    RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+    SetTimer(static_cast<HWND>(hwnd), kCursorTimer, kCursorPollMs, nullptr);
+}
+
+bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
+    switch (msg) {
+        case WM_INPUT:
+            if (g_captured) RawMouse(lp);
+            return false;
+        case WM_TIMER:
+            if (wp != kCursorTimer) return false;
+            UpdateCapture();
+            *result = 0;
+            return true;
+        case WM_KILLFOCUS:
+            Release();
+            return false;
+        case WM_SETCURSOR:
+            if (!g_captured || LOWORD(lp) != HTCLIENT) return false;
+            SetCursor(nullptr);
+            *result = TRUE;
+            return true;
+    }
+    return false;
+}
+
+}  // namespace sr
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Camera_Yaw));
+PPC_EXTERN_FUNC(GUEST_ORIG(Camera_Pitch));
+
+// the frame's yaw turns on by the mouse's, the camera keeps it as its own
+PPC_FUNC(GUEST(Camera_Yaw)) {
+    g_play_ms.store(NowMs(), std::memory_order_relaxed);
+    GUEST_ORIG(Camera_Yaw)(ctx, base);
+    ctx.f[1] += TakeYaw();
+}
+
+// before the pitch limits apply
+PPC_FUNC(GUEST(Camera_Pitch)) {
+    uint32_t at = SYM_Camera + kCameraPitch;
+    float pitch = GF(at) + float(TakePitch());
+    uint32_t raw;
+    std::memcpy(&raw, &pitch, 4);
+    kernel::W32(at, raw);
+    GUEST_ORIG(Camera_Pitch)(ctx, base);
+}

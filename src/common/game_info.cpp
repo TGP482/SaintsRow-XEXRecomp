@@ -1,6 +1,8 @@
 #include "app/app.h"
 #include "common/keys.h"
 #include "common/menu.h"
+#include "common/mouse.h"
+#include "common/settings.h"
 #include "core/input.h"
 
 const app::GameInfo app::kGame = {
@@ -13,12 +15,14 @@ const app::GameInfo app::kGame = {
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xex with its folders beside it.",
     .images = {{"default.xex", "SaintsRow"}},
     .options = {},
-    .load = sr::keys::Load,
-    .save = sr::keys::Save,
+    .load = sr::LoadSettings,
+    .save = sr::SaveSettings,
     .init = nullptr,
     .loaded = nullptr,
-    .window = nullptr,
-    .message = sr::MenuMessage,
+    .window = sr::MouseWindow,
+    .message = [](void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
+        return sr::MenuMessage(hwnd, msg, wp, lp, result) || sr::MouseMessage(hwnd, msg, wp, lp, result);
+    },
     .ui = sr::DrawUi,
     // the game sees no buttons while the panel has the controller
     .pad = [](int port, input::Pad& pad) {

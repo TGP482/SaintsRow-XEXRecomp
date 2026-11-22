@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <iterator>
 #include <mutex>
@@ -26,6 +27,7 @@
 #include "audio/xaudio2.h"
 #include "common/keys.h"
 #include "common/panel_colors.h"
+#include "common/settings.h"
 
 namespace sr {
 
@@ -106,6 +108,10 @@ enum RowId {
     kTextureReplacement,
     kTextureDumping,
     kDumpFormat,
+    kSensitivityX,
+    kSensitivityY,
+    kInvertX,
+    kInvertY,
 };
 
 constexpr Row kSettingsRows[] = {
@@ -127,10 +133,15 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kDumpFormat, "DUMP FORMAT"},
 };
 
-// a bind row per action
+// mouse, then a bind row per action
 const std::vector<Row>& InputRows() {
     static const std::vector<Row> rows = [] {
-        std::vector<Row> out = {{Kind::Heading, -1, "ON FOOT"}};
+        std::vector<Row> out = {{Kind::Heading, -1, "MOUSE"},
+                                {Kind::Value, kSensitivityX, "HORIZONTAL SENSITIVITY"},
+                                {Kind::Value, kSensitivityY, "VERTICAL SENSITIVITY"},
+                                {Kind::Value, kInvertX, "INVERT X-AXIS"},
+                                {Kind::Value, kInvertY, "INVERT Y-AXIS"},
+                                {Kind::Heading, -1, "ON FOOT"}};
         for (int i = 0; i < keys::kActionCount; i++) out.push_back({Kind::Bind, i, keys::Label(i)});
         return out;
     }();
@@ -182,6 +193,16 @@ app::Mode StepResolution(app::Settings& s, int step) {
         s.height = native ? 0 : m.height;
     }
     return m;
+}
+
+// shown five times the stored value, 0.1 to 20.0 in steps of 0.1
+void StepSensitivity(float& stored, int step, char (&text)[64]) {
+    int tenths = int(std::lround(stored * 50.0f));
+    if (step) {
+        tenths = StepRange(tenths, 1, 200, 1, step);
+        stored = float(tenths) / 50.0f;
+    }
+    std::snprintf(text, sizeof(text), "%.1f", float(tenths) / 10.0f);
 }
 
 void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
@@ -245,6 +266,20 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "%s", kDumpFormatNames[i]);
             break;
         }
+        case kSensitivityX:
+            StepSensitivity(Get().mouse_sensitivity_x, step, text);
+            break;
+        case kSensitivityY:
+            StepSensitivity(Get().mouse_sensitivity_y, step, text);
+            break;
+        case kInvertX:
+            Flip(Get().invert_mouse_x, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().invert_mouse_x));
+            break;
+        case kInvertY:
+            Flip(Get().invert_mouse_y, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().invert_mouse_y));
+            break;
     }
 }
 
@@ -263,6 +298,7 @@ std::string RowText(int id, int step, app::Settings& s = app::Get()) {
 
 void RestoreDefaults(int page) {
     if (page == kKeyboardPage) {
+        Get() = Settings{};
         keys::ResetBinds();
         Changed(false);
         return;

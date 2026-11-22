@@ -1,0 +1,50 @@
+#include "common/settings.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include <toml++/toml.hpp>
+
+#include "common/keys.h"
+
+namespace sr {
+
+namespace {
+
+constexpr float kMinSensitivity = 0.02f;
+constexpr float kMaxSensitivity = 4.0f;
+
+float LoadSensitivity(const toml::table& t, const char* key, float value) {
+    return std::clamp(t[key].value_or(value), kMinSensitivity, kMaxSensitivity);
+}
+
+double Rounded(float v) { return std::round(v * 100.0) / 100.0; }
+
+}  // namespace
+
+Settings& Get() {
+    static Settings s;
+    return s;
+}
+
+void LoadSettings(const void* table) {
+    auto& t = *static_cast<const toml::table*>(table);
+    Settings& s = Get();
+    s.mouse_sensitivity_x = LoadSensitivity(t, "mouse_sensitivity_x", s.mouse_sensitivity_x);
+    s.mouse_sensitivity_y = LoadSensitivity(t, "mouse_sensitivity_y", s.mouse_sensitivity_y);
+    s.invert_mouse_x = t["invert_mouse_x"].value_or(s.invert_mouse_x);
+    s.invert_mouse_y = t["invert_mouse_y"].value_or(s.invert_mouse_y);
+    keys::Load(table);
+}
+
+void SaveSettings(void* table) {
+    auto& t = *static_cast<toml::table*>(table);
+    const Settings& s = Get();
+    t.insert_or_assign("mouse_sensitivity_x", Rounded(s.mouse_sensitivity_x));
+    t.insert_or_assign("mouse_sensitivity_y", Rounded(s.mouse_sensitivity_y));
+    t.insert_or_assign("invert_mouse_x", s.invert_mouse_x);
+    t.insert_or_assign("invert_mouse_y", s.invert_mouse_y);
+    keys::Save(table);
+}
+
+}  // namespace sr

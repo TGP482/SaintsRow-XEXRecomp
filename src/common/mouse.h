@@ -11,6 +11,9 @@ bool OnFoot();
 // wheel notches since the last take, up positive; any thread
 int TakeWheel();
 
+// window thread: HCURSOR from cursor.png or cursor.dds beside the exe sized to the frame, null without one
+void* MenuCursor();
+
 // GameInfo hooks
 void MouseWindow(void* hwnd);
 bool MouseMessage(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result);

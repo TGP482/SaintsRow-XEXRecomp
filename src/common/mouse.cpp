@@ -133,11 +133,14 @@ bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
         case WM_KILLFOCUS:
             Release();
             return false;
-        case WM_SETCURSOR:
-            if (!g_captured || LOWORD(lp) != HTCLIENT) return false;
-            SetCursor(nullptr);
+        case WM_SETCURSOR: {
+            if (LOWORD(lp) != HTCLIENT || sr::MenuOpen()) return false;
+            HCURSOR menu = g_captured ? nullptr : static_cast<HCURSOR>(sr::MenuCursor());
+            if (!g_captured && !menu) return false;
+            SetCursor(menu);
             *result = TRUE;
             return true;
+        }
     }
     return false;
 }

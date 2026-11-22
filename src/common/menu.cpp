@@ -175,6 +175,7 @@ const std::vector<Row>& InputRows() {
                                 {Kind::Heading, -1, "ON FOOT"}};
         for (int i = 0; i < keys::kActionCount; i++) {
             if (i == keys::kFirstVehicleAction) out.push_back({Kind::Heading, -1, "VEHICLE"});
+            if (i == keys::kFirstGeneralAction) out.push_back({Kind::Heading, -1, "GENERAL"});
             out.push_back({Kind::Bind, i, keys::Label(i)});
         }
         return out;

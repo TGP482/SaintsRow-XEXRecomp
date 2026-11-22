@@ -24,7 +24,7 @@ namespace sr::keys {
 namespace {
 
 // what an action presses on the pad
-enum class Target : uint8_t { Button, LeftTrigger, RightTrigger, MoveUp, MoveDown, MoveLeft, MoveRight, Walk };
+enum class Target : uint8_t { Button, LeftTrigger, RightTrigger, MoveUp, MoveDown, MoveLeft, MoveRight, Walk, Host };
 
 struct ActionInfo {
     const char* key;  // settings file name
@@ -76,6 +76,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"vehicle_next_station", "NEXT STATION", VK_OEM_PERIOD, 0, Target::Button, input::kDpadRight},
     {"vehicle_map", "MAP", 'M', 0, Target::Button, input::kBack},
     {"vehicle_pause", "PAUSE", VK_ESCAPE, 0, Target::Button, input::kStart},
+    {"toggle_hud", "TOGGLE HUD", 0, 0, Target::Host, 0},
 };
 
 // keys that always press the same control, for the game's menus
@@ -161,6 +162,7 @@ constexpr int kTapPolls = 2;  // a wheel notch holds its key this many polls, th
 
 std::atomic<uint8_t> g_wheel_held{0};  // the wheel key a notch holds down now
 std::atomic<bool> g_kbm{false};
+std::atomic<bool> g_hud_hidden{false};
 
 constexpr uint8_t kPadTrigger = 0x20;  // a trigger past this, or a stick past kPadStick, is the controller in use
 constexpr int kPadStick = 16000;
@@ -179,6 +181,14 @@ bool IsMouse(uint8_t vk) {
 bool BindDown(uint8_t vk, bool play) { return Down(vk) && (play || !IsMouse(vk)); }
 
 bool Held(int action, bool play) { return BindDown(Key(action, 0), play) || BindDown(Key(action, 1), play); }
+
+// guest thread: each press of TOGGLE HUD flips the HUD
+void UpdateHud() {
+    static bool was_held = false;
+    bool held = Held(kToggleHud, true);
+    if (held && !was_held) g_hud_hidden = !g_hud_hidden;
+    was_held = held;
+}
 
 // guest thread: each wheel notch taps its wheel key
 void UpdateWheel() {
@@ -264,6 +274,7 @@ void PressKeys(input::Pad& pad) {
     if (GetForegroundWindow() != static_cast<HWND>(app::Window())) return;
     pad.connected = true;
     UpdateWheel();
+    UpdateHud();
     bool play = InPlay();
     int x = 0;
     int y = 0;
@@ -271,7 +282,7 @@ void PressKeys(input::Pad& pad) {
     // menus and films take the on foot keys
     bool vehicle = play && !OnFoot();
     int first = vehicle ? kFirstVehicleAction : 0;
-    int last = vehicle ? kActionCount : kFirstVehicleAction;
+    int last = vehicle ? kFirstGeneralAction : kFirstVehicleAction;
     for (int i = first; i < last; i++) {
         if (!Held(i, play)) continue;
         switch (kActions[i].target) {
@@ -283,6 +294,7 @@ void PressKeys(input::Pad& pad) {
             case Target::MoveLeft: x--; break;
             case Target::MoveRight: x++; break;
             case Target::Walk: walk = true; break;
+            case Target::Host: break;
         }
     }
     for (const Fixed& f : kFixed)
@@ -312,6 +324,8 @@ void Merge(input::Pad& pad) {
 }
 
 bool KbmActive() { return g_kbm; }
+
+bool HudHidden() { return g_hud_hidden; }
 
 void NoteKbm() { g_kbm = true; }
 

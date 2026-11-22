@@ -10,15 +10,16 @@ struct Pad;
 
 namespace sr::keys {
 
-// the console layout on foot, then in a vehicle, in panel order
+// the console layout on foot, then in a vehicle, then the port's own, in panel order
 enum Action : int {
     kMoveForward, kMoveBack, kMoveLeft, kMoveRight, kWalk, kSprint, kJump, kCrouch, kFire, kLeftPunch, kKick, kReload,
     kAction, kWeaponSelect, kZoom, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause,
     kAccelerate, kReverse, kSteerLeft, kSteerRight, kHandbrake, kVehicleFire, kExitVehicle, kVehicleWeaponSelect,
     kLookLeft, kLookRight, kLookBehind, kHorn, kNitrous, kVehicleHomies, kVehicleCancelActivity, kPreviousStation,
-    kNextStation, kVehicleMap, kVehiclePause, kActionCount
+    kNextStation, kVehicleMap, kVehiclePause, kToggleHud, kActionCount
 };
 constexpr int kFirstVehicleAction = kAccelerate;
+constexpr int kFirstGeneralAction = kToggleHud;
 
 // the wheel's notches as keys, on virtual key codes Windows leaves unassigned
 constexpr uint8_t kWheelUp = 0x0E;
@@ -34,6 +35,9 @@ uint8_t PressedKey();  // a bindable key or mouse button held now, 0 for none
 
 // the held keys onto the keyboard port's pad, while the game window has the keyboard
 void Merge(input::Pad& pad);
+
+// TOGGLE HUD has hidden the HUD; any thread
+bool HudHidden();
 
 // the keyboard or mouse was used after the keyboard port's controller; any thread
 bool KbmActive();

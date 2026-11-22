@@ -37,4 +37,5 @@ const app::GameInfo app::kGame = {
                          .bar_empty = 0xFF342A0F,
                          .bar_full = 0xFF9C7D2C,
                          .lit_text = 0xFF000000},
+    .languages = {app::kEnglish, app::kFrench, app::kGerman, app::kItalian, app::kSpanish},
 };

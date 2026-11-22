@@ -46,6 +46,17 @@ constexpr uint32_t kDumpFormats[] = {0, 1};
 const char* const kDumpFormatNames[] = {"PNG", "DDS"};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
+const char* LanguageName(uint32_t language) {
+    switch (language) {
+        case app::kEnglish: return "ENGLISH";
+        case app::kFrench: return "FRENCH";
+        case app::kGerman: return "GERMAN";
+        case app::kItalian: return "ITALIAN";
+        case app::kSpanish: return "SPANISH";
+        default: return "AUTOMATIC";
+    }
+}
+
 int StepIndex(int index, int step, int count) {
     if (count <= 0) return 0;
     index = (index + step) % count;
@@ -104,6 +115,7 @@ enum RowId {
     kMsaa,
     kAniso,
     kPauseOnFocusLoss,
+    kLanguage,
     kAudioOutput,
     kTextureReplacement,
     kTextureDumping,
@@ -126,6 +138,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
+    {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
     {Kind::Heading, -1, "TEXTURES"},
     {Kind::Value, kTextureReplacement, "TEXTURE REPLACEMENT"},
@@ -205,6 +218,19 @@ void StepSensitivity(float& stored, int step, char (&text)[64]) {
     std::snprintf(text, sizeof(text), "%.1f", float(tenths) / 10.0f);
 }
 
+// automatic, then the languages the game ships; the game reads it at boot
+void StepLanguage(app::Settings& s, int step, char (&text)[64]) {
+    std::vector<uint32_t> list = {0};
+    list.insert(list.end(), app::kGame.languages.begin(), app::kGame.languages.end());
+    int i = 0;
+    for (int k = 0; k < int(list.size()); k++) {
+        if (list[size_t(k)] == s.language) i = k;
+    }
+    if (step) s.language = list[size_t(StepIndex(i, step, int(list.size())))];
+    bool restart = app::ResolveLanguage(s.language) != app::BootLanguage();
+    std::snprintf(text, sizeof(text), restart ? "%s (RESTART)" : "%s", LanguageName(s.language));
+}
+
 void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
     switch (id) {
         case kDisplayMode: {
@@ -246,6 +272,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kPauseOnFocusLoss:
             Flip(s.pause_on_focus_loss, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(s.pause_on_focus_loss));
+            break;
+        case kLanguage:
+            StepLanguage(s, step, text);
             break;
         case kAudioOutput: {
             int i = StepTable(kAudioOutputs, s.audio_output, step);
@@ -314,6 +343,7 @@ void RestoreDefaults(int page) {
     s.msaa = def.msaa;
     s.aniso = def.aniso;
     s.pause_on_focus_loss = def.pause_on_focus_loss;
+    s.language = def.language;
     s.audio_output = def.audio_output;
     audio::SetOutputMode(s.audio_output);
     s.custom_textures = def.custom_textures;

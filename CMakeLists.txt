@@ -40,6 +40,8 @@ if(NOT GAME_PARTITIONS)
 endif()
 
 add_xex_image(SaintsRow default.xex game.toml ${GAME_PARTITIONS} game)
+# diag: function names for the sampler
+target_compile_options(SaintsRow PRIVATE -gline-tables-only)
 
 # build_info.h for the version resource, rewritten only when the commit changes
 find_package(Git QUIET)

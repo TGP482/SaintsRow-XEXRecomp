@@ -31,7 +31,7 @@ constexpr uint64_t kPlayTimeoutMs = 250;  // the camera stops running in menus a
 constexpr double kRadiansPerCount = 0.05 * std::numbers::pi / 180.0;  // at sensitivity 1
 
 std::atomic<uint64_t> g_play_ms{0};
-std::atomic<uint64_t> g_on_foot_ms{0};
+std::atomic<bool> g_in_vehicle{false};
 std::atomic<int64_t> g_dx{0};
 std::atomic<int64_t> g_dy{0};
 std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
@@ -102,7 +102,7 @@ namespace sr {
 
 bool InPlay() { return NowMs() - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
 
-bool OnFoot() { return NowMs() - g_on_foot_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
+bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 
 int TakeWheel() {
     int delta = g_wheel.load();
@@ -149,11 +149,17 @@ bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Camera_Yaw));
 PPC_EXTERN_FUNC(GUEST_ORIG(Camera_Pitch));
-PPC_EXTERN_FUNC(GUEST_ORIG(Camera_OnFootInput));
+PPC_EXTERN_FUNC(GUEST_ORIG(VehicleControls_Enter));
+PPC_EXTERN_FUNC(GUEST_ORIG(VehicleControls_Exit));
 
-PPC_FUNC(GUEST(Camera_OnFootInput)) {
-    g_on_foot_ms.store(NowMs(), std::memory_order_relaxed);
-    GUEST_ORIG(Camera_OnFootInput)(ctx, base);
+PPC_FUNC(GUEST(VehicleControls_Enter)) {
+    g_in_vehicle.store(true, std::memory_order_relaxed);
+    GUEST_ORIG(VehicleControls_Enter)(ctx, base);
+}
+
+PPC_FUNC(GUEST(VehicleControls_Exit)) {
+    g_in_vehicle.store(false, std::memory_order_relaxed);
+    GUEST_ORIG(VehicleControls_Exit)(ctx, base);
 }
 
 // the frame's yaw turns on by the mouse's, the camera keeps it as its own

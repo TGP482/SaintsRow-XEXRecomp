@@ -10,7 +10,7 @@ namespace sr {
 
 // the follow camera ran in the last 250 ms, else a menu, a loading screen or a film has the screen; any thread
 bool InPlay();
-// in play with the on foot camera input running, else in a vehicle; any thread
+// not in a vehicle's controls; any thread
 bool OnFoot();
 // wheel notches since the last take, up positive; any thread
 int TakeWheel();

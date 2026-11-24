@@ -21,6 +21,7 @@ const app::GameInfo app::kGame = {
     .loaded = nullptr,
     .window = sr::MouseWindow,
     .message = [](void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
+        sr::NoteMenuMouse(msg);
         return sr::MenuMessage(hwnd, msg, wp, lp, result) || sr::MouseMessage(hwnd, msg, wp, lp, result);
     },
     .ui = sr::DrawUi,

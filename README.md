@@ -36,7 +36,6 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
 - **Language** - Choose between Automatic, which follows the Windows display language, English, French, German, Italian and Spanish.
 - **Audio Output** - Choose between Automatic, which follows the speakers set up in Windows, Mono, 2.0 Stereo and 5.1 Surround.
-- **Exit to Desktop** - Adds an Exit to Desktop option to the main menu.
 
 ### Textures
 - **Texture Replacement** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe.
@@ -44,11 +43,9 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
 
 ### Input
-- **Mouse and Keyboard** - Full keyboard and mouse support with raw input, adjustable horizontal and vertical sensitivity and rebindable controls. Button prompts and menu text show your keys instead of the Xbox 360 buttons.
+- **Mouse and Keyboard** - Full keyboard and mouse support with raw input, adjustable horizontal and vertical sensitivity and rebindable controls. Button prompts and menu text show your keys instead of the Xbox 360 buttons. The mouse cursor selects the game's menu items as it moves over them and a left click picks one.
 - **Controller** - Controller with SDL3 support, for Xbox, PlayStation and Switch controllers, with hot plugging and rumble.
 - **Gyro Aiming** - Adds gyro aiming for controllers with motion sensors, such as the DualSense, DualShock 4 and Switch Pro Controller. Works together with the right stick.
-- **Input Devices** - Picks whether Player 1 uses the keyboard and mouse or a controller.
-- **Toggle HUD** - Hides the HUD with a key, unbound by default.
 
 ### Miscellaneous
 - **Custom Menu Cursor** - Place a `cursor.png` (or `cursor.dds`) beside the exe to replace the Windows arrow in the game's menus.

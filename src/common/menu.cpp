@@ -901,7 +901,7 @@ const char* options::PageTitle(int page) { return kPages[page]; }
 
 std::vector<options::Row> options::Rows(int page) {
     std::vector<options::Row> out;
-    for (const Row& r : PageRows(page)) {
+    for (const auto& r : PageRows(page)) {
         options::Row::Kind kind = options::Row::Value;
         if (r.kind == Kind::Heading) kind = options::Row::Heading;
         if (r.kind == Kind::Bind) kind = options::Row::Bind;

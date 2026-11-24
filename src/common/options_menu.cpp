@@ -1,9 +1,10 @@
-// RECOMP SETTINGS, MOUSE AND KEYBOARD and CONTROLLER in the game's OPTIONS menu, after CONTROLS, DISPLAY and AUDIO.
+// Recomp Settings, Mouse and Keyboard and Controller in the game's OPTIONS menu, after CONTROLS, DISPLAY and AUDIO.
 // Each opens on a list of its categories, then a category's rows, the F10 panel's own; Left and Right change a
 // value, A on a bind waits for the key, B goes back up. The pages run in the CONTROLS page's menu state (0x16) with
 // its build and input replaced, so the game draws them as any options page, a value in a one choice widget.
 #include "common/options_menu.h"
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -71,7 +72,7 @@ int g_category = -1;  // its heading's index in the page's rows, -1 for the cate
 std::vector<O::Row> g_rows;  // the rows on the list now, in list order
 int g_capture = -1;  // the list item of the bind waiting for a key
 bool g_capture_armed = false;
-constexpr char kResetLabel[] = "RESET TO DEFAULT";
+constexpr char kResetLabel[] = "Reset to Default";
 
 bool EnsureBlock() {
     if (g_block.header) return true;
@@ -86,9 +87,34 @@ bool EnsureBlock() {
     return true;
 }
 
+// the panel's upper case words in title case; acronyms, mixed case words and key names stay as they are
+std::string TitleCase(std::string_view text) {
+    static constexpr std::string_view kAcronyms[] = {"HDR", "MSAA", "SMAA", "FPS", "PNG", "DDS", "HUD", "LMB", "RMB",
+                                                     "MMB"};
+    static constexpr std::string_view kSmallWords[] = {"AND", "OR", "TO", "OF"};
+    std::string out(text);
+    size_t start = 0;
+    while (start < out.size()) {
+        size_t end = std::min(out.find(' ', start), out.size());
+        std::string_view word = std::string_view(out).substr(start, end - start);
+        bool upper = std::none_of(word.begin(), word.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+        bool acronym = std::ranges::find(kAcronyms, word) != std::end(kAcronyms);
+        bool small = start > 0 && std::ranges::find(kSmallWords, word) != std::end(kSmallWords);
+        if (upper && !acronym) {
+            size_t first = small ? start : start + 1;
+            for (size_t i = first; i < end; i++) {
+                if (out[i] >= 'A' && out[i] <= 'Z') out[i] = char(out[i] - 'A' + 'a');
+            }
+        }
+        start = end + 1;
+    }
+    return out;
+}
+
 void PutText(uint32_t at, std::string_view text) {
+    std::string title = TitleCase(text);
     uint32_t n = 0;
-    for (; n < text.size() && n + 1 < kTextChars; n++) W16(at + n * 2, uint8_t(text[n]));
+    for (; n < title.size() && n + 1 < kTextChars; n++) W16(at + n * 2, uint8_t(title[n]));
     W16(at + n * 2, 0);
 }
 
@@ -244,7 +270,7 @@ void Confirm(PPCContext& ctx, uint32_t item) {
     if (r.kind == O::Row::Bind) {
         g_capture = int(item);
         g_capture_armed = false;
-        PutText(g_block.values + item * kTextBytes, "PRESS A KEY");
+        PutText(g_block.values + item * kTextBytes, "Press a Key");
         return;
     }
     O::Step(r, 1);

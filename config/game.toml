@@ -83,7 +83,7 @@ Strings_Find                         = 0x8251F318  # (table, key hash) the text 
 Text_ButtonTag                       = 0x8251D0C0  # (text in out, icon out) a "<btn name>" tag, for draw, measure, wrap
 # the port's pages in OPTIONS (src/common/options_menu.cpp), drawn as the CONTROLS page
 OptionsSelection_return              = 0x82348F3C  # 823487B8, the OPTIONS build's Menu_SetSelection
-OptionsPick_return                   = 0x823490E4  # 82349018 picked an item, it acts on 0 to 2 only
+OptionsPick_return                   = 0x823491C8  # 82349018 played the select sound for A, it acts on items 0 to 2 only
 Options_Context                      = 0x823494D0  # 0 in the front end, else the pause menu's options
 Controls_Build                       = 0x82345E38  # menu state 0x16 entered
 Controls_Input                       = 0x82346B98  # menu state 0x16 each frame
@@ -111,6 +111,8 @@ Draw_SetColour                       = 0x8263E7D8  # (r, g, b, a) for the 2D dra
 Screen_Size                          = 0x8263D818  # the 2D target's {width, height}
 Screen_SafeX                         = 0x8263DEB8  # the side margin in pixels
 Screen_SafeY                         = 0x8263DFB0  # the top and bottom margin in pixels
+# the mouse in the game's menus (src/common/menu_mouse.cpp), with Text_Draw, Input_Held and Input_Confirm
+MenuItemText_return                  = 0x8228A728  # 82289F50 drew a list item's label
 # Exit to Desktop on the main menu (src/common/exit_menu.cpp)
 Menu_AddItem                         = 0x8228BAB0  # (text, widget, select, id, enabled, flag) onto MenuList
 Menu_SetSelection                    = 0x8228BE98  # (item) selects it, the main menu build's last list call

@@ -113,6 +113,7 @@ Screen_SafeX                         = 0x8263DEB8  # the side margin in pixels
 Screen_SafeY                         = 0x8263DFB0  # the top and bottom margin in pixels
 # the mouse in the game's menus (src/common/menu_mouse.cpp), with Text_Draw, Input_Held and Input_Confirm
 MenuItemText_return                  = 0x8228A728  # 82289F50 drew a list item's label
+Menu_Highlight                       = 0x8228B6E0  # (old item, new item) fades the highlight from one to the other
 # Exit to Desktop on the main menu (src/common/exit_menu.cpp)
 Menu_AddItem                         = 0x8228BAB0  # (text, widget, select, id, enabled, flag) onto MenuList
 Menu_SetSelection                    = 0x8228BE98  # (item) selects it, the main menu build's last list call

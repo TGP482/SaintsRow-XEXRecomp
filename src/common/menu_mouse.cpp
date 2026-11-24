@@ -1,8 +1,9 @@
-// The mouse in the game's menus: the item a moving cursor is over becomes the selection, reached by pressing up and
-// down on the keyboard's pad so every menu moves as it would for a controller, and a left click on an item presses A.
+// The mouse in the game's menus: the item a moving cursor is over becomes the selection, the last move onto it a press
+// of up or down on the keyboard's pad so every menu updates as it would for a controller; a left click presses A.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -75,6 +76,29 @@ bool CursorOnScreen(int screen_w, int screen_h, float& x, float& y) {
     return true;
 }
 
+// the item's place on the list, -1 when it is not on it
+int IndexOf(uint32_t list, uint32_t text) {
+    uint32_t first = R32(list + kListFirst);
+    uint32_t item = first;
+    int count = R16(list + kListCount);
+    for (int i = 0; item && i < count; i++) {
+        if (R32(item + kItemText) == text) return i;
+        item = R32(item + kItemNext);
+    }
+    return -1;
+}
+
+// the selection jumps to the target's neighbour, so the one press left makes the menu's own move onto it
+void JumpNextTo(PPCContext& ctx, uint32_t text) {
+    uint32_t list = R32(SYM_MenuList);
+    int index = list ? IndexOf(list, text) : -1;
+    int selected = list ? R16(list + kListSelected) : -1;
+    if (index < 0 || selected >= R16(list + kListCount) || std::abs(index - selected) < 2) return;
+    int next = index < selected ? index + 1 : index - 1;
+    CallGuest(ctx, SYM_Menu_SetSelection, {uint32_t(next)});
+    if (R16(list + kListSelected) == next) CallGuest(ctx, SYM_Menu_Highlight, {uint32_t(selected), uint32_t(next)});
+}
+
 // an item's label about to be drawn: (x, y, text, unused, font) and f1 its scale
 void NoteItem(PPCContext& ctx) {
     if (sr::InPlay() || sr::MenuOpen()) return;
@@ -87,12 +111,12 @@ void NoteItem(PPCContext& ctx) {
     double scale = ctx.f[1];
     CallGuest(ctx, SYM_Text_Measure, {g_measure, g_measure + 4, text, 0xFFFFFFFFu, font});
     uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
-    ctx.f[1] = scale;
+    float right = x + float(int32_t(R32(g_measure)) * scale);
     float bottom = y + float(int32_t(R32(g_measure + 4)) * scale);
     float cx = 0;
     float cy = 0;
     bool on = CursorOnScreen(int32_t(R32(screen)), int32_t(R32(screen + kScreenHeight)), cx, cy);
-    bool inside = on && cx >= x && cy >= y && cy < bottom;
+    bool inside = on && cx >= x && cx < right && cy >= y && cy < bottom;
     // where labels overlap, the item already under the cursor keeps it
     uint32_t hover = g_hover.load();
     bool kept = hover && hover != text && Recent(g_hover_ms) && cy >= g_hover_top && cy < g_hover_bottom;
@@ -101,22 +125,14 @@ void NoteItem(PPCContext& ctx) {
         g_hover_ms = NowMs();
         g_hover_top = y;
         g_hover_bottom = bottom;
-        if (Recent(g_moved_ms)) g_target = text;
+        if (Recent(g_moved_ms)) {
+            g_target = text;
+            JumpNextTo(ctx, text);
+        }
     } else if (!inside && hover == text) {
         g_hover = 0;
     }
-}
-
-// the item's place on the list, -1 when it is not on it
-int IndexOf(uint32_t list, uint32_t text) {
-    uint32_t first = R32(list + kListFirst);
-    uint32_t item = first;
-    int count = R16(list + kListCount);
-    for (int i = 0; item && i < count; i++) {
-        if (R32(item + kItemText) == text) return i;
-        item = R32(item + kItemNext);
-    }
-    return -1;
+    ctx.f[1] = scale;
 }
 
 void DropTarget() {

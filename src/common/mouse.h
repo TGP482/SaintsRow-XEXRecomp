@@ -2,6 +2,10 @@
 #pragma once
 #include <cstdint>
 
+namespace input {
+struct Pad;
+}
+
 namespace sr {
 
 // the follow camera ran in the last 250 ms, else a menu, a loading screen or a film has the screen; any thread
@@ -16,6 +20,8 @@ void* MenuCursor();
 
 // window thread: the cursor's moves and left clicks, for the game's menus
 void NoteMenuMouse(uint32_t msg);
+// the keyboard port's pad: the presses the mouse makes in the game's menus
+void MenuMousePad(input::Pad& pad);
 
 // GameInfo hooks
 void MouseWindow(void* hwnd);

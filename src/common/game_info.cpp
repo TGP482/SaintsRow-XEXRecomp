@@ -27,8 +27,12 @@ const app::GameInfo app::kGame = {
     .ui = sr::DrawUi,
     // the game sees no buttons while the panel has the controller
     .pad = [](int port, input::Pad& pad) {
-        if (sr::MenuOpen()) pad = input::Pad{.connected = pad.connected};
-        else if (port == input::KeyboardPort()) sr::keys::Merge(pad);
+        if (sr::MenuOpen()) {
+            pad = input::Pad{.connected = pad.connected};
+        } else if (port == input::KeyboardPort()) {
+            sr::keys::Merge(pad);
+            sr::MenuMousePad(pad);
+        }
     },
     // no rumble on keyboard and mouse
     .rumble = [](int port, uint16_t& left, uint16_t& right) {

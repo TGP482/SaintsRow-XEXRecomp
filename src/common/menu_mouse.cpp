@@ -1,5 +1,5 @@
-// The mouse in the game's menus: the item a moving cursor is over becomes the selection, reached through the menu's
-// own up and down so every page keeps its bookkeeping, and a left click on an item picks it as A does.
+// The mouse in the game's menus: the item a moving cursor is over becomes the selection, reached by pressing up and
+// down on the keyboard's pad so every menu moves as it would for a controller, and a left click on an item presses A.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -15,6 +15,7 @@
 #include "app/app.h"
 #include "common/menu.h"
 #include "common/mouse.h"
+#include "core/input.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -32,12 +33,11 @@ constexpr uint32_t kItemNext = 0x04;
 constexpr uint32_t kItemText = 0x08;
 // Screen_Size: {s32 width, s32 height}
 constexpr uint32_t kScreenHeight = 4;
-// the actions the menus step with
-constexpr uint32_t kUp = 0x25;
-constexpr uint32_t kDown = 0x26;
 
 constexpr uint64_t kFreshMs = 100;  // older, the menu is no longer drawn or the cursor no longer moving
-constexpr uint64_t kClickMs = 250;  // how long a click waits for the selection to reach its item
+constexpr uint64_t kClickMs = 1000;  // how long a click waits for the selection to reach its item
+constexpr uint64_t kHoldMs = 100;  // shorter than the menus' repeat delay
+constexpr uint64_t kReleaseMs = 50;
 
 std::atomic<uint64_t> g_moved_ms{0};
 std::atomic<uint64_t> g_click_ms{0};
@@ -45,7 +45,13 @@ std::atomic<uint32_t> g_hover{0};  // the label under the cursor
 std::atomic<uint64_t> g_hover_ms{0};
 std::atomic<uint32_t> g_target{0};  // the label the selection steps to
 uint32_t g_measure = 0;  // Text_Measure's {width, height}
-int g_stepped_from = -1;  // menu thread: the selection the last step left
+float g_hover_top = 0;  // draw thread: the hovered label's rows
+float g_hover_bottom = 0;
+// pad thread: the selection the last step left, the button held and when it went down or up
+int g_stepped_from = -1;
+uint16_t g_pressed = 0;
+uint64_t g_press_ms = 0;
+uint64_t g_release_ms = 0;
 
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
@@ -86,11 +92,17 @@ void NoteItem(PPCContext& ctx) {
     float cx = 0;
     float cy = 0;
     bool on = CursorOnScreen(int32_t(R32(screen)), int32_t(R32(screen + kScreenHeight)), cx, cy);
-    if (on && cx >= x && cy >= y && cy < bottom) {
+    bool inside = on && cx >= x && cy >= y && cy < bottom;
+    // where labels overlap, the item already under the cursor keeps it
+    uint32_t hover = g_hover.load();
+    bool kept = hover && hover != text && Recent(g_hover_ms) && cy >= g_hover_top && cy < g_hover_bottom;
+    if (inside && !kept) {
         g_hover = text;
         g_hover_ms = NowMs();
+        g_hover_top = y;
+        g_hover_bottom = bottom;
         if (Recent(g_moved_ms)) g_target = text;
-    } else if (g_hover == text) {
+    } else if (!inside && hover == text) {
         g_hover = 0;
     }
 }
@@ -112,39 +124,36 @@ void DropTarget() {
     g_stepped_from = -1;
 }
 
-// up or down for the mouse: one step a query toward the target, given up once a step did not move the selection
-bool Steps(uint32_t action) {
-    uint32_t target = g_target.load();
-    if (!target || (action != kUp && action != kDown)) return false;
+// the pad button the mouse presses: up or down toward the target, then A for a click on the selection
+uint16_t MouseButton() {
     uint32_t list = R32(SYM_MenuList);
-    int index = list && Recent(g_hover_ms) ? IndexOf(list, target) : -1;
-    int selected = list ? R16(list + kListSelected) : -1;
+    if (!list || !Recent(g_hover_ms)) {
+        DropTarget();
+        g_click_ms = 0;
+        return 0;
+    }
+    int selected = R16(list + kListSelected);
+    uint64_t click = g_click_ms.load();
+    uint32_t hover = g_hover.load();
+    if (click && (NowMs() - click > kClickMs || !hover)) {
+        g_click_ms = 0;
+    } else if (click && IndexOf(list, hover) == selected) {
+        g_click_ms = 0;
+        DropTarget();
+        return input::kA;
+    } else if (click) {
+        g_target = hover;
+    }
+    uint32_t target = g_target.load();
+    if (!target) return 0;
+    int index = IndexOf(list, target);
     bool reachable = index >= 0 && selected < R16(list + kListCount) && R8(list + kListEnabled + index);
     if (!reachable || index == selected || selected == g_stepped_from) {
         DropTarget();
-        return false;
+        return 0;
     }
-    if (action != (index < selected ? kUp : kDown)) return false;
     g_stepped_from = selected;
-    return true;
-}
-
-// a left click picks the item under it, once the selection is there
-bool Clicked() {
-    uint64_t click = g_click_ms.load();
-    if (!click) return false;
-    uint32_t list = R32(SYM_MenuList);
-    uint32_t hover = g_hover.load();
-    if (NowMs() - click > kClickMs || !list || !hover || !Recent(g_hover_ms)) {
-        g_click_ms = 0;
-        return false;
-    }
-    if (IndexOf(list, hover) != R16(list + kListSelected)) {
-        g_target = hover;
-        return false;
-    }
-    g_click_ms = 0;
-    return true;
+    return index < selected ? input::kDpadUp : input::kDpadDown;
 }
 
 }  // namespace
@@ -154,22 +163,30 @@ void sr::NoteMenuMouse(uint32_t msg) {
     if (msg == WM_LBUTTONDOWN) g_click_ms = NowMs();
 }
 
+// the pad is polled far more often than the menus read it: a press holds until the selection moves or kHoldMs pass,
+// then a release of kReleaseMs, so the menu sees each one
+void sr::MenuMousePad(input::Pad& pad) {
+    uint64_t now = NowMs();
+    if (g_pressed) {
+        uint32_t list = R32(SYM_MenuList);
+        bool moved = list && R16(list + kListSelected) != g_stepped_from;
+        bool holding = (g_pressed == input::kA || !moved) && now - g_press_ms < kHoldMs;
+        if (holding) {
+            pad.buttons |= g_pressed;
+            return;
+        }
+        g_pressed = 0;
+        g_release_ms = now;
+    }
+    if (now - g_release_ms < kReleaseMs) return;
+    g_pressed = MouseButton();
+    g_press_ms = now;
+    pad.buttons |= g_pressed;
+}
+
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_Draw));
-PPC_EXTERN_FUNC(GUEST_ORIG(Input_Held));
-PPC_EXTERN_FUNC(GUEST_ORIG(Input_Confirm));
 
 PPC_FUNC(GUEST(Text_Draw)) {
     if (uint32_t(ctx.lr) == SYM_MenuItemText_return) NoteItem(ctx);
     GUEST_ORIG(Text_Draw)(ctx, base);
-}
-
-PPC_FUNC(GUEST(Input_Held)) {
-    uint32_t action = uint32_t(ctx.r[3]);
-    GUEST_ORIG(Input_Held)(ctx, base);
-    if (!(ctx.r[3] & 0xFF) && Steps(action)) ctx.r[3] = 1;
-}
-
-PPC_FUNC(GUEST(Input_Confirm)) {
-    GUEST_ORIG(Input_Confirm)(ctx, base);
-    if (!(ctx.r[3] & 0xFF) && Clicked()) ctx.r[3] = 1;
 }

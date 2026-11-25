@@ -403,8 +403,9 @@ void PressKeys(input::Pad& pad) {
     if (!play && Live(kWheelUp)) pad.buttons |= input::kDpadUp;
     if (!play && Live(kWheelDown)) pad.buttons |= input::kDpadDown;
     if (!x && !y) return;
-    // a diagonal stays on the stick's circle
-    double scale = (walk ? kWalkSpeed : 1.0) * 32767.0 / std::hypot(double(x), double(y));
+    // in play a diagonal stays on the stick's circle; menus press each axis fully, as the map pans each by its cube
+    double length = play ? std::hypot(double(x), double(y)) : 1.0;
+    double scale = (walk ? kWalkSpeed : 1.0) * 32767.0 / length;
     pad.lx = int16_t(std::lround(x * scale));
     pad.ly = int16_t(std::lround(y * scale));
 }

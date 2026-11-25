@@ -24,6 +24,7 @@ struct Settings {
     float pad_sensitivity_x = 1.0f;  // the right stick's look, on foot and in vehicles
     float pad_sensitivity_y = 1.0f;
     bool aim_assist = true;  // the controller's; never on keyboard and mouse
+    uint32_t vibration_strength = 100;  // percent of the game's rumble, 10 to 200
     gyro::Settings gyro;  // the controller's gyro turns the view, beside the right stick
     bool invincible = false;  // the player takes no damage
     bool noclip = false;  // the noclip key flies the player

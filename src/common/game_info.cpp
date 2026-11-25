@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "app/app.h"
 #include "common/keys.h"
 #include "common/menu.h"
@@ -37,11 +39,12 @@ const app::GameInfo app::kGame = {
         // the keyboard never unplugs, so no controller disconnected box while unfocused or in the panel
         if (port == input::KeyboardPort()) pad.connected = true;
     },
-    // no rumble on keyboard and mouse
+    // VIBRATION STRENGTH, and no rumble on keyboard and mouse
     .rumble = [](int port, uint16_t& left, uint16_t& right) {
-        if (port != input::KeyboardPort() || !sr::keys::KbmActive()) return;
-        left = 0;
-        right = 0;
+        uint32_t strength = sr::Get().vibration_strength;
+        if (port == input::KeyboardPort() && sr::keys::KbmActive()) strength = 0;
+        left = uint16_t(std::min<uint32_t>(left * strength / 100, 0xFFFF));
+        right = uint16_t(std::min<uint32_t>(right * strength / 100, 0xFFFF));
     },
     // the main menu: its panel, the logo's silver, unselected rows, the gold highlight and its black label
     .compiler_colours = {.background = 0xFF100B09,

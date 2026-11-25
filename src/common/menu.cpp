@@ -147,6 +147,7 @@ enum RowId {
     kPadSensitivityX,
     kPadSensitivityY,
     kAimAssist,
+    kVibration,
     kGyroAiming,
     kGyroSensitivity,
     kGyroAxis,
@@ -215,6 +216,7 @@ constexpr Row kControllerRows[] = {
     {Kind::Value, kPadSensitivityX, "HORIZONTAL SENSITIVITY"},
     {Kind::Value, kPadSensitivityY, "VERTICAL SENSITIVITY"},
     {Kind::Value, kAimAssist, "AIM ASSIST"},
+    {Kind::Value, kVibration, "VIBRATION STRENGTH"},
     {Kind::Heading, -1, "GYRO"},
     {Kind::Value, kGyroAiming, "GYRO AIMING"},
     {Kind::Value, kGyroSensitivity, "GYRO SENSITIVITY"},
@@ -564,6 +566,12 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().aim_assist, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().aim_assist));
             break;
+        case kVibration: {
+            uint32_t& v = Get().vibration_strength;
+            if (step) v = uint32_t(StepRange(int(v), 10, 200, 10, step));
+            std::snprintf(text, sizeof(text), v == 100 ? "%u%% (DEFAULT)" : "%u%%", v);
+            break;
+        }
         case kGyroAiming:
         case kGyroSensitivity:
         case kGyroAxis:
@@ -620,6 +628,7 @@ void RestoreDefaults(int page) {
         Get().pad_sensitivity_x = defaults.pad_sensitivity_x;
         Get().pad_sensitivity_y = defaults.pad_sensitivity_y;
         Get().aim_assist = defaults.aim_assist;
+        Get().vibration_strength = defaults.vibration_strength;
         Get().gyro = defaults.gyro;
         Changed(false);
         return;

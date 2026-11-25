@@ -48,6 +48,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Mouse and Keyboard** - Full keyboard and mouse support with raw input, adjustable horizontal and vertical sensitivity and rebindable controls. Button prompts and menu text show your keys instead of the Xbox 360 buttons. The mouse cursor selects the game's menu items as it moves over them and a left click picks one.
 - **Controller** - Controller with SDL3 support, for Xbox, PlayStation and Switch controllers, with hot plugging and rumble.
 - **Aim Assist** - Enables or disables controller aim assist.
+- **Vibration Strength** - Scales the controller's vibration from 10% to 200%.
 - **Gyro Aiming** - Adds gyro aiming for controllers with motion sensors, such as the DualSense, DualShock 4 and Switch Pro Controller. Works together with the right stick.
 
 ### Miscellaneous

@@ -394,7 +394,8 @@ void PressKeys(input::Pad& pad) {
     }
     for (const Fixed& f : kFixed)
         if (!play && Live(f.vk)) pad.buttons |= f.button;
-    if (!play && Live(VK_RBUTTON)) pad.buttons |= input::kB;
+    // a customize view turns on the right button instead
+    if (!play && !CustomizeShown() && Live(VK_RBUTTON)) pad.buttons |= input::kB;
     // the menus' tabs, whose triggers are mouse buttons by default
     if (!play && Live(kTabLeft)) pad.left_trigger = 255;
     if (!play && Live(kTabRight)) pad.right_trigger = 255;
@@ -422,7 +423,8 @@ void Merge(input::Pad& pad) {
 }
 
 std::string ControlKeys(Control control, uint16_t button) {
-    if (control == Control::RightStick) return "MOUSE";
+    // a customize view turns on a right drag, play looks with the mouse
+    if (control == Control::RightStick) return CustomizeShown() ? "RMB" : "MOUSE";
     bool vehicle = InPlay() && !OnFoot();
     int first = vehicle ? kFirstVehicleAction : 0;
     int last = vehicle ? kFirstGeneralAction : kFirstVehicleAction;

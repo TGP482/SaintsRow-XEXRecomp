@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -26,6 +27,8 @@ namespace {
 constexpr uint32_t kCameraPitch = 0x160;  // float radians, clamped by Camera_Pitch
 
 // Player
+constexpr uint32_t kOrientation = 0x20;  // 3x3 matrix
+constexpr uint32_t kVehicle = 0x9C0;  // handle of the vehicle the player is in, 0 on foot
 constexpr uint32_t kControlFlags = 0x1170;  // u32, 3 on foot, 5 in a vehicle (821680F0)
 constexpr uint32_t kVehicleControls = 4;
 
@@ -33,15 +36,24 @@ constexpr UINT_PTR kCursorTimer = 0x53524D53;  // "SRMS", no other timer on the 
 constexpr UINT kCursorPollMs = 16;
 constexpr uint64_t kPlayTimeoutMs = 250;  // the camera stops running in menus and on loading screens
 constexpr double kRadiansPerCount = 0.05 * std::numbers::pi / 180.0;  // at sensitivity 1
+// Customize_Zoom keeps CustomizeDistance within these parts of the item's distance, never under kNearestDistance
+constexpr float kNearestDistance = 0.3f;
+constexpr double kNearestOfItem = 0.5;
+constexpr double kFarthestOfItem = 1.5;
+constexpr double kZoomPerCount = 0.002;  // of the item's distance, at sensitivity 1
 
 std::atomic<uint64_t> g_play_ms{0};
 std::atomic<uint64_t> g_menu_ms{0};
+std::atomic<uint64_t> g_customize_ms{0};
 std::atomic<bool> g_in_vehicle{false};
 std::atomic<int64_t> g_dx{0};
 std::atomic<int64_t> g_dy{0};
+std::atomic<int64_t> g_turn{0};  // right drag motion for a customize view
+std::atomic<int64_t> g_zoom{0};
 std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
 sr::GyroLook g_gyro;  // guest thread, taken by Camera_Yaw for Camera_Pitch after it
 bool g_captured = false;  // window thread
+std::atomic<bool> g_turning{false};  // a right drag turns a customize view's player
 
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
@@ -50,20 +62,25 @@ uint64_t NowMs() {
 
 HWND Hwnd() { return static_cast<HWND>(app::Window()); }
 
-// the cursor held on the window's middle pixel, hidden by WM_SETCURSOR
-void Capture() {
+// the cursor held on one pixel, hidden by WM_SETCURSOR
+void Capture(POINT at) {
     if (g_captured) return;
     g_captured = true;
-    RECT r;
-    GetClientRect(Hwnd(), &r);
-    POINT centre{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
-    ClientToScreen(Hwnd(), &centre);
-    RECT hold{centre.x, centre.y, centre.x + 1, centre.y + 1};
+    RECT hold{at.x, at.y, at.x + 1, at.y + 1};
     ClipCursor(&hold);
     SetCursor(nullptr);
 }
 
+POINT Centre() {
+    RECT r;
+    GetClientRect(Hwnd(), &r);
+    POINT centre{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    ClientToScreen(Hwnd(), &centre);
+    return centre;
+}
+
 void Release() {
+    g_turning = false;
     if (!g_captured) return;
     g_captured = false;
     ClipCursor(nullptr);
@@ -71,19 +88,36 @@ void Release() {
     g_dy = 0;
 }
 
+// in play the mouse looks; a customize view turns while the right button is held, the cursor staying where it was
 void UpdateCapture() {
-    bool hold = sr::InPlay() && !sr::MenuOpen() && GetForegroundWindow() == Hwnd();
-    if (hold) Capture();
-    else Release();
+    bool foreground = GetForegroundWindow() == Hwnd() && !sr::MenuOpen();
+    bool turn = sr::CustomizeShown() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
+    POINT at;
+    if (foreground && sr::InPlay()) {
+        Capture(Centre());
+    } else if (foreground && turn && GetCursorPos(&at)) {
+        Capture(at);
+        g_turning = true;
+    } else {
+        Release();
+    }
 }
 
+// the window gets no WM_MOUSEWHEEL, so notches come from raw input; motion only while the cursor is held
 void RawMouse(intptr_t lp) {
     RAWINPUT raw;
     UINT size = sizeof(raw);
     if (GetRawInputData(HRAWINPUT(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == UINT(-1)) return;
-    if (raw.header.dwType != RIM_TYPEMOUSE || (raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return;
-    g_dx += raw.data.mouse.lLastX;
-    g_dy += raw.data.mouse.lLastY;
+    if (raw.header.dwType != RIM_TYPEMOUSE) return;
+    if (raw.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) g_wheel += SHORT(raw.data.mouse.usButtonData);
+    if (!g_captured || (raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return;
+    if (g_turning) {
+        g_turn += raw.data.mouse.lLastX;
+        g_zoom += raw.data.mouse.lLastY;
+    } else {
+        g_dx += raw.data.mouse.lLastX;
+        g_dy += raw.data.mouse.lLastY;
+    }
     sr::keys::NoteKbm();
 }
 
@@ -92,6 +126,13 @@ double TakeYaw() {
     const sr::Settings& s = sr::Get();
     double yaw = double(g_dx.exchange(0)) * kRadiansPerCount * s.mouse_sensitivity_x;
     return s.invert_mouse_x ? -yaw : yaw;
+}
+
+// a drag right turns the player as the right stick's right does, clockwise from above
+double TakeTurn() {
+    const sr::Settings& s = sr::Get();
+    double turn = -double(g_turn.exchange(0)) * kRadiansPerCount * s.mouse_sensitivity_x;
+    return s.invert_mouse_x ? -turn : turn;
 }
 
 // the camera's pitch grows looking down, as the mouse's y does
@@ -114,6 +155,8 @@ bool InPlay() {
 
 void NoteMenuShown() { g_menu_ms.store(NowMs(), std::memory_order_relaxed); }
 
+bool CustomizeShown() { return NowMs() - g_customize_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
+
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 
 int TakeWheel() {
@@ -132,10 +175,7 @@ void MouseWindow(void* hwnd) {
 bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
     switch (msg) {
         case WM_INPUT:
-            if (g_captured) RawMouse(lp);
-            return false;
-        case WM_MOUSEWHEEL:
-            g_wheel += GET_WHEEL_DELTA_WPARAM(wp);
+            RawMouse(lp);
             return false;
         case WM_TIMER:
             if (wp != kCursorTimer) return false;
@@ -188,4 +228,43 @@ PPC_FUNC(GUEST(Camera_Pitch)) {
     std::memcpy(&raw, &pitch, 4);
     kernel::W32(at, raw);
     GUEST_ORIG(Camera_Pitch)(ctx, base);
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Customize_Zoom));
+
+namespace {
+
+// a right drag turns the player as the right stick does (822882C0), never a vehicle on show
+void UpdateTurn(PPCContext& ctx) {
+    double turn = TakeTurn();
+    uint32_t player = kernel::R32(SYM_Player);
+    bool free = player && !kernel::R32(player + kVehicle) && !kernel::R8(SYM_CustomizeTurnLocked);
+    if (turn == 0 || !free) return;
+    ctx.f[1] = turn;
+    kernel::CallGuest(ctx, SYM_Matrix_Turn, {player + kOrientation});
+}
+
+// a right drag up moves nearer, within the game's own limits for the item
+void UpdateZoom(double item) {
+    const sr::Settings& s = sr::Get();
+    double counts = double(g_zoom.exchange(0)) * s.mouse_sensitivity_y;
+    if (counts == 0) return;
+    if (s.invert_mouse_y) counts = -counts;
+    float nearest = std::max(kNearestDistance, float(item * kNearestOfItem));
+    float farthest = float(item * kFarthestOfItem);
+    float stepped = GF(SYM_CustomizeDistance) + float(counts * item * kZoomPerCount);
+    float distance = std::clamp(stepped, nearest, farthest);
+    uint32_t raw;
+    std::memcpy(&raw, &distance, 4);
+    kernel::W32(SYM_CustomizeDistance, raw);
+}
+
+}  // namespace
+
+PPC_FUNC(GUEST(Customize_Zoom)) {
+    double item = ctx.f[1];
+    g_customize_ms.store(NowMs(), std::memory_order_relaxed);
+    GUEST_ORIG(Customize_Zoom)(ctx, base);
+    UpdateTurn(ctx);
+    UpdateZoom(item);
 }

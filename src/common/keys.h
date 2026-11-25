@@ -21,6 +21,10 @@ enum Action : int {
 constexpr int kFirstVehicleAction = kAccelerate;
 constexpr int kFirstGeneralAction = kToggleHud;
 
+// Shift and Ctrl cycle the menus' tabs, as LT and RT (VK_SHIFT, VK_CONTROL)
+constexpr uint8_t kTabLeft = 0x10;
+constexpr uint8_t kTabRight = 0x11;
+
 // the wheel's notches as keys, on virtual key codes Windows leaves unassigned
 constexpr uint8_t kWheelUp = 0x0E;
 constexpr uint8_t kWheelDown = 0x0F;
@@ -49,6 +53,9 @@ bool HudHidden();
 // the keyboard or mouse was used after the keyboard port's controller; any thread
 bool KbmActive();
 void NoteKbm();
+
+// Enter or the pause key went down in the last 250 ms and nothing took it yet; takes it
+bool TakeContinue();
 
 void Load(const void* table);
 void Save(void* table);

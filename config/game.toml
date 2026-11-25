@@ -105,6 +105,7 @@ Menu_InputEnd                        = 0x82139EE8  # every options page's input 
 Input_Held                           = 0x8216ED48  # (action) pressed or repeating while held
 Input_Pressed                        = 0x8216EE80  # (action) pressed this frame, then taken
 Input_Confirm                        = 0x8216FCA0  # A or Enter pressed
+Input_JustPressed                    = 0x8216EC60  # (action) went down this frame; help boxes wait on START (82223610)
 # TOGGLE HUD (src/common/hud.cpp)
 Hud_Draw                             = 0x822E1508  # each frame from Frame_DrawOverlays, every element while HudShown
 # the main menu watermark (src/common/watermark.cpp)
@@ -159,6 +160,7 @@ UiScaleY = 0x82FFB4EC  # float, and for its height
 FrameTimeMin = 0x827AA6D8  # float seconds, the limiter's floor
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
 PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)
+BitmapSizes = 0x82FF5ED4  # u32 width, height per bitmap, 0x14 apart (8228EB50, 8227E720)
 TabIcons = 0x82FFB6B0  # u32 the menu tabs' LT then RT bitmap (822906E8)
 Bitmaps = 0x82816484  # the bitmap names: +0x50 bucket count, +0x54 buckets (82643430)
 MovieMode = 0x8370DA78  # u32, 0 film, 1 menu background loop (821FC118), 2 boot logos, 3 attract mode

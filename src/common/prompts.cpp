@@ -2,10 +2,13 @@
 // loop a copy of the rest of the string starting with the bound key, "Press (G) to recruit", so every draw, measure
 // and wrap of it follows the device live. A tag with nothing bound keeps its icon. The menus' prompt bar draws its
 // icons as bitmaps; there the label becomes "(ENTER) SELECT" with no icon, in both its measure and its draw.
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <string>
 #include <string_view>
+
+#include "common/prompts.h"
 
 #include "common/keys.h"
 #include "common/mouse.h"
@@ -36,8 +39,10 @@ constexpr uint32_t kSchemeEntry = 0x10;
 constexpr uint32_t kSchemeName = 0x0C;
 constexpr int kSchemeActions = 0x51;
 
-// a tab icon's key is drawn at the tab text's scale
-constexpr double kTabTextScale = 0.85;
+// a key drawn in a bitmap's place: the tab text's scale, no wider than this many of the bitmap's widths
+constexpr double kKeyTextScale = 0.85;
+constexpr double kKeyFitWidths = 1.25;
+constexpr uint32_t kBitmapEntry = 0x14;  // BitmapSizes: u32 width at +0, a bitmap apart
 
 // the prompt bar's icon slots
 constexpr int kIconSlots = 9;
@@ -47,8 +52,6 @@ constexpr uint8_t kLeft = 0x25;   // VK_LEFT, then up, right, down
 constexpr uint8_t kUp = 0x26;
 constexpr uint8_t kRight = 0x27;
 constexpr uint8_t kDown = 0x28;
-constexpr uint8_t kPageUp = 0x21;  // VK_PRIOR, then VK_NEXT
-constexpr uint8_t kPageDown = 0x22;
 constexpr int kButtonA = 0;
 constexpr int kButtonB = 1;
 
@@ -107,11 +110,11 @@ std::string KeyText(const std::string& name) {
     if (name == "rthumb") return K::ControlKeys(K::Control::RightStick, 0);
     int button = ButtonOf(name);
     if (button < 0) return {};
-    // the menus take Enter as A, the pause key as B and Page Up and Page Down as the triggers
+    // the menus take Enter as A, the pause key as B and the tab keys as the triggers
     if (!sr::InPlay() && button == kButtonA) return K::KeyLabel(kEnter);
     if (!sr::InPlay() && button == kButtonB) return K::KeyLabel(K::Key(K::kPause, 0));
-    if (!sr::InPlay() && button == kLeftTrigger) return K::KeyLabel(kPageUp);
-    if (!sr::InPlay() && button == kRightTrigger) return K::KeyLabel(kPageDown);
+    if (!sr::InPlay() && button == kLeftTrigger) return K::KeyLabel(K::kTabLeft);
+    if (!sr::InPlay() && button == kRightTrigger) return K::KeyLabel(K::kTabRight);
     if (button == kLeftTrigger) return K::ControlKeys(K::Control::LeftTrigger, 0);
     if (button == kRightTrigger) return K::ControlKeys(K::Control::RightTrigger, 0);
     return K::ControlKeys(K::Control::Button, kButtonBits[button]);
@@ -199,22 +202,74 @@ std::string TabKey(uint32_t bitmap) {
     return key.empty() ? key : "(" + Label(key) + ")";
 }
 
+// a tab trigger or a prompt icon drawn on its own, as in the inventory
+std::string BitmapKey(uint32_t bitmap) {
+    std::string key = TabKey(bitmap);
+    if (!key.empty() || !K::KbmActive()) return key;
+    std::string_view button = IconButton(bitmap);
+    key = button.empty() ? std::string() : PromptKey(button);
+    return key.empty() ? key : "(" + key + ")";
+}
+
+bool IsLetter(uint16_t c) { return (c | 0x20) >= 'a' && (c | 0x20) <= 'z'; }
+
+// where START stands as a word in the text, 0 for nowhere
+uint32_t FindStart(uint32_t text) {
+    constexpr char16_t kWord[] = u"START";
+    constexpr uint32_t kLength = 5;
+    uint16_t before = 0;
+    for (uint32_t at = text, n = 0; n < kCopyChars && R16(at); at += 2, n++) {
+        uint32_t i = 0;
+        while (i < kLength && R16(at + i * 2) == kWord[i]) i++;
+        if (i == kLength && !IsLetter(before) && !IsLetter(R16(at + kLength * 2))) return at;
+        before = R16(at);
+    }
+    return 0;
+}
+
 }  // namespace
+
+uint32_t sr::PcText(uint32_t text) {
+    uint32_t start = K::KbmActive() && text ? FindStart(text) : 0;
+    std::string key = start ? K::KeyLabel(K::Key(K::kPause, 0)) : std::string();
+    if (key.empty()) return 0;
+    if (!g_copies) g_copies = mem::AllocSystem(kCopies * kCopyChars * 2);
+    if (!g_copies) return 0;
+    uint32_t copy = g_copies + (g_next++ % kCopies) * kCopyChars * 2;
+    uint32_t n = 0;
+    for (uint32_t at = text; at < start; at += 2) W16(copy + n++ * 2, R16(at));
+    for (char c : "(" + Label(key) + ")") W16(copy + n++ * 2, uint8_t(c));
+    constexpr uint32_t kStartBytes = 10;
+    for (uint16_t c; n + 1 < kCopyChars && (c = R16(start + kStartBytes)); start += 2) W16(copy + n++ * 2, c);
+    W16(copy + n * 2, 0);
+    return copy;
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Text_Measure));
+
+PPC_FUNC(GUEST(Text_Measure)) {
+    if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
+    GUEST_ORIG(Text_Measure)(ctx, base);
+}
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Bitmap_Draw));
 
-// a tab trigger's key as text, centred where its bitmap goes, in the colour the game set for it
+// a button bitmap's key as text, centred where the bitmap goes, in the colour the game set for it
 PPC_FUNC(GUEST(Bitmap_Draw)) {
-    std::string key = TabKey(uint32_t(ctx.r[3]));
+    uint32_t bitmap = uint32_t(ctx.r[3]);
+    std::string key = BitmapKey(bitmap);
     static const uint32_t size = mem::AllocSystem(8);
     uint32_t text = key.empty() || !size ? 0 : CopyWithHead(key, 0);
     if (!text) return GUEST_ORIG(Bitmap_Draw)(ctx, base);
     double x = ctx.f[1];
     double y = ctx.f[2];
-    double scale = ctx.f[4] * kTabTextScale;
+    double bitmap_scale = ctx.f[4];
     uint32_t state = uint32_t(ctx.r[8]);
     uint32_t font = R32(SYM_MenuFont);
     CallGuest(ctx, SYM_Text_Measure, {size, size + 4, text, 0xFFFFFFFFu, font});
+    double width = std::max(1, int32_t(R32(size)));
+    double fit = R32(SYM_BitmapSizes + bitmap * kBitmapEntry) * kKeyFitWidths / width;
+    double scale = bitmap_scale * std::min(kKeyTextScale, fit);
     uint32_t left = uint32_t(int(x - int32_t(R32(size)) * scale / 2));
     uint32_t top = uint32_t(int(y - int32_t(R32(size + 4)) * scale / 2));
     ctx.f[1] = scale;
@@ -236,7 +291,6 @@ PPC_FUNC(GUEST(Prompt_Measure)) {
 }
 
 PPC_FUNC(GUEST(Prompt_Draw)) {
-    sr::NoteMenuShown();
     uint32_t bitmap = uint32_t(ctx.r[6]) != kNoIcon ? uint32_t(ctx.r[6]) : uint32_t(ctx.r[7]);
     uint32_t copy = PromptCopy(uint32_t(ctx.r[5]), bitmap);
     if (copy) {

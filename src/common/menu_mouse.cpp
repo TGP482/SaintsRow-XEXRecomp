@@ -17,6 +17,7 @@
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/mouse.h"
+#include "common/prompts.h"
 #include "core/input.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -211,5 +212,6 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Text_Draw));
 
 PPC_FUNC(GUEST(Text_Draw)) {
     if (uint32_t(ctx.lr) == SYM_MenuItemText_return) NoteItem(ctx);
+    if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
     GUEST_ORIG(Text_Draw)(ctx, base);
 }

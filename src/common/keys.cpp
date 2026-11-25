@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iterator>
@@ -52,7 +53,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"left_punch", "LEFT PUNCH / LIGHT TOSS", VK_RBUTTON, 0, Target::LeftTrigger, 0},
     {"kick", "KICK", 'V', 0, Target::Button, input::kLeftShoulder},
     {"reload", "RELOAD / PICK UP WEAPON", 'R', 0, Target::Button, input::kA},
-    {"action", "ENTER VEHICLE / ACTION", 'E', 'F', Target::Button, input::kY},
+    {"action", "ENTER VEHICLE / ACTION", 'F', 0, Target::Button, input::kY},
     {"weapon_select", "WEAPON SELECT", 'Q', 0, Target::Button, input::kB},
     {"zoom", "ZOOM", VK_MBUTTON, 0, Target::Button, input::kRightThumb},
     {"homies", "RECRUIT / DISMISS HOMIES", 'G', 0, Target::Button, input::kDpadUp},
@@ -67,7 +68,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"vehicle_steer_right", "STEER RIGHT", 'D', 0, Target::MoveRight, 0},
     {"vehicle_handbrake", "HANDBRAKE", VK_SPACE, 0, Target::LeftTrigger, 0},
     {"vehicle_fire", "FIRE", VK_LBUTTON, 0, Target::RightTrigger, 0},
-    {"vehicle_exit", "EXIT VEHICLE", 'E', 'F', Target::Button, input::kY},
+    {"vehicle_exit", "EXIT VEHICLE", 'F', 0, Target::Button, input::kY},
     {"vehicle_weapon_select", "WEAPON SELECT", 'Q', 0, Target::Button, input::kB},
     {"vehicle_look_left", "LOOK LEFT", 'Z', 0, Target::Button, input::kLeftShoulder},
     {"vehicle_look_right", "LOOK RIGHT", 'C', 0, Target::Button, input::kRightShoulder},
@@ -215,8 +216,14 @@ bool IsMouse(uint8_t vk) {
            vk == kWheelUp || vk == kWheelDown;
 }
 
-// in menus the mouse buttons press no binds
-bool BindDown(uint8_t vk, bool play) { return Live(vk) && (play || !IsMouse(vk)); }
+bool IsMenuKey(uint8_t vk) {
+    for (const Fixed& f : kFixed)
+        if (f.vk == vk) return true;
+    return vk == kTabLeft || vk == kTabRight;
+}
+
+// in menus the mouse buttons and the menus' own keys press no binds
+bool BindDown(uint8_t vk, bool play) { return Live(vk) && (play || (!IsMouse(vk) && !IsMenuKey(vk))); }
 
 bool Held(int action, bool play) { return BindDown(Key(action, 0), play) || BindDown(Key(action, 1), play); }
 
@@ -241,6 +248,22 @@ bool UpdateMovieSkip() {
     if (!polls) return false;
     polls--;
     return true;
+}
+
+constexpr uint64_t kContinueFreshMs = 250;  // a continue press older than this is no longer waiting
+std::atomic<uint64_t> g_continue_ms{0};
+
+uint64_t NowMs() {
+    auto since = std::chrono::steady_clock::now().time_since_epoch();
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
+}
+
+// guest thread: a press of Enter or the pause key, for a help box or cutscene to take
+void UpdateContinue() {
+    static bool was_down = false;
+    bool down = Down(VK_RETURN) || Down(Key(kPause, 0)) || Down(Key(kPause, 1));
+    if (down && !was_down) g_continue_ms = NowMs();
+    was_down = down;
 }
 
 // guest thread: each press of TOGGLE HUD flips the HUD
@@ -336,6 +359,7 @@ void PressKeys(input::Pad& pad) {
     pad.connected = true;
     UpdateWheel();
     UpdateHud();
+    UpdateContinue();
     // a film takes only its skip
     bool skip = UpdateMovieSkip();
     if (MoviePlaying()) {
@@ -372,8 +396,8 @@ void PressKeys(input::Pad& pad) {
         if (!play && Live(f.vk)) pad.buttons |= f.button;
     if (!play && Live(VK_RBUTTON)) pad.buttons |= input::kB;
     // the menus' tabs, whose triggers are mouse buttons by default
-    if (!play && Live(VK_PRIOR)) pad.left_trigger = 255;
-    if (!play && Live(VK_NEXT)) pad.right_trigger = 255;
+    if (!play && Live(kTabLeft)) pad.left_trigger = 255;
+    if (!play && Live(kTabRight)) pad.right_trigger = 255;
     // in menus the wheel steps the selection
     if (!play && Live(kWheelUp)) pad.buttons |= input::kDpadUp;
     if (!play && Live(kWheelDown)) pad.buttons |= input::kDpadDown;
@@ -420,6 +444,11 @@ std::string ControlKeys(Control control, uint16_t button) {
 
 bool KbmActive() { return g_kbm; }
 
+bool TakeContinue() {
+    uint64_t at = g_continue_ms.exchange(0);
+    return at && NowMs() - at < kContinueFreshMs;
+}
+
 bool HudHidden() { return g_hud_hidden; }
 
 void NoteKbm() { g_kbm = true; }
@@ -448,3 +477,51 @@ void Save(void* table) {
 }
 
 }  // namespace sr::keys
+
+
+namespace {
+
+// the actions a menu's list and tabs poll, up, down, LT and RT; the character creator polls them without pausing
+constexpr uint32_t kMenuActions[] = {0x29, 0x2A, 0x40, 0x41};
+// a help box's continue and a cutscene's skip (82169BC0): the script waits on it with the player's controls off
+constexpr uint32_t kContinue = 0x42;
+
+// the control scheme names START for the action, as its first or second button
+bool OnStart(uint32_t action) {
+    constexpr uint32_t kSchemeEntry = 0x10;
+    constexpr uint32_t kSecondButton = 4;
+    constexpr uint32_t kStartButton = 12;
+    uint32_t entry = SYM_ControlScheme + action * kSchemeEntry;
+    return kernel::R32(entry) == kStartButton || kernel::R32(entry + kSecondButton) == kStartButton;
+}
+
+void NoteAction(uint32_t action) {
+    for (uint32_t a : kMenuActions)
+        if (a == action) sr::NoteMenuShown();
+}
+
+}  // namespace
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Input_Pressed));
+PPC_EXTERN_FUNC(GUEST_ORIG(Input_Held));
+PPC_EXTERN_FUNC(GUEST_ORIG(Input_JustPressed));
+
+// on the keyboard Enter and the pause key also continue, as the help boxes print the pause key for START
+PPC_FUNC(GUEST(Input_Pressed)) {
+    uint32_t action = uint32_t(ctx.r[3]);
+    NoteAction(action);
+    GUEST_ORIG(Input_Pressed)(ctx, base);
+    if (action == kContinue && !(ctx.r[3] & 0xFF) && sr::keys::KbmActive() && sr::keys::TakeContinue()) ctx.r[3] = 1;
+}
+
+PPC_FUNC(GUEST(Input_Held)) {
+    NoteAction(uint32_t(ctx.r[3]));
+    GUEST_ORIG(Input_Held)(ctx, base);
+}
+
+// a help box waits for START (actions 0x50 and 0x35) with the game paused, where Escape presses B
+PPC_FUNC(GUEST(Input_JustPressed)) {
+    uint32_t action = uint32_t(ctx.r[3]);
+    GUEST_ORIG(Input_JustPressed)(ctx, base);
+    if (!(ctx.r[3] & 0xFF) && OnStart(action) && sr::keys::KbmActive() && sr::keys::TakeContinue()) ctx.r[3] = 1;
+}

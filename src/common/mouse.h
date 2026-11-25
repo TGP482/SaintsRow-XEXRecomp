@@ -8,10 +8,10 @@ struct Pad;
 
 namespace sr {
 
-// the follow camera ran in the last 250 ms, the game is not paused and no menu prompt bar drew, else a menu, a
-// loading screen or a film has the screen; any thread
+// the follow camera ran in the last 250 ms, the game is not paused and no menu list polled, else a menu, a loading
+// screen or a film has the screen; any thread
 bool InPlay();
-// a menu's prompt bar drew, as in the character creator, which runs over the world without pausing it
+// a menu's list or tabs polled their actions, as in the character creator, which runs over the world unpaused
 void NoteMenuShown();
 // the player's controls are not a vehicle's, as of the last frame that ran them; any thread
 bool OnFoot();

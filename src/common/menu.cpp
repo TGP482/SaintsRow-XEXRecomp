@@ -127,6 +127,7 @@ enum RowId {
     kFpsCounter,
     kColourBlind,
     kAmbientOcclusion,
+    kVolumetricClouds,
     kMsaa,
     kSmaa,
     kAniso,
@@ -173,6 +174,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kColourBlind, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kAmbientOcclusion, "AMBIENT OCCLUSION"},
+    {Kind::Value, kVolumetricClouds, "VOLUMETRIC CLOUDS"},
     {Kind::Value, kMsaa, "MSAA"},
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
@@ -493,6 +495,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kAmbientOcclusion:
             StepName(Get().ambient_occlusion, kAmbientOcclusionNames, step, text);
             break;
+        case kVolumetricClouds:
+            Flip(Get().volumetric_clouds, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().volumetric_clouds));
+            break;
         case kMsaa:
             std::snprintf(text, sizeof(text), "%s", kMsaaNames[StepTable(kMsaaValues, s.msaa, step)]);
             break;
@@ -646,6 +652,7 @@ void RestoreDefaults(int page) {
     Get().colour_blind = Settings{}.colour_blind;
     Get().smaa = Settings{}.smaa;
     Get().ambient_occlusion = Settings{}.ambient_occlusion;
+    Get().volumetric_clouds = Settings{}.volumetric_clouds;
     s.fps_cap = def.fps_cap;
     Get().fps_counter = Settings{}.fps_counter;
     s.msaa = def.msaa;

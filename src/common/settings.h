@@ -13,6 +13,7 @@ struct Settings {
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool smaa = false;
     uint32_t ambient_occlusion = 0;  // 0 off, 1 SSAO, 2 GTAO
+    bool volumetric_clouds = false;  // cumulus over the sky, lit by the sun or the moon
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     uint32_t fov = 75;  // horizontal degrees at 16:9, 45 to 140; 75 is the game's on foot
     float mouse_sensitivity_x = 1.0f;

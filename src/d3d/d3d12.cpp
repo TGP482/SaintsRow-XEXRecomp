@@ -105,7 +105,13 @@ constexpr DXGI_FORMAT kSmaaWeightFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr int kAoTargets = 2;
 constexpr uint32_t kAoRtv = kSmaaRtv + kSmaaTargets;  // ambient occlusion's raw pass and first blur
 constexpr DXGI_FORMAT kAoFormat = DXGI_FORMAT_R16G16_FLOAT;
-constexpr int kAoConstants = 28;  // kAoHlsl's b1
+constexpr int kAoConstants = 56;  // kViewHlsl's b1
+constexpr int kCloudConstantsAt = 28;  // where its CloudView starts
+static_assert(kCloudConstantsAt + sizeof(CloudView) / sizeof(float) == kAoConstants, "kViewHlsl's CloudView");
+constexpr uint32_t kCloudRtv = kAoRtv + kAoTargets;  // the volumetric clouds' march at half size, then their sky mask
+constexpr DXGI_FORMAT kCloudFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+constexpr DXGI_FORMAT kSkyMaskFormat = DXGI_FORMAT_R8_UNORM;
+constexpr uint32_t kStencilDsv = kDsvCount;  // past the targets' views: a read only view of a depth target
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
 constexpr float kAoMaxSpan = 0.15f;  // of the view's height, the most one pixel's samples may cover
 constexpr int kResolveConsts = 20;  // kResolveHlsl's cbuffer, zero past what a caller sets
@@ -834,9 +840,8 @@ struct FetchHash {
     size_t operator()(const std::array<uint32_t, 6>& f) const { return size_t(Hash64(f.data(), sizeof(f))); }
 };
 
-// Ambient occlusion from the scene's depth: occlusion pass, then a blur across and one down that multiplies it into
-// the colour. The sky is far: a pixel's samples there span less than one pixel and it stays lit
-const char* kAoHlsl = R"(
+// the scene's view space from its depth, shared by ambient occlusion and the volumetric clouds
+const char* kViewHlsl = R"(
 cbuffer A : register(b1) {
     float4 proj;
     float4 zp;
@@ -845,6 +850,11 @@ cbuffer A : register(b1) {
     float4 opt;
     float4 fog;
     float4 fogcolor;
+    float4 world[3];  // the clouds' CloudView
+    float4 sun;
+    float4 suncolour;
+    float4 sky;
+    float4 haze;
 };
 #ifdef MS
 Texture2DMS<float> depth : register(t0);
@@ -853,7 +863,6 @@ float Raw(int2 p) { return depth.Load(p, 0); }
 Texture2D<float> depth : register(t0);
 float Raw(int2 p) { return depth.Load(int3(p, 0)); }
 #endif
-Texture2D<float2> ao : register(t1);
 float4 vs(uint id : SV_VertexID) : SV_Position {
     float2 t = float2((id << 1) & 2, id & 2);
     return float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
@@ -878,6 +887,12 @@ float3 Normal(float2 pos, float3 c) {
     float3 dy = abs(d.z - c.z) < abs(c.z - u.z) ? d - c : c - u;
     return normalize(cross(dx, dy));
 }
+)";
+
+// Ambient occlusion from the scene's depth: occlusion pass, then a blur across and one down that multiplies it into
+// the colour. The sky is far: a pixel's samples there span less than one pixel and it stays lit
+const char* kAoHlsl = R"(
+Texture2D<float2> ao : register(t1);
 static const float kDither[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 // opt: world radius, most pixels it may span; out: occlusion, view distance
 float2 occlusion(float4 pos : SV_Position) : SV_Target {
@@ -982,9 +997,154 @@ float4 occlusion_apply(float4 pos : SV_Position) : SV_Target {
 }
 )";
 
+// Cumulus over the sky, marched at half size along each pixel's view ray through a layer curving with the earth, then
+// blended into the pixels nothing but sky covers. They stay put in the world as the camera moves and drift on the wind,
+// their shapes slowly forming and fading; lit by the sun, at night the moon, and the haze around them
+const char* kCloudHlsl = R"(
+Texture2D<float4> march : register(t1);  // in scatter, transmittance in a
+static const float kBase = 700;           // the layer over the camera's ground, world units
+static const float kTop = 2000;
+static const float kEarth = 600000;       // the layer's curve, thinning it toward the horizon
+static const float kFar = 30000;          // the farthest a ray enters the layer
+static const float kSpan = 8000;          // the most of the layer one ray crosses
+static const float kCell = 1100;          // a cloud's size
+static const float kLow = 0.15;           // rise a unit along the ray where clouds reach full strength
+static const float kBillow = 260;         // the billows eroding its edges
+static const float kSigma = 0.02;         // extinction a unit at full density
+static const float kFade = 14000;         // distance over which clouds sink into the sky's haze
+static const float kSunGain = 0.6;
+static const float kCoverage = 0.38;
+static const float2 kWind = float2(7, 3);  // units a second
+static const float kGrowth = 16;           // units a second the shapes form and fade by
+static const float kChurn = 36;            // the same for the billows on their edges
+static const int kSteps = 40;
+static const int kLightSteps = 4;
+float Hash(float3 p) {
+    p = frac(p * 0.3183099 + 0.1) * 17;
+    return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+// value noise, smooth between lattice points
+float Noise(float3 p) {
+    float3 i = floor(p);
+    float3 f = p - i;
+    f = f * f * (3 - 2 * f);
+    float x00 = lerp(Hash(i), Hash(i + float3(1, 0, 0)), f.x);
+    float x10 = lerp(Hash(i + float3(0, 1, 0)), Hash(i + float3(1, 1, 0)), f.x);
+    float x01 = lerp(Hash(i + float3(0, 0, 1)), Hash(i + float3(1, 0, 1)), f.x);
+    float x11 = lerp(Hash(i + float3(0, 1, 1)), Hash(i + float3(1, 1, 1)), f.x);
+    return lerp(lerp(x00, x10, f.y), lerp(x01, x11, f.y), f.z);
+}
+// Henyey Greenstein, 1 averaged over the sphere
+float Phase(float mu, float g) { return (1 - g * g) / pow(1 + g * g - 2 * g * mu, 1.5); }
+float3 ToWorld(float3 d) { return d.x * world[0].xyz + d.y * world[1].xyz + d.z * world[2].xyz; }
+// distance along a ray rising up a unit to the shell h over the ground, from below it
+float Shell(float h, float up) {
+    float centre = kEarth + sky.z;
+    float b = centre * up;
+    float c = (sky.z - h) * (2 * kEarth + sky.z + h);
+    return max(sqrt(max(b * b - c, 0)) - b, 0);
+}
+// height over the ground t along a ray rising up a unit
+float Altitude(float t, float up) {
+    float along = kEarth + sky.z + t * up;
+    return sqrt(along * along + t * t * (1 - up * up)) - kEarth;
+}
+// 0 at the layer's base, 1 at its top
+float Rise(float h) { return (h - kBase) / (kTop - kBase); }
+// density at p, p.z over the ground: flat bases, towers narrowing as they rise, billows eating their edges; the
+// sunlight's march reads the shape alone
+float Density(float3 p, bool billows) {
+    float r = Rise(p.z);
+    if (r <= 0 || r >= 1) return 0;
+    float3 q = float3(p.xy + sky.xy + kWind * sky.w, p.z + kGrowth * sky.w);
+    // the finer octave grows against the coarse one, so shapes change rather than scroll
+    float3 against = float3(q.xy, q.z - 2.5 * kGrowth * sky.w);
+    float need = 1 - kCoverage + 0.3 * r * r;
+    float coarse = Noise(q / kCell) * 0.65;
+    // the finer octave adds at most 0.35
+    if (coarse + 0.35 <= need) return 0;
+    float shape = coarse + Noise(against / (kCell * 0.37) + 7.1) * 0.35;
+    float d = saturate((shape - need) * 6) * saturate(r * 10);
+    if (!billows || d <= 0) return d;
+    q.z += kChurn * sky.w;
+    float billow = Noise(q / kBillow) * 0.6 + Noise(q / (kBillow * 0.4)) * 0.4;
+    return saturate(d - billow * 0.45 * (1 - d));
+}
+// sunlight left at p past the cloud toward the sun, some of it scattered on through
+float SunThrough(float3 p, float3 toward) {
+    float depth = 0;
+    float stride = 120;
+    for (int i = 0; i < kLightSteps; i++) {
+        p += toward * stride;
+        depth += Density(p, false) * stride;
+        stride *= 2;
+    }
+    float tau = depth * kSigma;
+    return max(exp(-tau), 0.3 * exp(-0.25 * tau));
+}
+// 1 where the sky draws: sky_mask drawn with its stencil test, 0, which a faded player's depth doesn't change
+#ifdef MS
+Texture2DMS<float> mask : register(t2);
+bool Sky(int2 p) { return mask.Load(p, 0) > 0.5; }
+#else
+Texture2D<float> mask : register(t2);
+bool Sky(int2 p) { return mask.Load(int3(p, 0)) > 0.5; }
+#endif
+float4 sky_mask(float4 pos : SV_Position) : SV_Target { return 1; }
+// true when cloud_apply blends the march's texel p into a sky pixel: it reads p for full size pixels 2p - 1 to 2p + 2
+bool SkyNear(int2 p) {
+    for (int y = -1; y <= 2; y++) {
+        for (int x = -1; x <= 2; x++) {
+            if (Sky(clamp(p * 2 + int2(x, y), int2(vp.xy), int2(vp.xy + vp.zw) - 1))) return true;
+        }
+    }
+    return false;
+}
+float4 cloud_march(float4 pos : SV_Position) : SV_Target {
+    if (!SkyNear(int2(pos.xy))) return float4(0, 0, 0, 1);
+    float2 n = pos.xy * 2 * ndc.xy + ndc.zw;
+    float3 dir = normalize(ToWorld(float3((n - proj.zw) * proj.xy, 1)));
+    if (dir.z <= 0.005) return float4(0, 0, 0, 1);
+    float t0 = Shell(kBase, dir.z);
+    if (t0 >= kFar) return float4(0, 0, 0, 1);
+    float t1 = min(Shell(kTop, dir.z), t0 + kSpan);
+    float3 toward = sun.xyz;
+    float mu = dot(dir, toward);
+    float3 sunlight = suncolour.rgb * kSunGain * (0.8 * Phase(mu, 0.55) + 0.2 * Phase(mu, -0.2));
+    float dt = (t1 - t0) / kSteps;
+    float jitter = frac(52.9829189 * frac(dot(pos.xy, float2(0.06711056, 0.00583715))));
+    float3 light = 0;
+    float trans = 1;
+    for (int i = 0; i < kSteps && trans > 0.02; i++) {
+        float t = t0 + (i + jitter) * dt;
+        float3 p = float3(dir.xy * t, Altitude(t, dir.z));
+        float d = Density(p, true);
+        if (d <= 0) continue;
+        float absorbed = 1 - exp(-d * kSigma * dt);
+        float3 lit = sunlight * SunThrough(p, toward) + haze.rgb * (0.6 + 0.6 * saturate(Rise(p.z)));
+        light += trans * absorbed * lit;
+        trans *= 1 - absorbed;
+    }
+    // the sky overhead carries them, the horizon only thinly
+    float fade = exp(-t0 / kFade) * smoothstep(0, kLow, dir.z);
+    return float4(light * fade, lerp(1, trans, fade));
+}
+// the march's texel at p, held to its size
+float4 Marched(int2 p) { return march.Load(int3(clamp(p, 0, int2(opt.xy) - 1), 0)); }
+float4 cloud_apply(float4 pos : SV_Position) : SV_Target {
+    if (!Sky(int2(pos.xy))) return float4(0, 0, 0, 1);
+    float2 at = pos.xy * 0.5 - 0.5;
+    int2 i = int2(floor(at));
+    float2 f = at - i;
+    float4 top = lerp(Marched(i), Marched(i + int2(1, 0)), f.x);
+    float4 bottom = lerp(Marched(i + int2(0, 1)), Marched(i + int2(1, 1)), f.x);
+    return lerp(top, bottom, f.y);
+}
+)";
+
 float Channel(uint32_t rgb, uint32_t shift) { return float(rgb >> shift & 0xFF) / 255.0f; }
 
-// kAoHlsl's b1: the draws map the title's ndc over the whole w x h target as d says, rect is the scissor; the host
+// kViewHlsl's b1: the draws map the title's ndc over the whole w x h target as d says, rect is the scissor; the host
 // holds depth reversed, 1 - (ndc depth * zs + zo)
 void OcclusionConstants(const OcclusionArgs& a, const DrawConstants& d, const D3D12_RECT& rect, uint32_t w,
                         uint32_t h, float c[kAoConstants]) {
@@ -1178,7 +1338,7 @@ private:
     bool CreateSmaaTarget(int i, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
     bool DrawSmaaPasses(ID3D12Resource* src, DXGI_FORMAT fmt, uint32_t w, uint32_t h, const char* hlsl);
     D3D12_CPU_DESCRIPTOR_HANDLE SmaaView(int i) { return Rtv(kSmaaRtv + i); }
-    // one full screen pass of kAoHlsl, t0 the depth, t1 src
+    // one full screen pass of kViewHlsl with kAoHlsl or kCloudHlsl, t0 the depth, t1 src
     struct AoPass {
         const char* entry;
         DXGI_FORMAT out = kAoFormat;
@@ -1188,9 +1348,17 @@ private:
         ID3D12Resource* src = nullptr;
         float step_x = 0;
         float step_y = 0;
+        DXGI_FORMAT src_format = kAoFormat;
+        bool clouds = false;  // kCloudHlsl's, t2 the sky mask
+        bool half = false;    // into the top left quarter of its target
+        bool stencil = false;  // kCloudHlsl's, drawn where the depth's stencil is 0, through kStencilDsv
     };
     void Occlusion(const State& s, const OcclusionArgs& a);
     bool EnsureOcclusionTargets(uint32_t w, uint32_t h);
+    void VolumetricClouds(const State& s, const OcclusionArgs& a);
+    bool EnsureCloudTarget(uint32_t w, uint32_t h);
+    bool EnsureSkyMask(uint32_t w, uint32_t h, uint32_t samples);
+    static bool SkyDraw(const State& s);
     ID3D12PipelineState* EnsureOcclusionPipeline(const AoPass& p, bool ms_depth);
     bool OcclusionPass(const AoPass& p, Target& depth, float c[kAoConstants], const D3D12_RECT& rect);
     void RenderUi();
@@ -1277,6 +1445,20 @@ private:
     uint32_t ao_w_ = 0;
     uint32_t ao_h_ = 0;
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> ao_pipelines_;
+    // volumetric clouds' march at half size, grown to the largest target so far
+    ComPtr<ID3D12Resource> clouds_;
+    D3D12_RESOURCE_STATES clouds_state_ = D3D12_RESOURCE_STATE_COMMON;
+    uint32_t clouds_w_ = 0;
+    uint32_t clouds_h_ = 0;
+    // where the sky draws, at the scene's size and samples
+    ComPtr<ID3D12Resource> sky_mask_;
+    D3D12_RESOURCE_STATES sky_mask_state_ = D3D12_RESOURCE_STATE_COMMON;
+    uint32_t sky_mask_w_ = 0;
+    uint32_t sky_mask_h_ = 0;
+    uint32_t sky_mask_samples_ = 0;
+    std::atomic<bool> sky_drawn_{false};  // since the last colour or stencil clear
+    bool clouds_pending_ = false;  // a marker came, the sky still to draw
+    OcclusionArgs clouds_args_;
     uint32_t guest_w_ = 0, guest_h_ = 0;
     float scale_ = 1;
     uint32_t msaa_ = 1;      // host samples of the title's multisampled targets
@@ -1543,8 +1725,8 @@ void D3D12Backend::CreateHeaps() {
         D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
         for (uint32_t i = 0; i < kSamplerCount; i++) dev_->CreateSampler(&fill, {cpu.ptr + SIZE_T(i) * sampler_inc_});
     }
-    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kAoRtv + kAoTargets, false, rtv_heap_);
-    dsv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kDsvCount, false, dsv_heap_);
+    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kCloudRtv + 2, false, rtv_heap_);
+    dsv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kStencilDsv + 1, false, dsv_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kPsTextures + kFrames, false, copy_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kTextureViews, false, texture_view_heap_);
@@ -3396,6 +3578,7 @@ void D3D12Backend::DrawBatch(size_t count, const DrawSource& get) {
 
 void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
     if (!s.vs || !s.consts || !s.fetch || !a.count) return;
+    if (SkyDraw(s)) sky_drawn_ = true;
     // a cull of both faces draws nothing
     if (Bits(s.Reg(kPaSuScModeCntl), 0, 2) == 3) return;
     // EndDraw on every way out
@@ -3513,6 +3696,12 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         if (rect) Occlusion(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
+    // the sky draws after the clouds' marker: they go in before the scene's next resolve
+    if (flags & kClearClouds) {
+        clouds_pending_ = rect != nullptr;
+        if (rect) clouds_args_ = UnpackOcclusion(color, z, stencil, *rect);
+        return;
+    }
     g_perf.clears++;
     uint32_t height = TargetHeight(s);
     uint32_t width = TargetWidth(s);
@@ -3533,6 +3722,9 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         ClearTarget(*t, which, color, z, uint8_t(stencil), whole ? nullptr : &host, whole ? 0 : 1);
         if (whole) ClearSpan(*t, which, color, z, uint8_t(stencil));
     };
+    // interiors clear the stencil for their lights after the sky, which leaves no sky mask
+    if (flags & (kClearColors | kClearStencil)) sky_drawn_ = false;
+    if (flags & kClearColors) clouds_pending_ = false;
     for (uint32_t i = 0; i < 4; i++) {
         if (flags >> i & 1) clear(ColorTarget(s, i, height), 1u << i);
     }
@@ -3595,11 +3787,114 @@ bool D3D12Backend::EnsureOcclusionTargets(uint32_t w, uint32_t h) {
     return true;
 }
 
+// Volumetric clouds
+
+// the sky's pixels masked by its stencil test, the clouds marched at half size there, then blended into them
+void D3D12Backend::VolumetricClouds(const State& s, const OcclusionArgs& a) {
+    if (cap_) std::fprintf(cap_, "%04u volumetric clouds%s\n", cap_i_++, sky_drawn_ ? "" : ", no sky drawn");
+    if (!sky_drawn_) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples) return;
+    uint32_t w = (rt->w + 1) / 2;
+    uint32_t h = (rt->h + 1) / 2;
+    if (!EnsureCloudTarget(w, h) || !EnsureSkyMask(rt->w, rt->h, rt->samples)) return;
+    ApplySpanClear(*rt);
+    ApplySpanClear(*ds);
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    FillDrawConstants(s, b, d);
+    // the whole target: s is the scene's first resolve, its scissor only the first tile
+    D3D12_RECT rect{0, 0, LONG(rt->w), LONG(rt->h)};
+    float c[kAoConstants];
+    OcclusionConstants(a, d, rect, rt->w, rt->h, c);
+    // opt.xy: the march's size
+    c[16] = float(w);
+    c[17] = float(h);
+    CloudView view = CloudViewAt(a.method);
+    std::memcpy(c + kCloudConstantsAt, &view, sizeof(view));
+    AoPass mask{.entry = "sky_mask", .out = kSkyMaskFormat, .samples = rt->samples, .rtv = Rtv(kCloudRtv + 1),
+                .stencil = true};
+    AoPass march{.entry = "cloud_march", .out = kCloudFormat, .rtv = Rtv(kCloudRtv), .clouds = true, .half = true};
+    AoPass apply{.entry = "cloud_apply", .out = rt->fmt, .samples = rt->samples, .blend = true, .rtv = Rtv(rt->view),
+                 .src = clouds_.Get(), .src_format = kCloudFormat, .clouds = true};
+    // the depth read as its stencil and as a texture at once
+    D3D12_RESOURCE_STATES depth_read = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+    Transition(ds->res.Get(), ds->state, depth_read);
+    Transition(sky_mask_.Get(), sky_mask_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    const float none[4] = {};
+    L().cl->ClearRenderTargetView(Rtv(kCloudRtv + 1), none, 0, nullptr);
+    bool ok = OcclusionPass(mask, *ds, c, rect);
+    Transition(sky_mask_.Get(), sky_mask_state_, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(clouds_.Get(), clouds_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ok = ok && OcclusionPass(march, *ds, c, rect);
+    Transition(clouds_.Get(), clouds_state_, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    if (ok) OcclusionPass(apply, *ds, c, rect);
+    Unbind();
+}
+
+// the sky's draws: stencil EQUAL 0 with no depth test (RB_DEPTHCONTROL 1C700261, ref 0)
+bool D3D12Backend::SkyDraw(const State& s) {
+    uint32_t dc = s.Reg(kRbDepthControl);
+    bool stencil = Bits(dc, 0, 1) && !Bits(dc, 1, 1);
+    constexpr uint32_t kEqual = 2;
+    return stencil && Bits(dc, 8, 3) == kEqual && Bits(s.Reg(kRbStencilRefMask), 0, 8) == 0;
+}
+
+bool D3D12Backend::EnsureSkyMask(uint32_t w, uint32_t h, uint32_t samples) {
+    if (sky_mask_ && sky_mask_w_ == w && sky_mask_h_ == h && sky_mask_samples_ == samples) return true;
+    if (sky_mask_) Release(std::move(sky_mask_));
+    sky_mask_w_ = sky_mask_h_ = sky_mask_samples_ = 0;
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC d = TextureDesc(kSkyMaskFormat, w, h);
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    d.SampleDesc.Count = samples;
+    sky_mask_state_ = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, sky_mask_state_, nullptr,
+                                               IID_PPV_ARGS(&sky_mask_));
+    if (FAILED(hr)) {
+        LOGE("D3D12: no %ux%u sky mask", w, h);
+        return false;
+    }
+    dev_->CreateRenderTargetView(sky_mask_.Get(), nullptr, Rtv(kCloudRtv + 1));
+    sky_mask_w_ = w;
+    sky_mask_h_ = h;
+    sky_mask_samples_ = samples;
+    return true;
+}
+
+// never shrinks
+bool D3D12Backend::EnsureCloudTarget(uint32_t w, uint32_t h) {
+    if (clouds_ && clouds_w_ >= w && clouds_h_ >= h) return true;
+    w = std::max(w, clouds_w_);
+    h = std::max(h, clouds_h_);
+    if (clouds_) Release(std::move(clouds_));
+    clouds_w_ = clouds_h_ = 0;
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC d = TextureDesc(kCloudFormat, w, h);
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    clouds_state_ = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, clouds_state_, nullptr,
+                                               IID_PPV_ARGS(&clouds_));
+    if (FAILED(hr)) {
+        LOGE("D3D12: no %ux%u volumetric clouds target", w, h);
+        return false;
+    }
+    dev_->CreateRenderTargetView(clouds_.Get(), nullptr, Rtv(kCloudRtv));
+    clouds_w_ = w;
+    clouds_h_ = h;
+    return true;
+}
+
 ID3D12PipelineState* D3D12Backend::EnsureOcclusionPipeline(const AoPass& p, bool ms_depth) {
-    uint64_t seed = uint64_t(p.out) | uint64_t(p.samples) << 8 | uint64_t(p.blend) << 16 | uint64_t(ms_depth) << 17;
+    uint64_t seed = uint64_t(p.out) | uint64_t(p.samples) << 8 | uint64_t(p.blend) << 16 | uint64_t(ms_depth) << 17 |
+                    uint64_t(p.clouds) << 18 | uint64_t(p.stencil) << 19;
     auto& pso = ao_pipelines_[Hash64(p.entry, std::strlen(p.entry), seed)];
     if (pso) return pso.Get();
-    std::string src = std::string(ms_depth ? "#define MS 1\n" : "") + kAoHlsl;
+    const char* pass = p.clouds || p.stencil ? kCloudHlsl : kAoHlsl;
+    std::string src = std::string(ms_depth ? "#define MS 1\n" : "") + kViewHlsl + pass;
     std::vector<uint8_t> vs;
     std::vector<uint8_t> ps;
     if (!CompileHlsl("#define vs main\n" + src, L"vs_6_0", vs)) return nullptr;
@@ -3618,11 +3913,21 @@ ID3D12PipelineState* D3D12Backend::EnsureOcclusionPipeline(const AoPass& p, bool
     d.NumRenderTargets = 1;
     d.RTVFormats[0] = p.out;
     d.SampleDesc.Count = p.samples;
+    if (p.stencil) {
+        D3D12_DEPTH_STENCIL_DESC& ds = d.DepthStencilState;
+        ds.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        ds.StencilEnable = TRUE;
+        ds.StencilReadMask = 0xFF;
+        ds.FrontFace = {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP,
+                        D3D12_COMPARISON_FUNC_EQUAL};
+        ds.BackFace = ds.FrontFace;
+        d.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    }
     if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) return nullptr;
     return pso.Get();
 }
 
-// one full screen pass of kAoHlsl, t0 the depth, t1 src
+// one full screen pass, t0 the depth, t1 src
 bool D3D12Backend::OcclusionPass(const AoPass& p, Target& depth, float c[kAoConstants], const D3D12_RECT& rect) {
     ID3D12PipelineState* pso = EnsureOcclusionPipeline(p, depth.samples > 1);
     if (!pso) return false;
@@ -3635,13 +3940,30 @@ bool D3D12Backend::OcclusionPass(const AoPass& p, Target& depth, float c[kAoCons
     v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     v.Texture2D.MipLevels = 1;
     dev_->CreateShaderResourceView(depth.res.Get(), &v, ViewCpu(views));
-    ShaderView(p.src, kAoFormat, views + 1);
-    NullViews(views + 2, kPsTextures - 2);
+    ShaderView(p.src, p.src_format, views + 1);
+    uint32_t used = 2;
+    if (p.clouds) {
+        v.Format = kSkyMaskFormat;
+        dev_->CreateShaderResourceView(sky_mask_.Get(), &v, ViewCpu(views + used++));
+    }
+    NullViews(views + used, kPsTextures - used);
     ID3D12GraphicsCommandList* cl = L().cl.Get();
-    cl->OMSetRenderTargets(1, &p.rtv, FALSE, nullptr);
-    D3D12_VIEWPORT vp{0, 0, float(depth.w), float(depth.h), 0, 1};
+    D3D12_CPU_DESCRIPTOR_HANDLE dsv = Dsv(kStencilDsv);
+    if (p.stencil) {
+        D3D12_DEPTH_STENCIL_VIEW_DESC dv{};
+        dv.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+        dv.ViewDimension = depth.samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
+        dv.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH | D3D12_DSV_FLAG_READ_ONLY_STENCIL;
+        dev_->CreateDepthStencilView(depth.res.Get(), &dv, dsv);
+        cl->OMSetStencilRef(0);
+    }
+    cl->OMSetRenderTargets(1, &p.rtv, FALSE, p.stencil ? &dsv : nullptr);
+    LONG shift = p.half ? 1 : 0;
+    D3D12_VIEWPORT vp{0, 0, float((depth.w + shift) >> shift), float((depth.h + shift) >> shift), 0, 1};
+    D3D12_RECT scissor{rect.left >> shift, rect.top >> shift, (rect.right + shift) >> shift,
+                       (rect.bottom + shift) >> shift};
     cl->RSSetViewports(1, &vp);
-    cl->RSSetScissorRects(1, &rect);
+    cl->RSSetScissorRects(1, &scissor);
     cl->SetPipelineState(pso);
     cl->SetGraphicsRootConstantBufferView(kRootFlow, UploadConstants(c, kAoConstants * sizeof(float)));
     cl->SetGraphicsRootDescriptorTable(kRootPsViews, ViewGuest(views));
@@ -3652,6 +3974,10 @@ bool D3D12Backend::OcclusionPass(const AoPass& p, Target& depth, float c[kAoCons
 
 // D3D Resolve: the target's rect to the texture at dst_base, held on the host and read in place of guest memory
 void D3D12Backend::Resolve(const State& s, const ResolveArgs& r) {
+    if (clouds_pending_ && sky_drawn_) {
+        clouds_pending_ = false;
+        VolumetricClouds(s, clouds_args_);
+    }
     g_perf.resolves++;
     uint32_t height = std::max<uint32_t>(TargetHeight(s), uint32_t(r.rect.y2));
     Target* src = r.source < 4 ? ColorTarget(s, r.source, height) : DepthTarget(s, height);

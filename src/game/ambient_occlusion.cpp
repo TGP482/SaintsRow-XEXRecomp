@@ -7,8 +7,7 @@
 #include <cstdint>
 
 #include "common/settings.h"
-#include "d3d/occlusion.h"
-#include "xdk/hle.h"
+#include "game/render_state.h"
 
 using namespace kernel;
 
@@ -18,10 +17,6 @@ namespace {
 constexpr uint32_t kEntryItemBack = 8;
 constexpr uint32_t kFirstEntryFlags = 0x838BFED0;  // the list at 0x838BFEC8, its count OpaqueCount
 constexpr uint32_t kHumanVtable = 0x8205C070;  // the human item, built only by 82195330
-// render state (RenderState): the projection's rows at +0x90, built by 82630868
-constexpr uint32_t kStateProjection = 0x90;
-// the thread block r13 points at: the device the thread draws with, a command buffer's while recording
-constexpr uint32_t kThreadDevice = 0x1E08;
 
 enum class Phase { All, World, Characters };
 thread_local Phase t_phase = Phase::All;
@@ -46,26 +41,13 @@ void ReadFog(gpu::OcclusionArgs& a) {
     a.fog_colour = Rgb(r, g, b);
 }
 
-// row vectors: ndc x = m00 * x / z + m20, ndc depth = m22 + m32 / z with w = z
-bool ReadProjection(uint32_t state, gpu::OcclusionArgs& a) {
-    auto m = [&](uint32_t row, uint32_t col) { return GF(state + kStateProjection + (row * 4 + col) * 4); };
-    if (m(0, 0) == 0 || m(1, 1) == 0 || m(2, 3) != 1 || m(3, 3) != 0) return false;
-    a.proj[0] = 1 / m(0, 0);
-    a.proj[1] = 1 / m(1, 1);
-    a.proj[2] = m(2, 0);
-    a.proj[3] = m(2, 1);
-    a.m22 = -m(2, 2);
-    a.m32 = m(3, 2);
-    return true;
-}
-
 void MarkOcclusion(PPCContext& ctx, uint32_t method) {
     gpu::OcclusionArgs a;
     a.method = method;
     uint32_t state = uint32_t(CallGuest(ctx, SYM_RenderState, {}));
-    if (!state || !ReadProjection(state, a)) return;
+    if (!state || !sr::ReadProjection(state, a)) return;
     ReadFog(a);
-    d3d::Occlusion(R32(R32(uint32_t(ctx.r[13])) + kThreadDevice), a);
+    d3d::Occlusion(sr::ThreadDevice(ctx), a);
 }
 
 }  // namespace

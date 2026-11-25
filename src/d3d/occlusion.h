@@ -4,11 +4,14 @@
 
 #include "gpu/state.h"
 
-// Ambient occlusion reaches the renderer as a clear with a flag no D3DCLEAR value uses, so it stays in order with the
-// draws, recorded command buffers included; its arguments ride in the clear's colour, depth, stencil and rect
+// Ambient occlusion and the volumetric clouds reach the renderer as a clear with a flag no D3DCLEAR value uses, so they
+// stay in order with the draws, recorded command buffers included; their arguments ride in the clear's colour, depth,
+// stencil and rect
 namespace gpu {
 
 constexpr uint32_t kClearOcclusion = 0x100;
+// volumetric clouds over the sky drawn so far, its method the CloudViewAt slot
+constexpr uint32_t kClearClouds = 0x800000;
 
 // the AMBIENT OCCLUSION setting
 enum : uint32_t { kAoOff = 0, kAoSsao = 1, kAoGtao = 2 };
@@ -22,6 +25,17 @@ struct OcclusionArgs {
     uint32_t fog_colour = 0;  // 0xRRGGBB, times the fog's strength
     uint32_t method = 0;      // kAo*
 };
+
+// volumetric clouds, from the renderer's view space; their world's z is up
+struct CloudView {
+    float to_world[12] = {};  // rows taking a view direction into the world, three floats each and one unused
+    float sun[4] = {};        // toward the sun in the world, at night the moon
+    float sun_colour[4] = {};
+    float sky[4] = {};        // the camera's x, y and height in the world, the wind's seconds
+    float haze[4] = {};       // the game's fog colour, the sky around them
+};
+// render thread: the view a kClearClouds marker names
+CloudView CloudViewAt(uint32_t slot);
 
 inline void PackOcclusion(const OcclusionArgs& a, float color[4], float& z, uint32_t& stencil, Rect& r) {
     for (int i = 0; i < 4; i++) color[i] = a.proj[i];
@@ -48,4 +62,6 @@ inline OcclusionArgs UnpackOcclusion(const float color[4], float z, uint32_t ste
 namespace d3d {
 // on the title's thread between the draws it goes after, over dev's bound colour and depth targets
 void Occlusion(uint32_t dev, const gpu::OcclusionArgs& a);
+// on the title's thread after the sky's draws
+void VolumetricClouds(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v);
 }  // namespace d3d

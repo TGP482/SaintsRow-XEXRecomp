@@ -82,6 +82,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"vehicle_map", "MAP", 'M', 0, Target::Button, input::kBack},
     {"vehicle_pause", "PAUSE", VK_ESCAPE, 0, Target::Button, input::kStart},
     {"toggle_hud", "TOGGLE HUD", 0, 0, Target::Host, 0},
+    {"noclip", "NOCLIP KEY", VK_F1, 0, Target::Host, 0},
 };
 
 // keys that press the same control in the game's menus, whatever is bound to them
@@ -292,6 +293,8 @@ void UpdateWheel() {
 }  // namespace
 
 const char* Label(int action) { return kActions[action].label; }
+
+bool ActionHeld(int action) { return Held(action, true); }
 
 uint8_t Key(int action, int slot) {
     std::lock_guard lock(g_bind_lock);

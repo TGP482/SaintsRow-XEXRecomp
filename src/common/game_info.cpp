@@ -33,6 +33,7 @@ const app::GameInfo app::kGame = {
             sr::keys::Merge(pad);
             sr::MenuMousePad(pad);
         }
+        if (port == 0 && !sr::MenuOpen()) sr::NoclipPad(pad);
     },
     // no rumble on keyboard and mouse
     .rumble = [](int port, uint16_t& left, uint16_t& right) {

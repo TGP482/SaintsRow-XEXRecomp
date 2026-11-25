@@ -141,6 +141,13 @@ Customize_Zoom                       = 0x822881A0  # (f1 the item's distance) ea
 Matrix_Turn                          = 0x8262FC58  # (3x3 matrix, f1 radians) about its up axis; 822882C0 turns Player +0x20 by it
 # the controller's look (src/common/pad_look.cpp)
 Input_ActionAxis                     = 0x8216F128  # (action) f1 its axis through the control scheme, look 6/7, vehicle 20/21
+# the F10 DEBUG page (src/common/debug.cpp)
+Game_Frame                           = 0x82186C10  # the main loop's frame, 1 to quit
+Mission_Unlock                       = 0x82215620  # (name hash) the script's mission_unlock (824D3308)
+Mission_Start                        = 0x82212728  # (name hash) the script's mission_start (824D32D0), only unlocked, none while one runs
+Human_TakeDamage                     = 0x824470D0  # (human, attacker, f1 damage) f1 the health taken, 0 while invulnerable
+Human_Move                           = 0x82439B78  # (human, f1 seconds) walks it and steps its character proxy, gravity included
+Human_SetPosition                    = 0x8243E6F8  # (human, position, 0, -1) moves it and its proxy without a collision check
 
 [data]
 ControlScheme = 0x829CC818  # the active control scheme's actions, {button, second button, input, name} each
@@ -174,6 +181,9 @@ CustomizeDistance = 0x827D9390  # float, the customize view's distance, half to 
 CustomizeTurnLocked = 0x827B05AA  # u8, set while a customize view's player may not turn (822882C0)
 Player = 0x8309ABEC  # the local player, 0 outside a game
 PauseDepth = 0x8370DAE4  # s32, Game_Pause 8220C778 raises it, as the pause menu opens; the world stands still above 0
+MissionCount = 0x82B31084  # u32, the missions sr_city_init added (82211080), up to 100
+Missions = 0x82B313A8  # mission records, 0x64 apart: +0 name hash, +4 name, +0x24 display name, +0x2C kind
+ActiveMission = 0x82B3106C  # u32, the running mission or activity record, 0 for none
 
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)
 [[switch]]

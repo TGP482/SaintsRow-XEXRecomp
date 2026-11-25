@@ -4,10 +4,26 @@
 #include <string>
 #include <vector>
 
+namespace input {
+struct Pad;
+}
+
 namespace sr {
 
 bool MenuOpen();
 void ToggleMenu();
+
+// the DEBUG page's missions (debug.cpp)
+struct MissionEntry {
+    uint32_t hash;
+    std::string label;
+};
+std::vector<MissionEntry> Missions();  // the story missions in the order the game added them, none outside a game
+bool CanStartMission();  // in a game, unpaused, no mission running
+void StartMission(uint32_t hash);  // on the game's next frame
+
+// noclip (noclip.cpp): port 0's pad, after the keys merged in
+void NoclipPad(input::Pad& pad);
 
 // GameInfo hooks
 void DrawUi(double fps);

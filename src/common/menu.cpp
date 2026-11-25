@@ -106,11 +106,11 @@ void Flip(bool& on, int step) {
     if (step) on = StepIndex(on, step, 2) != 0;
 }
 
-enum class Kind : uint8_t { Heading, Value, Bind };
+enum class Kind : uint8_t { Heading, Value, Bind, Mission };
 
 struct Row {
     Kind kind;
-    int id;  // a bind row's action
+    int id;  // a bind row's action, a mission row's index in g_missions
     const char* label;
 };
 
@@ -148,6 +148,8 @@ enum RowId {
     kGyroButtonMode,
     kGyroRecenter,
     kGyroCalibrate,
+    kInvincible,
+    kNoclip,
 };
 
 constexpr Row kSettingsRows[] = {
@@ -190,6 +192,7 @@ const std::vector<Row>& InputRows() {
         for (int i = 0; i < keys::kActionCount; i++) {
             if (i == keys::kFirstVehicleAction) out.push_back({Kind::Heading, -1, "VEHICLE"});
             if (i == keys::kFirstGeneralAction) out.push_back({Kind::Heading, -1, "GENERAL"});
+            if (i == keys::kNoclip) continue;  // on the debug page
             out.push_back({Kind::Bind, i, keys::Label(i)});
         }
         return out;
@@ -211,10 +214,27 @@ constexpr Row kControllerRows[] = {
     {Kind::Value, kGyroCalibrate, "CALIBRATE GYRO"},
 };
 
-const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER"};
+const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "DEBUG"};
 constexpr int kSettingsPage = 0;
 constexpr int kKeyboardPage = 1;
 constexpr int kControllerPage = 2;
+constexpr int kDebugPage = 3;  // F10 only
+
+std::vector<MissionEntry> g_missions;  // the debug page's, read again each frame it is drawn
+
+const std::vector<Row>& DebugRows() {
+    static std::vector<Row> rows;
+    g_missions = Missions();
+    rows = {
+        {Kind::Heading, -1, "CHEATS"},
+        {Kind::Value, kInvincible, "INVINCIBILITY"},
+        {Kind::Value, kNoclip, "NOCLIP"},
+        {Kind::Bind, keys::kNoclip, keys::Label(keys::kNoclip)},
+        {Kind::Heading, -1, "MISSIONS"},
+    };
+    for (size_t i = 0; i < g_missions.size(); i++) rows.push_back({Kind::Mission, int(i), g_missions[i].label.c_str()});
+    return rows;
+}
 
 bool DisplayRow(int id) { return id == kMonitor || id == kDisplayMode || id == kResolution; }
 
@@ -523,6 +543,14 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kGyroCalibrate:
             StepGyroRow(id, step, text);
             break;
+        case kInvincible:
+            Flip(Get().invincible, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().invincible));
+            break;
+        case kNoclip:
+            Flip(Get().noclip, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().noclip));
+            break;
     }
 }
 
@@ -547,6 +575,12 @@ void RestoreDefaults(int page) {
         Get().invert_mouse_x = defaults.invert_mouse_x;
         Get().invert_mouse_y = defaults.invert_mouse_y;
         keys::ResetBinds();
+        Changed(false);
+        return;
+    }
+    if (page == kDebugPage) {
+        Get().invincible = defaults.invincible;
+        Get().noclip = defaults.noclip;
         Changed(false);
         return;
     }
@@ -649,6 +683,7 @@ std::span<const Row> PageRows(int page) {
     if (page == kSettingsPage) return kSettingsRows;
     if (page == kKeyboardPage) return InputRows();
     if (page == kControllerPage) return kControllerRows;
+    if (page == kDebugPage) return DebugRows();
     return {};
 }
 
@@ -786,6 +821,34 @@ void Apply() {
     Changed(true);
 }
 
+// label left, the row is the nav stop; Enter or a click starts the mission and closes the panel
+void MissionRow(const Row& r) {
+    float row_w = ImGui::GetContentRegionAvail().x;
+    float row_h = ImGui::GetFrameHeight();
+    float row_x = ImGui::GetCursorPosX();
+    float row_y = ImGui::GetCursorPosY();
+    ImGui::PushID(r.id);
+    ImGui::BeginDisabled(!CanStartMission());
+    bool start = ImGui::Selectable("##row", false, 0, ImVec2(row_w, row_h));
+    bool lit = ImGui::IsItemFocused();
+    if (lit) {
+        ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                                  ImGui::GetColorU32(ImGuiCol_Header));
+    }
+    ImGui::SetCursorPos(ImVec2(row_x + ImGui::GetStyle().ItemInnerSpacing.x, row_y));
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(lit ? kLitText : kText));
+    ImGui::TextUnformatted(r.label);
+    ImGui::PopStyleColor();
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    ImGui::SetCursorPos(ImVec2(row_x, row_y));
+    ImGui::Dummy(ImVec2(row_w, row_h));
+    if (!start) return;
+    StartMission(g_missions[size_t(r.id)].hash);
+    ToggleMenu();
+}
+
 void DrawRows(int page) {
     for (const Row& r : PageRows(page)) {
         if (r.kind == Kind::Heading) {
@@ -794,6 +857,10 @@ void DrawRows(int page) {
         }
         if (r.kind == Kind::Bind) {
             DrawBind(r);
+            continue;
+        }
+        if (r.kind == Kind::Mission) {
+            MissionRow(r);
             continue;
         }
         bool held = g_display_held && DisplayRow(r.id);
@@ -843,7 +910,8 @@ void DrawFooter() {
     ImGui::Separator();
     const char* hint = "Up and Down select, Left and Right change, Escape closes";
     if (g_capture >= 0) hint = "Press a key or mouse button to bind, Escape cancels";
-    else if (g_page == kKeyboardPage && g_hovered_box >= 0) hint = "Right click or Delete clears the key";
+    else if (g_page != kSettingsPage && g_hovered_box >= 0) hint = "Right click or Delete clears the key";
+    else if (g_page == kDebugPage) hint = "Enter or a click starts the mission, in game outside a mission";
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
     ImGui::TextUnformatted(hint);
     ImGui::PopStyleColor();
@@ -895,7 +963,7 @@ void DrawPanel() {
 
 }  // namespace
 
-int options::PageCount() { return int(std::size(kPages)); }
+int options::PageCount() { return kDebugPage; }
 
 const char* options::PageTitle(int page) { return kPages[page]; }
 

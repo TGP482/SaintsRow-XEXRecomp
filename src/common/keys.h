@@ -16,7 +16,7 @@ enum Action : int {
     kAction, kWeaponSelect, kZoom, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause,
     kAccelerate, kReverse, kSteerLeft, kSteerRight, kHandbrake, kVehicleFire, kExitVehicle, kVehicleWeaponSelect,
     kLookLeft, kLookRight, kLookBehind, kHorn, kNitrous, kVehicleHomies, kVehicleCancelActivity, kPreviousStation,
-    kNextStation, kVehicleMap, kVehiclePause, kToggleHud, kActionCount
+    kNextStation, kVehicleMap, kVehiclePause, kToggleHud, kNoclip, kActionCount
 };
 constexpr int kFirstVehicleAction = kAccelerate;
 constexpr int kFirstGeneralAction = kToggleHud;
@@ -46,6 +46,9 @@ std::string ControlKeys(Control control, uint16_t button);
 
 // the held keys onto the keyboard port's pad, while the game window has the keyboard
 void Merge(input::Pad& pad);
+
+// in play, the action's key or its alternate held
+bool ActionHeld(int action);
 
 // TOGGLE HUD has hidden the HUD; any thread
 bool HudHidden();

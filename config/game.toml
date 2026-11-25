@@ -85,6 +85,7 @@ Text_ButtonTag                       = 0x8251D0C0  # (text in out, icon out) a "
 Prompt_Measure                       = 0x8228EB50  # (text, icon slot) f1 a menu prompt's width, slot -1 for none
 Prompt_Draw                          = 0x8228EC40  # (f1 x, f2 y, f3 alpha, r5 text, r6 icon, r7 pressed icon, r8 align)
 Bitmap_Draw                          = 0x8227E720  # (f1 centre x, f2 centre y, f3 angle, f4 scale, r3 bitmap, r8 state)
+Menu_DrawTabs                        = 0x822906E8  # the menu tab bar, its LT and RT bitmaps with two or more tabs
 # the port's pages in OPTIONS (src/common/options_menu.cpp), drawn as the CONTROLS page
 OptionsSelection_return              = 0x82348F3C  # 823487B8, the OPTIONS build's Menu_SetSelection
 OptionsPick_return                   = 0x823491C8  # 82349018 played the select sound for A, it acts on items 0 to 2 only
@@ -174,6 +175,8 @@ MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB0
 PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)
 BitmapSizes = 0x82FF5ED4  # u32 width, height per bitmap, 0x14 apart (8228EB50, 8227E720)
 TabIcons = 0x82FFB6B0  # u32 the menu tabs' LT then RT bitmap (822906E8)
+TabsShown = 0x827B05A8  # u8, Menu_DrawTabs draws nothing while clear
+TabCount = 0x8370DE04  # s32, the tab bar's tabs
 Bitmaps = 0x82816484  # the bitmap names: +0x50 bucket count, +0x54 buckets (82643430)
 MovieMode = 0x8370DA78  # u32, 0 film, 1 menu background loop (821FC118), 2 boot logos, 3 attract mode
 ShowFps = 0x829E1237  # u8, the show_fps console toggle Frame_DrawOverlays reads

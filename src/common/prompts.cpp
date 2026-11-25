@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <string>
 #include <string_view>
 
@@ -54,6 +55,17 @@ constexpr uint8_t kRight = 0x27;
 constexpr uint8_t kDown = 0x28;
 constexpr int kButtonA = 0;
 constexpr int kButtonB = 1;
+
+// the triggers step a tab bar drawn this recently, else they keep their play binds as help boxes name them
+constexpr uint64_t kTabsFreshMs = 250;
+std::atomic<uint64_t> g_tabs_ms{0};
+
+uint64_t NowMs() {
+    auto since = std::chrono::steady_clock::now().time_since_epoch();
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
+}
+
+bool TabsShown() { return NowMs() - g_tabs_ms.load(std::memory_order_relaxed) < kTabsFreshMs; }
 
 // Bitmaps: a bucket lists {char* name, u16 bitmap} until bitmap 0xFFFF
 constexpr uint32_t kBucketCount = 0x50;
@@ -110,11 +122,12 @@ std::string KeyText(const std::string& name) {
     if (name == "rthumb") return K::ControlKeys(K::Control::RightStick, 0);
     int button = ButtonOf(name);
     if (button < 0) return {};
-    // the menus take Enter as A, the pause key as B and the tab keys as the triggers
+    // the menus take Enter as A, the pause key as B and the tab keys as a tab bar's triggers
+    bool tabs = !sr::InPlay() && TabsShown();
     if (!sr::InPlay() && button == kButtonA) return K::KeyLabel(kEnter);
     if (!sr::InPlay() && button == kButtonB) return K::KeyLabel(K::Key(K::kPause, 0));
-    if (!sr::InPlay() && button == kLeftTrigger) return K::KeyLabel(K::kTabLeft);
-    if (!sr::InPlay() && button == kRightTrigger) return K::KeyLabel(K::kTabRight);
+    if (tabs && button == kLeftTrigger) return K::KeyLabel(K::kTabLeft);
+    if (tabs && button == kRightTrigger) return K::KeyLabel(K::kTabRight);
     if (button == kLeftTrigger) return K::ControlKeys(K::Control::LeftTrigger, 0);
     if (button == kRightTrigger) return K::ControlKeys(K::Control::RightTrigger, 0);
     return K::ControlKeys(K::Control::Button, kButtonBits[button]);
@@ -320,4 +333,12 @@ PPC_FUNC(GUEST(Text_ButtonTag)) {
     W32(at, copy);
     if (icon) W32(icon, 0xFFFFFFFFu);  // no icon: the loop goes on drawing the copy as text
     ctx.r[3] = 1;
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Menu_DrawTabs));
+
+PPC_FUNC(GUEST(Menu_DrawTabs)) {
+    bool triggers = kernel::R8(SYM_TabsShown) && int32_t(kernel::R32(SYM_TabCount)) > 1;
+    if (triggers) g_tabs_ms.store(NowMs(), std::memory_order_relaxed);
+    GUEST_ORIG(Menu_DrawTabs)(ctx, base);
 }

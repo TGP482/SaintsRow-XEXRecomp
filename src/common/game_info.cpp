@@ -34,6 +34,8 @@ const app::GameInfo app::kGame = {
             sr::MenuMousePad(pad);
         }
         if (port == 0 && !sr::MenuOpen()) sr::NoclipPad(pad);
+        // the keyboard never unplugs, so no controller disconnected box while unfocused or in the panel
+        if (port == input::KeyboardPort()) pad.connected = true;
     },
     // no rumble on keyboard and mouse
     .rumble = [](int port, uint16_t& left, uint16_t& right) {

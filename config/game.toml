@@ -132,6 +132,7 @@ Strings_Get                          = 0x8251EBC8  # (key) its UTF-16 text in th
 Movie_Play                           = 0x821FB318  # (name, file, fullscreen), opens and starts a Bink movie
 IntroFirstMovie_return               = 0x82282798  # 822826B0 starts logo_thq_hd.bik
 IntroSecondMovie_return              = 0x822828CC  # 822827B0 starts logo_volition_hd.bik
+Startup_Load                         = 0x821FED30  # loads the startup, loading and region's legal bitmaps
 # the follow camera (src/common/mouse.cpp)
 Camera_Yaw                           = 0x8210CFE0  # f1 the frame's yaw from the turn rates the input wrote (8216C418)
 Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Camera +0x160, within the pitch limits
@@ -168,6 +169,7 @@ MainMenuShown = 0x827B0900  # float, 1 on the main menu, down to 0 as attract mo
 UiScaleX = 0x82FFB4E8  # float, the menus' scale for the output width
 UiScaleY = 0x82FFB4EC  # float, and for its height
 FrameTimeMin = 0x827AA6D8  # float seconds, the limiter's floor
+LegalBitmap = 0x827D5EE0  # s32, the legal screen the startup draw (821FF2A0) fades over the first load, -1 for none
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
 PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)
 BitmapSizes = 0x82FF5ED4  # u32 width, height per bitmap, 0x14 apart (8228EB50, 8227E720)

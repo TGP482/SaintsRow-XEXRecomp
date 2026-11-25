@@ -502,14 +502,8 @@ constexpr uint32_t kMenuActions[] = {0x29, 0x2A, 0x40, 0x41};
 // a help box's continue and a cutscene's skip (82169BC0): the script waits on it with the player's controls off
 constexpr uint32_t kContinue = 0x42;
 
-// the control scheme names START for the action, as its first or second button
-bool OnStart(uint32_t action) {
-    constexpr uint32_t kSchemeEntry = 0x10;
-    constexpr uint32_t kSecondButton = 4;
-    constexpr uint32_t kStartButton = 12;
-    uint32_t entry = SYM_ControlScheme + action * kSchemeEntry;
-    return kernel::R32(entry) == kStartButton || kernel::R32(entry + kSecondButton) == kStartButton;
-}
+// the help box manager's START actions (82223610); START's pause action 0x24 is left alone, shops poll it
+bool HelpBoxContinue(uint32_t action) { return action == 0x50 || action == 0x35; }
 
 void NoteAction(uint32_t action) {
     for (uint32_t a : kMenuActions)
@@ -539,5 +533,6 @@ PPC_FUNC(GUEST(Input_Held)) {
 PPC_FUNC(GUEST(Input_JustPressed)) {
     uint32_t action = uint32_t(ctx.r[3]);
     GUEST_ORIG(Input_JustPressed)(ctx, base);
-    if (!(ctx.r[3] & 0xFF) && OnStart(action) && sr::keys::KbmActive() && sr::keys::TakeContinue()) ctx.r[3] = 1;
+    bool take = !(ctx.r[3] & 0xFF) && HelpBoxContinue(action) && sr::keys::KbmActive();
+    if (take && sr::keys::TakeContinue()) ctx.r[3] = 1;
 }

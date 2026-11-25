@@ -53,6 +53,7 @@ constexpr uint32_t kDumpFormats[] = {0, 1};
 const char* const kDumpFormatNames[] = {"PNG", "DDS"};
 const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
 const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO"};
+const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
 const char* LanguageName(uint32_t language) {
@@ -131,6 +132,7 @@ enum RowId {
     kMsaa,
     kSmaa,
     kAniso,
+    kShadowFilter,
     kSkipIntros,
     kPauseOnFocusLoss,
     kLanguage,
@@ -178,6 +180,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kMsaa, "MSAA"},
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
+    {Kind::Value, kShadowFilter, "SHADOW FILTERING"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
@@ -499,6 +502,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().volumetric_clouds, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().volumetric_clouds));
             break;
+        case kShadowFilter:
+            StepName(Get().shadow_filter, kShadowFilterNames, step, text);
+            break;
         case kMsaa:
             std::snprintf(text, sizeof(text), "%s", kMsaaNames[StepTable(kMsaaValues, s.msaa, step)]);
             break;
@@ -653,6 +659,7 @@ void RestoreDefaults(int page) {
     Get().smaa = Settings{}.smaa;
     Get().ambient_occlusion = Settings{}.ambient_occlusion;
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
+    Get().shadow_filter = Settings{}.shadow_filter;
     s.fps_cap = def.fps_cap;
     Get().fps_counter = Settings{}.fps_counter;
     s.msaa = def.msaa;

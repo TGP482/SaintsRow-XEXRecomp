@@ -226,6 +226,14 @@ regs = ["r28", "r31"]
 at = 0x82192B3C
 call = "SkyDrawn"
 
+[[hook]]  # 821929C8 once 82240810 filled the stencil volumes' mask, before 82182960 resolves it for the scene
+at = 0x82192AE0
+call = "ShadowMaskDrawn"
+
+[[hook]]  # 82192850, the same with 827D6C97 set (82193A20 runs it in place of 821929C8's), before 82647618 resolves
+at = 0x82192998
+call = "ShadowMaskDrawn"
+
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)
 [[switch]]
 at = 0x821E5298  # halfword copy tail, the table after the bctr; index 0 to 4 as the bctr at 821E5260

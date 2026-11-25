@@ -111,6 +111,8 @@ static_assert(kCloudConstantsAt + sizeof(CloudView) / sizeof(float) == kAoConsta
 constexpr uint32_t kCloudRtv = kAoRtv + kAoTargets;  // the volumetric clouds' march at half size, then their sky mask
 constexpr DXGI_FORMAT kCloudFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT kSkyMaskFormat = DXGI_FORMAT_R8_UNORM;
+constexpr uint32_t kShadowMaskRtv = kCloudRtv + 2;  // the stencil volumes' mask and its casters' distance
+constexpr float kMaskSoftRadius = 0.1f;  // world units, SHADOW FILTERING's soft and PCSS's without a caster found
 constexpr uint32_t kStencilDsv = kDsvCount;  // past the targets' views: a read only view of a depth target
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
 constexpr float kAoMaxSpan = 0.15f;  // of the view's height, the most one pixel's samples may cover
@@ -889,6 +891,83 @@ float3 Normal(float2 pos, float3 c) {
 }
 )";
 
+// SHADOW FILTERING on the stencil volumes' mask (t1, then the first pass's), a disc of it on the receiver's surface.
+// opt.x the soft radius, opt.y 1 for PCSS: the caster's distance marched toward the light (sun, in view space) through
+// the depth, the disc widening with the mean distance of the casters around
+const char* kShadowMaskHlsl = R"(
+Texture2D<float4> src : register(t1);
+static const float kSpread = 0.02;    // penumbra radius per unit of distance to the caster
+static const float kMinRadius = 0.02;
+static const float kMaxRadius = 0.3;
+static const float kReach = 8;        // the farthest caster marched to
+static const float kThickness = 1.5;  // a caster's depth behind its front surface
+static const int kSteps = 16;
+
+float Turn(float2 p) { return 6.2831853 * frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
+float2 DiscTap(int i, float radius, float turn) {
+    float angle = i * 2.39996323 + turn;
+    return sqrt((i + 0.5) / 16) * radius * float2(cos(angle), sin(angle));
+}
+// pixels a world radius r spans at view distance z, and the pixel a view position lands on
+float Pixels(float r, float z) { return r / (max(proj.x, proj.y) * z * max(abs(ndc.x), abs(ndc.y))); }
+float2 Pixel(float3 v) { return (v.xy / (proj.xy * v.z) + proj.zw - ndc.zw) / ndc.xy; }
+bool Inside(float2 q) { return all(q >= vp.xy) && all(q < vp.xy + vp.zw); }
+
+// distance toward the light to the first surface in front of the ray, 0 none
+float Caster(float3 c, float turn) {
+    float lead = 0.05 + 0.005 * c.z;
+    [loop] for (int i = 0; i < kSteps; i++) {
+        float t = lead + kReach * (i + frac(turn)) / kSteps;
+        float3 p = c + sun.xyz * t;
+        float2 q = Pixel(p);
+        if (p.z <= 0 || !Inside(q)) return 0;
+        float d = p.z - View(q).z;
+        if (d > 0.02 + 0.002 * p.z && d < kThickness) return t;
+    }
+    return 0;
+}
+
+// x the mask, y its caster's distance where it is shadowed
+float2 mask_caster(float4 pos : SV_Position) : SV_Target {
+    float m = src.Load(int3(pos.xy, 0)).x;
+    if (opt.y == 0 || m >= 1) return float2(m, 0);
+    return float2(m, Caster(View(pos.xy), Turn(pos.xy)));
+}
+
+float4 mask_soft(float4 pos : SV_Position) : SV_Target {
+    float m = src.Load(int3(pos.xy, 0)).x;
+    float3 c = View(pos.xy);
+    float turn = Turn(pos.xy);
+    float radius = opt.x;
+    if (opt.y != 0) {
+        float reach = Pixels(kMaxRadius, c.z);
+        float sum = 0;
+        float count = 0;
+        [unroll] for (int i = 0; i < 16; i++) {
+            float2 b = src.Load(int3(pos.xy + DiscTap(i, reach, turn), 0)).xy;
+            if (b.y > 0) {
+                sum += b.y;
+                count++;
+            }
+        }
+        if (count > 0) radius = clamp(sum / count * kSpread, kMinRadius, kMaxRadius);
+    }
+    float span = Pixels(radius, c.z);
+    if (span < 0.5) return m.xxxx;
+    float3 n = Normal(pos.xy, c);
+    float limit = radius + 0.01 * c.z;
+    float sum = m;
+    float weight = 1;
+    [unroll] for (int k = 0; k < 16; k++) {
+        float2 q = pos.xy + DiscTap(k, span, turn);
+        if (!Inside(q) || abs(dot(View(q) - c, n)) > limit) continue;
+        sum += src.Load(int3(q, 0)).x;
+        weight++;
+    }
+    return (sum / weight).xxxx;
+}
+)";
+
 // Ambient occlusion from the scene's depth: occlusion pass, then a blur across and one down that multiplies it into
 // the colour. The sky is far: a pixel's samples there span less than one pixel and it stays lit
 const char* kAoHlsl = R"(
@@ -1167,6 +1246,101 @@ void OcclusionConstants(const OcclusionArgs& a, const DrawConstants& d, const D3
     std::memcpy(c, out, sizeof(out));
 }
 
+// SHADOW FILTERING: tex_flags on a pixel shader's fetch of a depth resolve, which the sun's shadow map is
+constexpr uint8_t kShadowSoft = 1;
+constexpr uint8_t kShadowPcss = 2;
+// three of the map's 960 texels: the same world size at every render scale
+constexpr double kSoftRadius = 3.0 / 960;
+// PCSS: penumbra uv per unit of depth past the blockers (sun radius times the map's ~1.25 uv per depth), 1 to 12 texels
+constexpr double kPcssSpread = 0.02 * 1.25;
+constexpr double kPcssMin = 1.0 / 960;
+constexpr double kPcssMax = 12.0 / 960;
+
+const char* kShadowHlsl = R"(
+// the pixel, which turns PCSS's discs: interleaved gradient noise
+float PixelTurn() { return 6.2831853 * frac(52.9829189 * frac(dot(g_pixel, float2(0.06711056, 0.00583715)))); }
+
+// the receiver plane's depth per map uv, from its screen derivatives
+float2 ShadowSlope(float3 p) {
+    float3 dx = ddx(p);
+    float3 dy = ddy(p);
+    float det = dx.x * dy.y - dx.y * dy.x;
+    float2 slope = float2(dx.z * dy.y - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z) / det;
+    return all(isfinite(slope)) ? slope : 0;
+}
+
+// a tap's receiver on the plane, its bias never taking it below the map's clear value 0 unless it already is
+float Receiver(float z, float2 slope, float2 off) { return max(z + dot(slope, off), min(z, 0)); }
+
+// a tap of a golden angle disc turned by turn, the same area per tap
+float2 DiscTap(int i, float radius, float turn) {
+    float angle = i * 2.39996323 + turn;
+    return sqrt((i + 0.5) / 16) * radius * float2(cos(angle), sin(angle));
+}
+
+// the share of a disc of bilinear depth compares lit, at or below the receiver plane, radius in uv
+float ShadowSoft(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float radius, float turn) {
+    float2 size;
+    map.GetDimensions(size.x, size.y);
+    float lit = 0;
+    [unroll] for (int i = 0; i < 16; i++) {
+        float2 off = DiscTap(i, radius, turn);
+        float2 at = uv + off;
+        // gathered texels (0, 1), (1, 1), (1, 0), (0, 0)
+        float4 c = float4(map.GatherRed(s, at) <= Receiver(z, slope, off));
+        float2 f = frac(at * size - 0.5);
+        lit += lerp(lerp(c.w, c.z, f.x), lerp(c.x, c.y, f.x), f.y);
+    }
+    return lit / 16;
+}
+
+// PCSS's blocker search over a disc: the mean depth of the texels nearer the sun than the receiver plane, and their
+// count
+float2 Blockers(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float radius, float turn) {
+    float sum = 0;
+    float count = 0;
+    [unroll] for (int i = 0; i < 16; i++) {
+        float2 off = DiscTap(i, radius, turn);
+        float4 d = map.GatherRed(s, uv + off);
+        float4 blocker = float4(d > Receiver(z, slope, off));
+        sum += dot(d, blocker);
+        count += dot(blocker, 1);
+    }
+    return float2(count > 0 ? sum / count : 0, count);
+}
+
+// PCSS: the blockers' depth past the receiver sets the penumbra. Its discs turn per pixel, so their wide taps blur
+// into grain instead of showing as copies of the shadow
+float ShadowPcss(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float spread, float2 radii) {
+    float turn = PixelTurn();
+    float2 b = Blockers(map, s, uv, z, slope, radii.y, turn);
+    if (b.y == 0) return 1;
+    float radius = clamp((b.x - z) * spread, radii.x, radii.y);
+    return ShadowSoft(map, s, uv, z, slope, radius, turn);
+}
+)";
+
+// the game's 2x2 compare (getWeights, four half texel taps, set greater equal against its receiver) gives the
+// filter's lit share in every component, which the game's blend by the weights then keeps
+struct ShadowHooks final : ShaderHooks {
+    std::string Compare(const CompareSite& c) const override {
+        uint8_t mode = c.flags & (kShadowSoft | kShadowPcss);
+        if (!mode) return {};
+        std::string at = c.coords + ".xy, " + c.value + ", ShadowSlope(float3(" + c.coords + ".xy, " + c.value + "))";
+        char lit[320];
+        if (mode == kShadowPcss) {
+            std::snprintf(lit, sizeof(lit), "ShadowPcss(t%u, %s, %s, %.9g, float2(%.9g, %.9g))", c.texture,
+                          c.sampler.c_str(), at.c_str(), kPcssSpread, kPcssMin, kPcssMax);
+        } else {
+            std::snprintf(lit, sizeof(lit), "ShadowSoft(t%u, %s, %s, %.9g, 0)", c.texture, c.sampler.c_str(),
+                          at.c_str(), kSoftRadius);
+        }
+        return std::string(lit) + ".xxxx";
+    }
+    std::string Helpers() const override { return kShadowHlsl; }
+};
+const ShadowHooks g_shadow_hooks;
+
 // dst = dst * src.a + src; the alpha the game's blends read stays
 void OcclusionBlend(D3D12_RENDER_TARGET_BLEND_DESC& b) {
     b.BlendEnable = TRUE;
@@ -1271,6 +1445,7 @@ private:
     // textures
     Resolved* FindResolved(const xenos::TextureFetch& t, const TextureBinding& b, ShaderStage stage, uint32_t slot);
     void TexFlags(const State& s, const ShaderInfo& info, ShaderStage stage, uint8_t flags[32]);
+    void ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]);
     Shown FillTextureView(const TextureBinding& b, const uint32_t fetch[6], D3D12_CPU_DESCRIPTOR_HANDLE at,
                           ShaderStage stage, uint32_t slot);
     Texture* EnsureTexture(const xenos::TextureFetch& t);
@@ -1352,10 +1527,13 @@ private:
         bool clouds = false;  // kCloudHlsl's, t2 the sky mask
         bool half = false;    // into the top left quarter of its target
         bool stencil = false;  // kCloudHlsl's, drawn where the depth's stencil is 0, through kStencilDsv
+        bool shadow = false;   // kShadowMaskHlsl's
     };
     void Occlusion(const State& s, const OcclusionArgs& a);
     bool EnsureOcclusionTargets(uint32_t w, uint32_t h);
     void VolumetricClouds(const State& s, const OcclusionArgs& a);
+    void ShadowMask(const State& s, const OcclusionArgs& a);
+    bool EnsureShadowMaskTarget(uint32_t w, uint32_t h);
     bool EnsureCloudTarget(uint32_t w, uint32_t h);
     bool EnsureSkyMask(uint32_t w, uint32_t h, uint32_t samples);
     static bool SkyDraw(const State& s);
@@ -1450,6 +1628,11 @@ private:
     D3D12_RESOURCE_STATES clouds_state_ = D3D12_RESOURCE_STATE_COMMON;
     uint32_t clouds_w_ = 0;
     uint32_t clouds_h_ = 0;
+    // the stencil volumes' mask and its casters' distance, grown to the largest mask so far
+    ComPtr<ID3D12Resource> shadow_mask_;
+    D3D12_RESOURCE_STATES shadow_mask_state_ = D3D12_RESOURCE_STATE_COMMON;
+    uint32_t shadow_mask_w_ = 0;
+    uint32_t shadow_mask_h_ = 0;
     // where the sky draws, at the scene's size and samples
     ComPtr<ID3D12Resource> sky_mask_;
     D3D12_RESOURCE_STATES sky_mask_state_ = D3D12_RESOURCE_STATE_COMMON;
@@ -1626,6 +1809,7 @@ D3D12Backend::~D3D12Backend() {
 bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     guest_w_ = width;
     guest_h_ = height;
+    if (!g_shader_hooks) g_shader_hooks = &g_shadow_hooks;
     if (!CreateDevice() || !CreateSwapChain()) return false;
     CreateHeaps();
     if (!CreateRootSignature()) return false;
@@ -1725,7 +1909,7 @@ void D3D12Backend::CreateHeaps() {
         D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
         for (uint32_t i = 0; i < kSamplerCount; i++) dev_->CreateSampler(&fill, {cpu.ptr + SIZE_T(i) * sampler_inc_});
     }
-    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kCloudRtv + 2, false, rtv_heap_);
+    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kShadowMaskRtv + 1, false, rtv_heap_);
     dsv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kStencilDsv + 1, false, dsv_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kPsTextures + kFrames, false, copy_heap_);
@@ -2825,6 +3009,18 @@ void D3D12Backend::TexFlags(const State& s, const ShaderInfo& info, ShaderStage 
     }
 }
 
+// SHADOW FILTERING's flag on each depth resolve the pixel shader samples
+void D3D12Backend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]) {
+    uint8_t mode = sr::Get().shadow_filter == sr::kFilterPcss ? kShadowPcss : kShadowSoft;
+    for (uint32_t i = 0; i < info.textures.size() && i < 32; i++) {
+        uint32_t fetch[6];
+        ReadFetch(s, info.textures[i].fetch, fetch);
+        xenos::TextureFetch t = xenos::DecodeTextureFetch(fetch);
+        bool depth = t.format == xenos::TexFormat::k_24_8 || t.format == xenos::TexFormat::k_24_8_FLOAT;
+        if (depth && FindResolved(t, info.textures[i], ShaderStage::Pixel, i)) flags[i] |= mode;
+    }
+}
+
 Shown D3D12Backend::FillTextureView(const TextureBinding& b, const uint32_t fetch[6], D3D12_CPU_DESCRIPTOR_HANDLE at,
                                     ShaderStage stage, uint32_t slot) {
     xenos::TextureFetch t = xenos::DecodeTextureFetch(fetch);
@@ -3602,6 +3798,7 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
         TexFlags(s, s.vs->info, ShaderStage::Vertex, vs_opt.tex_flags);
         if (s.ps) TexFlags(s, s.ps->info, ShaderStage::Pixel, ps_opt.tex_flags);
     }
+    if (s.ps && sr::Get().shadow_filter != sr::kFilterSharp) ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
     Variant* vs = EnsureVariant(s.vs, vs_opt);
     // no pixel shader: a depth only draw
     Variant* ps = s.ps ? EnsureVariant(s.ps, ps_opt) : nullptr;
@@ -3694,6 +3891,10 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
                          const Rect* rect) {
     if (flags & kClearOcclusion) {
         if (rect) Occlusion(s, UnpackOcclusion(color, z, stencil, *rect));
+        return;
+    }
+    if (flags & kClearShadowMask) {
+        if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
     // the sky draws after the clouds' marker: they go in before the scene's next resolve
@@ -3835,6 +4036,68 @@ void D3D12Backend::VolumetricClouds(const State& s, const OcclusionArgs& a) {
     Unbind();
 }
 
+// Shadow filtering
+
+// the bound target holds the stencil volumes' mask, the depth the pass that drew it: filtered in place before the
+// game resolves it
+void D3D12Backend::ShadowMask(const State& s, const OcclusionArgs& a) {
+    uint32_t filter = sr::Get().shadow_filter;
+    if (cap_) std::fprintf(cap_, "%04u shadow mask filter %u\n", cap_i_++, filter);
+    if (filter == sr::kFilterSharp) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != 1) return;
+    if (!EnsureShadowMaskTarget(rt->w, rt->h)) return;
+    ApplySpanClear(*rt);
+    ApplySpanClear(*ds);
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    FillDrawConstants(s, b, d);
+    D3D12_RECT rect{0, 0, LONG(rt->w), LONG(rt->h)};
+    float c[kAoConstants];
+    OcclusionConstants(a, d, rect, rt->w, rt->h, c);
+    // opt.xy
+    c[16] = kMaskSoftRadius;
+    c[17] = filter == sr::kFilterPcss ? 1.0f : 0.0f;
+    CloudView view = CloudViewAt(a.method);
+    std::memcpy(c + kCloudConstantsAt, &view, sizeof(view));
+    AoPass caster{.entry = "mask_caster", .rtv = Rtv(kShadowMaskRtv), .src = rt->res.Get(),
+                  .src_format = ReadFormat(*rt), .shadow = true};
+    AoPass soft{.entry = "mask_soft", .out = rt->fmt, .rtv = Rtv(rt->view), .src = shadow_mask_.Get(), .shadow = true};
+    Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(shadow_mask_.Get(), shadow_mask_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    bool ok = OcclusionPass(caster, *ds, c, rect);
+    Transition(shadow_mask_.Get(), shadow_mask_state_, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    if (ok) OcclusionPass(soft, *ds, c, rect);
+    Unbind();
+}
+
+// never shrinks
+bool D3D12Backend::EnsureShadowMaskTarget(uint32_t w, uint32_t h) {
+    if (shadow_mask_ && shadow_mask_w_ >= w && shadow_mask_h_ >= h) return true;
+    w = std::max(w, shadow_mask_w_);
+    h = std::max(h, shadow_mask_h_);
+    if (shadow_mask_) Release(std::move(shadow_mask_));
+    shadow_mask_w_ = shadow_mask_h_ = 0;
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC d = TextureDesc(kAoFormat, w, h);
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    shadow_mask_state_ = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, shadow_mask_state_, nullptr,
+                                               IID_PPV_ARGS(&shadow_mask_));
+    if (FAILED(hr)) {
+        LOGE("D3D12: no %ux%u shadow mask target", w, h);
+        return false;
+    }
+    dev_->CreateRenderTargetView(shadow_mask_.Get(), nullptr, Rtv(kShadowMaskRtv));
+    shadow_mask_w_ = w;
+    shadow_mask_h_ = h;
+    return true;
+}
+
 // the sky's draws: stencil EQUAL 0 with no depth test (RB_DEPTHCONTROL 1C700261, ref 0)
 bool D3D12Backend::SkyDraw(const State& s) {
     uint32_t dc = s.Reg(kRbDepthControl);
@@ -3890,10 +4153,11 @@ bool D3D12Backend::EnsureCloudTarget(uint32_t w, uint32_t h) {
 
 ID3D12PipelineState* D3D12Backend::EnsureOcclusionPipeline(const AoPass& p, bool ms_depth) {
     uint64_t seed = uint64_t(p.out) | uint64_t(p.samples) << 8 | uint64_t(p.blend) << 16 | uint64_t(ms_depth) << 17 |
-                    uint64_t(p.clouds) << 18 | uint64_t(p.stencil) << 19;
+                    uint64_t(p.clouds) << 18 | uint64_t(p.stencil) << 19 | uint64_t(p.shadow) << 20;
     auto& pso = ao_pipelines_[Hash64(p.entry, std::strlen(p.entry), seed)];
     if (pso) return pso.Get();
     const char* pass = p.clouds || p.stencil ? kCloudHlsl : kAoHlsl;
+    if (p.shadow) pass = kShadowMaskHlsl;
     std::string src = std::string(ms_depth ? "#define MS 1\n" : "") + kViewHlsl + pass;
     std::vector<uint8_t> vs;
     std::vector<uint8_t> ps;

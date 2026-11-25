@@ -12,6 +12,8 @@ namespace gpu {
 constexpr uint32_t kClearOcclusion = 0x100;
 // volumetric clouds over the sky drawn so far, its method the CloudViewAt slot
 constexpr uint32_t kClearClouds = 0x800000;
+// SHADOW FILTERING on the bound stencil volume mask, its method the CloudViewAt slot whose sun is in view space
+constexpr uint32_t kClearShadowMask = 0x400000;
 
 // the AMBIENT OCCLUSION setting
 enum : uint32_t { kAoOff = 0, kAoSsao = 1, kAoGtao = 2 };
@@ -64,4 +66,6 @@ namespace d3d {
 void Occlusion(uint32_t dev, const gpu::OcclusionArgs& a);
 // on the title's thread after the sky's draws
 void VolumetricClouds(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v);
+// on the title's thread once the stencil volumes' mask is filled, before its resolve; only v.sun is read
+void ShadowMask(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v);
 }  // namespace d3d

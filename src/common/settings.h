@@ -14,6 +14,7 @@ struct Settings {
     bool smaa = false;
     uint32_t ambient_occlusion = 0;  // 0 off, 1 SSAO, 2 GTAO
     bool volumetric_clouds = false;  // cumulus over the sky, lit by the sun or the moon
+    uint32_t shadow_filter = 0;  // the sun shadow map's edges, kFilterSharp as the game
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     uint32_t fov = 75;  // horizontal degrees at 16:9, 45 to 140; 75 is the game's on foot
     float mouse_sensitivity_x = 1.0f;
@@ -30,6 +31,8 @@ struct Settings {
     bool invincible = false;  // the player takes no damage
     bool noclip = false;  // the noclip key flies the player
 };
+
+enum : uint32_t { kFilterSharp, kFilterSoft, kFilterPcss };
 
 Settings& Get();
 // the game window's display has Windows HDR on (d3d12.cpp); any thread

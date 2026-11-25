@@ -1105,19 +1105,28 @@ void MarkScene(uint32_t dev, uint32_t flag, const gpu::OcclusionArgs& a) {
     ClearNow(dev, flag, color, z, stencil, &rect);
 }
 
-constexpr uint32_t kCloudViews = 16;  // one a frame, read by the render thread frames later
+constexpr uint32_t kCloudViews = 16;  // a few a frame, read by the render thread frames later
 gpu::CloudView g_cloud_views[kCloudViews];
 uint32_t g_cloud_next = 0;
+
+// a marker whose method is the slot holding v
+void MarkView(uint32_t dev, uint32_t flag, const gpu::OcclusionArgs& a, const gpu::CloudView& v) {
+    gpu::OcclusionArgs marked = a;
+    marked.method = g_cloud_next++ % kCloudViews;
+    g_cloud_views[marked.method] = v;
+    MarkScene(dev, flag, marked);
+}
 
 }  // namespace
 
 void Occlusion(uint32_t dev, const gpu::OcclusionArgs& a) { MarkScene(dev, gpu::kClearOcclusion, a); }
 
 void VolumetricClouds(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v) {
-    gpu::OcclusionArgs marked = a;
-    marked.method = g_cloud_next++ % kCloudViews;
-    g_cloud_views[marked.method] = v;
-    MarkScene(dev, gpu::kClearClouds, marked);
+    MarkView(dev, gpu::kClearClouds, a, v);
+}
+
+void ShadowMask(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v) {
+    MarkView(dev, gpu::kClearShadowMask, a, v);
 }
 
 // Shaders: the library makes its object, the host translates the container's microcode as created

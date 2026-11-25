@@ -8,7 +8,7 @@ namespace sr {
 
 struct Settings {
     bool skip_intros = false;  // the THQ and Volition logo movies and the legal screen at boot
-    bool fps_counter = false;  // the game's own frame rate readout
+    bool fps_counter = false;  // the frame rate at the top left
     bool hdr_output = false;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool smaa = false;

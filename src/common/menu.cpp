@@ -52,6 +52,7 @@ const char* const kAudioOutputNames[] = {"AUTOMATIC", "MONO", "2.0 STEREO", "5.1
 constexpr uint32_t kDumpFormats[] = {0, 1};
 const char* const kDumpFormatNames[] = {"PNG", "DDS"};
 const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
+const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO"};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
 const char* LanguageName(uint32_t language) {
@@ -125,6 +126,7 @@ enum RowId {
     kMaxFps,
     kFpsCounter,
     kColourBlind,
+    kAmbientOcclusion,
     kMsaa,
     kSmaa,
     kAniso,
@@ -138,6 +140,8 @@ enum RowId {
     kDumpFormat,
     kSensitivityX,
     kSensitivityY,
+    kAimSensitivityX,
+    kAimSensitivityY,
     kInvertX,
     kInvertY,
     kPadSensitivityX,
@@ -166,6 +170,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kFpsCounter, "FPS COUNTER"},
     {Kind::Value, kColourBlind, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
+    {Kind::Value, kAmbientOcclusion, "AMBIENT OCCLUSION"},
     {Kind::Value, kMsaa, "MSAA"},
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
@@ -188,6 +193,8 @@ const std::vector<Row>& InputRows() {
         std::vector<Row> out = {{Kind::Heading, -1, "MOUSE"},
                                 {Kind::Value, kSensitivityX, "HORIZONTAL SENSITIVITY"},
                                 {Kind::Value, kSensitivityY, "VERTICAL SENSITIVITY"},
+                                {Kind::Value, kAimSensitivityX, "AIM HORIZONTAL SENSITIVITY"},
+                                {Kind::Value, kAimSensitivityY, "AIM VERTICAL SENSITIVITY"},
                                 {Kind::Value, kInvertX, "INVERT X-AXIS"},
                                 {Kind::Value, kInvertY, "INVERT Y-AXIS"},
                                 {Kind::Heading, -1, "ON FOOT"}};
@@ -479,6 +486,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "%s", kColourBlindNames[std::min(mode, 3u)]);
             break;
         }
+        case kAmbientOcclusion:
+            StepName(Get().ambient_occlusion, kAmbientOcclusionNames, step, text);
+            break;
         case kMsaa:
             std::snprintf(text, sizeof(text), "%s", kMsaaNames[StepTable(kMsaaValues, s.msaa, step)]);
             break;
@@ -527,6 +537,12 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             break;
         case kSensitivityY:
             StepSensitivity(Get().mouse_sensitivity_y, step, text);
+            break;
+        case kAimSensitivityX:
+            StepSensitivity(Get().aim_sensitivity_x, step, text);
+            break;
+        case kAimSensitivityY:
+            StepSensitivity(Get().aim_sensitivity_y, step, text);
             break;
         case kInvertX:
             Flip(Get().invert_mouse_x, step);
@@ -580,6 +596,8 @@ void RestoreDefaults(int page) {
     if (page == kKeyboardPage) {
         Get().mouse_sensitivity_x = defaults.mouse_sensitivity_x;
         Get().mouse_sensitivity_y = defaults.mouse_sensitivity_y;
+        Get().aim_sensitivity_x = defaults.aim_sensitivity_x;
+        Get().aim_sensitivity_y = defaults.aim_sensitivity_y;
         Get().invert_mouse_x = defaults.invert_mouse_x;
         Get().invert_mouse_y = defaults.invert_mouse_y;
         keys::ResetBinds();
@@ -611,6 +629,7 @@ void RestoreDefaults(int page) {
     Get().hdr_output = Settings{}.hdr_output;
     Get().colour_blind = Settings{}.colour_blind;
     Get().smaa = Settings{}.smaa;
+    Get().ambient_occlusion = Settings{}.ambient_occlusion;
     s.fps_cap = def.fps_cap;
     Get().fps_counter = Settings{}.fps_counter;
     s.msaa = def.msaa;

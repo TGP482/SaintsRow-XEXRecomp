@@ -26,6 +26,8 @@ namespace {
 // Camera
 constexpr uint32_t kCameraAimSlow = 0x134;  // float, the look's scale under aim assist, 1 for none
 constexpr uint32_t kCameraPitch = 0x160;  // float radians, clamped by Camera_Pitch
+constexpr uint32_t kCameraMode = 0x9E4;  // s32, 12 zoomed in (8210F648)
+constexpr int32_t kZoomMode = 12;
 
 // Player
 constexpr uint32_t kOrientation = 0x20;  // 3x3 matrix
@@ -125,7 +127,8 @@ void RawMouse(intptr_t lp) {
 // motion since the last take, as radians
 double TakeYaw() {
     const sr::Settings& s = sr::Get();
-    double yaw = double(g_dx.exchange(0)) * kRadiansPerCount * s.mouse_sensitivity_x;
+    float sensitivity = sr::Zoomed() ? s.aim_sensitivity_x : s.mouse_sensitivity_x;
+    double yaw = double(g_dx.exchange(0)) * kRadiansPerCount * sensitivity;
     return s.invert_mouse_x ? -yaw : yaw;
 }
 
@@ -139,7 +142,8 @@ double TakeTurn() {
 // the camera's pitch grows looking down, as the mouse's y does
 double TakePitch() {
     const sr::Settings& s = sr::Get();
-    double pitch = double(g_dy.exchange(0)) * kRadiansPerCount * s.mouse_sensitivity_y;
+    float sensitivity = sr::Zoomed() ? s.aim_sensitivity_y : s.mouse_sensitivity_y;
+    double pitch = double(g_dy.exchange(0)) * kRadiansPerCount * sensitivity;
     return s.invert_mouse_y ? -pitch : pitch;
 }
 
@@ -159,6 +163,8 @@ void NoteMenuShown() { g_menu_ms.store(NowMs(), std::memory_order_relaxed); }
 bool CustomizeShown() { return NowMs() - g_customize_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
 
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
+
+bool Zoomed() { return int32_t(kernel::R32(SYM_Camera + kCameraMode)) == kZoomMode; }
 
 int TakeWheel() {
     int delta = g_wheel.load();

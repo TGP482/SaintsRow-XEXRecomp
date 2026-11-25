@@ -15,6 +15,8 @@ bool InPlay();
 void NoteMenuShown();
 // the player's controls are not a vehicle's, as of the last frame that ran them; any thread
 bool OnFoot();
+// the follow camera is zoomed in to aim; any thread
+bool Zoomed();
 // the character creator or a shop showed its turnable view of the player in the last 250 ms; any thread
 bool CustomizeShown();
 // wheel notches since the last take, up positive; any thread

@@ -12,10 +12,13 @@ struct Settings {
     bool hdr_output = false;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool smaa = false;
+    uint32_t ambient_occlusion = 0;  // 0 off, 1 SSAO, 2 GTAO
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     uint32_t fov = 75;  // horizontal degrees at 16:9, 45 to 140; 75 is the game's on foot
     float mouse_sensitivity_x = 1.0f;
     float mouse_sensitivity_y = 1.0f;
+    float aim_sensitivity_x = 1.0f;  // in place of the two above while zoomed in to aim
+    float aim_sensitivity_y = 1.0f;
     bool invert_mouse_x = false;
     bool invert_mouse_y = false;
     float pad_sensitivity_x = 1.0f;  // the right stick's look, on foot and in vehicles

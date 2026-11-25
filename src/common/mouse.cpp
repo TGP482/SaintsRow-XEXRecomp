@@ -35,6 +35,7 @@ constexpr uint64_t kPlayTimeoutMs = 250;  // the camera stops running in menus a
 constexpr double kRadiansPerCount = 0.05 * std::numbers::pi / 180.0;  // at sensitivity 1
 
 std::atomic<uint64_t> g_play_ms{0};
+std::atomic<uint64_t> g_menu_ms{0};
 std::atomic<bool> g_in_vehicle{false};
 std::atomic<int64_t> g_dx{0};
 std::atomic<int64_t> g_dy{0};
@@ -106,8 +107,12 @@ namespace sr {
 
 bool InPlay() {
     bool paused = int32_t(kernel::R32(SYM_PauseDepth)) > 0;
-    return !paused && NowMs() - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs;
+    uint64_t now = NowMs();
+    bool menu = now - g_menu_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs;
+    return !paused && !menu && now - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs;
 }
+
+void NoteMenuShown() { g_menu_ms.store(NowMs(), std::memory_order_relaxed); }
 
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 

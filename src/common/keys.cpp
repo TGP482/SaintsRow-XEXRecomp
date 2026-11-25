@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <bitset>
 #include <cmath>
@@ -87,6 +88,8 @@ struct Fixed {
     uint8_t vk;
     uint16_t button;
 };
+// in menus A and B come only from these keys, so a bind such as R does not confirm
+constexpr uint16_t kMenuButtons = input::kA | input::kB;
 constexpr Fixed kFixed[] = {
     {VK_UP, input::kDpadUp}, {VK_DOWN, input::kDpadDown}, {VK_LEFT, input::kDpadLeft},
     {VK_RIGHT, input::kDpadRight}, {VK_RETURN, input::kA}, {VK_BACK, input::kB},
@@ -141,14 +144,30 @@ constexpr Position kPositions[] = {
 // the layout the player types with, per window thread
 HKL Layout() { return GetKeyboardLayout(GetWindowThreadProcessId(static_cast<HWND>(app::Window()), nullptr)); }
 
-// the key the player's layout has where the US layout has vk
+// the key the player's layout has where the US layout has vk; the table is made again when the layout changes,
+// which is looked at every 250 ms, as each poll reads every bind
 UINT LiveKey(uint8_t vk) {
-    for (const Position& p : kPositions) {
-        if (p.vk != vk) continue;
-        UINT live = MapVirtualKeyExW(p.scan, MAPVK_VSC_TO_VK_EX, Layout());
-        return live ? live : vk;
+    constexpr uint64_t kLayoutCheckMs = 250;
+    thread_local HKL layout = nullptr;
+    thread_local uint64_t checked = 0;
+    thread_local std::array<uint8_t, 256> live{};
+    uint64_t now = GetTickCount64();
+    if (!checked || now - checked >= kLayoutCheckMs) {
+        checked = now;
+        HKL current = Layout();
+        if (current != layout || !layout) {
+            layout = current;
+            for (int k = 0; k < 256; k++) live[k] = uint8_t(k);
+            std::bitset<256> mapped;
+            for (const Position& p : kPositions) {
+                if (mapped[p.vk]) continue;
+                mapped[p.vk] = true;
+                UINT key = MapVirtualKeyExW(p.scan, MAPVK_VSC_TO_VK_EX, layout);
+                if (key && key < 256) live[p.vk] = uint8_t(key);
+            }
+        }
     }
-    return vk;
+    return live[vk];
 }
 
 std::mutex g_bind_lock;
@@ -336,6 +355,7 @@ void PressKeys(input::Pad& pad) {
         if (!Held(i, play)) continue;
         // in menus the pause key backs out, as B does
         bool back = !play && i == kPause;
+        if (!play && !back && (kActions[i].button & kMenuButtons)) continue;
         switch (kActions[i].target) {
             case Target::Button: pad.buttons |= back ? input::kB : kActions[i].button; break;
             case Target::LeftTrigger: pad.left_trigger = 255; break;
@@ -351,6 +371,9 @@ void PressKeys(input::Pad& pad) {
     for (const Fixed& f : kFixed)
         if (!play && Live(f.vk)) pad.buttons |= f.button;
     if (!play && Live(VK_RBUTTON)) pad.buttons |= input::kB;
+    // the menus' tabs, whose triggers are mouse buttons by default
+    if (!play && Live(VK_PRIOR)) pad.left_trigger = 255;
+    if (!play && Live(VK_NEXT)) pad.right_trigger = 255;
     // in menus the wheel steps the selection
     if (!play && Live(kWheelUp)) pad.buttons |= input::kDpadUp;
     if (!play && Live(kWheelDown)) pad.buttons |= input::kDpadDown;

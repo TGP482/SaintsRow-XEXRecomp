@@ -110,6 +110,10 @@ Input_Confirm                        = 0x8216FCA0  # A or Enter pressed
 Input_JustPressed                    = 0x8216EC60  # (action) went down this frame; help boxes wait on START (82223610)
 # TOGGLE HUD (src/common/hud.cpp)
 Hud_Draw                             = 0x822E1508  # each frame from Frame_DrawOverlays, every element while HudShown
+# the HUD at every aspect (src/common/hud_layout.cpp)
+Xtbl_ReadInt                         = 0x825C0090  # (s32 out, node, tag) a table node's child as an int, 1 when found; node +0 its name
+Draw2D_Begin                         = 0x82641418  # (count, source) the next 2D batch's 0x1C byte vertices to fill, 0 when full
+Draw2D_End                           = 0x826414E8  # draws the last batch, or records the end off the render frame
 # the main menu watermark (src/common/watermark.cpp)
 MainMenu_Draw                        = 0x82286948  # each frame, the attract mode logo at the bottom left
 Text_Draw                            = 0x8264E988  # (x, y, UTF-16 text, unused, font, render state, f1 scale)
@@ -180,8 +184,11 @@ YesText = 0x827AC264  # UTF-16 pointer, CONTROL_YES
 NoText = 0x827AC268  # UTF-16 pointer, CONTROL_NO
 MenuFont = 0x827D6D1C  # s32, px_thin, the font the menu lists draw in
 MainMenuShown = 0x827B0900  # float, 1 on the main menu, down to 0 as attract mode starts
-UiScaleX = 0x82FFB4E8  # float, the menus' scale for the output width
-UiScaleY = 0x82FFB4EC  # float, and for its height
+UiScaleX = 0x82FFB4EC  # float, the menus' scale for the output width (8227E2E0 places x by it)
+UiScaleY = 0x82FFB4E8  # float, and for its height
+UiCentreX = 0x82FFB4F4  # s32, the 2D centre clusters are placed from
+UiCentreY = 0x82FFB4F0  # s32
+Draw2DImmediate = 0x827AA464  # u8, set while 821888C0 builds the render frame: 2D goes straight to the device
 FrameTimeMin = 0x827AA6D8  # float seconds, the limiter's floor
 LegalBitmap = 0x827D5EE0  # s32, the legal screen the startup draw (821FF2A0) fades over the first load, -1 for none
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)

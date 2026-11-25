@@ -14,6 +14,7 @@
 #include <windows.h>
 
 #include "app/app.h"
+#include "common/keys.h"
 #include "common/menu.h"
 #include "common/mouse.h"
 #include "core/input.h"
@@ -174,7 +175,13 @@ uint16_t MouseButton() {
 
 }  // namespace
 
+// the mouse in use counts as keyboard and mouse, so the prompts show keys; Windows also sends moves that move nothing
 void sr::NoteMenuMouse(uint32_t msg) {
+    static POINT last{};
+    POINT at{};
+    bool moved = msg == WM_MOUSEMOVE && GetCursorPos(&at) && (at.x != last.x || at.y != last.y);
+    if (moved) last = at;
+    if (moved || msg == WM_LBUTTONDOWN) sr::keys::NoteKbm();
     if (msg == WM_MOUSEMOVE) g_moved_ms = NowMs();
     if (msg == WM_LBUTTONDOWN) g_click_ms = NowMs();
 }

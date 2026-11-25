@@ -433,19 +433,7 @@ struct Alloc {
     D3D12_GPU_VIRTUAL_ADDRESS gpu;
 };
 
-// diag: resources made since the last gpu line
-struct Made {
-    uint32_t chunks = 0;
-    uint32_t targets = 0;
-    uint32_t textures = 0;
-    uint32_t resolves = 0;
-    uint32_t readbacks = 0;
-    uint32_t feedback = 0;
-};
-Made g_made;
-
 UploadChunk MakeChunk(ID3D12Device* dev, uint64_t size) {
-    g_made.chunks++;  // diag
     UploadChunk c;
     c.size = size;
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
@@ -855,9 +843,6 @@ public:
     D3D12_CPU_DESCRIPTOR_HANDLE View(const Target& t) override { return Rtv(t.view); }
     void Unbind() override;
     ID3D12Resource* Feedback(Target& t) override;
-    void Stamp(uint32_t label);  // diag
-    void EndStamps();  // diag
-    void ReadStamps(double wait_ms);  // diag
     void Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect[4], bool gamma, bool alpha, uint32_t taps,
               float mul, DXGI_FORMAT rtv) override;
     void Pass(const char* hlsl, const char* entry, DXGI_FORMAT rtv, D3D12_CPU_DESCRIPTOR_HANDLE rh, uint32_t w,
@@ -1150,19 +1135,6 @@ private:
 
     ComPtr<ID3D12QueryHeap> query_heap_;
     ComPtr<ID3D12Resource> query_read_;
-
-    // diag: GPU timestamps per frame slot, each labelled by what ends the span before it
-    static constexpr uint32_t kStamps = 96;
-    ComPtr<ID3D12QueryHeap> stamp_heap_;
-    ComPtr<ID3D12Resource> stamp_read_;
-    uint32_t stamp_n_[kFrames] = {};
-    uint32_t stamp_label_[kFrames][kStamps] = {};
-    std::unordered_map<uint32_t, std::pair<uint64_t, uint32_t>> gpu_spans_;  // label: ticks, count
-    uint64_t gpu_ticks_ = 0;
-    uint32_t gpu_frames_ = 0;
-    double gpu_wait_ms_ = 0;
-    uint32_t gpu_waits_ = 0;
-    std::chrono::steady_clock::time_point gpu_start_ = std::chrono::steady_clock::now();
     Query queries_[kQueryCount];
 
     std::chrono::steady_clock::time_point fps_start_ = std::chrono::steady_clock::now();
@@ -1595,7 +1567,6 @@ Target* D3D12Backend::EnsureTarget(const Surface& sf, bool depth, uint32_t width
     cv.Format = t.fmt;
     t.state = depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-    g_made.targets++;  // diag
     if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, t.state, &cv, IID_PPV_ARGS(&t.res)))) {
         LOGE("D3D12: target %ux%u format %u failed", t.w, t.h, sf.format);
         if (old.res) (depth ? free_dsv_ : free_rtv_).push_back(old.view);
@@ -2041,7 +2012,6 @@ Texture* D3D12Backend::EnsureTexture(const xenos::TextureFetch& t) {
         D3D12_RESOURCE_DESC d = TextureDesc(tex.format, w, h, t.depth, tex.levels, volume);
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
         tex.state = D3D12_RESOURCE_STATE_COPY_DEST;
-        g_made.textures++;  // diag
         if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, tex.state, nullptr,
                                                  IID_PPV_ARGS(&tex.res)))) {
             textures_.erase(key);
@@ -3017,7 +2987,6 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
 // D3D Resolve: the target's rect to the texture at dst_base, held on the host and read in place of guest memory
 void D3D12Backend::Resolve(const State& s, const ResolveArgs& r) {
     g_perf.resolves++;
-    Stamp(r.dst_base);  // diag
     uint32_t height = std::max<uint32_t>(TargetHeight(s), uint32_t(r.rect.y2));
     Target* src = r.source < 4 ? ColorTarget(s, r.source, height) : DepthTarget(s, height);
     const xenos::FormatInfo& fi = xenos::Info(xenos::TexFormat(r.dst_format));
@@ -3096,7 +3065,6 @@ Resolved& D3D12Backend::EnsureResolved(uint64_t key, DXGI_FORMAT format, uint32_
     d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
     dst.state = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    g_made.resolves++;  // diag
     dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, dst.state, nullptr, IID_PPV_ARGS(&dst.res));
     dev_->CreateRenderTargetView(dst.res.Get(), nullptr, Rtv(dst.view));
     return dst;
@@ -3200,7 +3168,6 @@ void D3D12Backend::ReadBackResolve(CpuRead& read, Resolved& from) {
     ComPtr<ID3D12Resource>& buffer = read.buffer[slot];
     if (buffer && buffer->GetDesc().Width < bytes) Release(std::move(buffer));
     if (!buffer) {
-        g_made.readbacks++;  // diag
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
         D3D12_RESOURCE_DESC bd = BufferDesc(bytes);
         HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST,
@@ -3590,8 +3557,6 @@ void D3D12Backend::ShowFrame(const xenos::TextureFetch& t) {
         PresentHdr(t, rh);
     }
     Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
-    Stamp(1);  // diag
-    EndStamps();  // diag
     Submit(false);
     bool vsync = app::Get().vsync;
     swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -3614,9 +3579,7 @@ void D3D12Backend::Present(const uint32_t front[6]) {
     HashAhead();
     frame_textures_.clear();
     Frame& next = CurrentFrame();
-    auto wait_start = std::chrono::steady_clock::now();  // diag
     WaitFence(next.fence);
-    ReadStamps(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_start).count());
     LandCpuReads();
     next.alloc->Reset();
     next.garbage.clear();
@@ -3627,7 +3590,6 @@ void D3D12Backend::Present(const uint32_t front[6]) {
     next.views = 0;
     cl_->Reset(next.alloc.Get(), nullptr);
     Begin();
-    Stamp(0);  // diag
 
     fps_frames_++;
     auto now = std::chrono::steady_clock::now();
@@ -3644,7 +3606,7 @@ void D3D12Backend::Present(const uint32_t front[6]) {
             skipped_draws_ = 0;
         }
     }
-    LogPerf();  // diag
+    if (diag::Perf()) LogPerf();
     if (float scale = app::RenderScale(guest_h_); scale != scale_) {
         Submit(true);
         DropTargets();
@@ -3685,7 +3647,6 @@ ID3D12Resource* D3D12Backend::Feedback(Target& t) {
         d.SampleDesc.Count = 1;
         if (ms) d.Format = t.fmt;
         t.fb_state = D3D12_RESOURCE_STATE_COPY_DEST;
-        g_made.feedback++;  // diag
         if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, t.fb_state, nullptr,
                                                  IID_PPV_ARGS(&t.fb)))) {
             return nullptr;
@@ -3701,79 +3662,6 @@ ID3D12Resource* D3D12Backend::Feedback(Target& t) {
         cl_->CopyResource(t.fb.Get(), t.res.Get());
     Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     return t.fb.Get();
-}
-
-// diag: a GPU timestamp ending the span labelled label (a resolve's address, 0 frame start, 1 present)
-void D3D12Backend::Stamp(uint32_t label) {
-    if (!stamp_heap_) {
-        D3D12_QUERY_HEAP_DESC qd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kStamps * kFrames, 0};
-        dev_->CreateQueryHeap(&qd, IID_PPV_ARGS(&stamp_heap_));
-        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
-        D3D12_RESOURCE_DESC bd = BufferDesc(uint64_t(kStamps) * kFrames * 8);
-        dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                      IID_PPV_ARGS(&stamp_read_));
-    }
-    uint32_t f = uint32_t(frame_ % kFrames);
-    uint32_t& n = stamp_n_[f];
-    if (!stamp_heap_ || !stamp_read_ || n == kStamps) return;
-    stamp_label_[f][n] = label;
-    cl_->EndQuery(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, f * kStamps + n);
-    n++;
-}
-
-void D3D12Backend::EndStamps() {
-    uint32_t f = uint32_t(frame_ % kFrames);
-    if (!stamp_n_[f]) return;
-    cl_->ResolveQueryData(stamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, f * kStamps, stamp_n_[f], stamp_read_.Get(),
-                          uint64_t(f) * kStamps * 8);
-}
-
-// the frame slot just waited for, then once a second the GPU time per span
-void D3D12Backend::ReadStamps(double wait_ms) {
-    gpu_wait_ms_ += wait_ms;
-    gpu_waits_++;
-    uint32_t f = uint32_t(frame_ % kFrames);
-    uint32_t n = std::exchange(stamp_n_[f], 0);
-    if (n >= 2 && stamp_label_[f][0] == 0 && stamp_label_[f][n - 1] == 1) {
-        uint64_t* t = nullptr;
-        D3D12_RANGE range{size_t(f) * kStamps * 8, (size_t(f) * kStamps + n) * 8};
-        if (SUCCEEDED(stamp_read_->Map(0, &range, reinterpret_cast<void**>(&t)))) {
-            t += size_t(f) * kStamps;
-            for (uint32_t i = 1; i < n; i++) {
-                auto& span = gpu_spans_[stamp_label_[f][i]];
-                span.first += t[i] - t[i - 1];
-                span.second++;
-            }
-            gpu_ticks_ += t[n - 1] - t[0];
-            gpu_frames_++;
-            D3D12_RANGE none{0, 0};
-            stamp_read_->Unmap(0, &none);
-        }
-    }
-    auto now = std::chrono::steady_clock::now();
-    double secs = std::chrono::duration<double>(now - gpu_start_).count();
-    if (secs < 1 || !gpu_frames_) return;
-    UINT64 freq = 1;
-    queue_->GetTimestampFrequency(&freq);
-    double ms = 1000.0 / double(freq) / gpu_frames_;
-    LOGR("gpu: %.2f ms a frame, render thread waits %.2f ms a frame | made chunks %u targets %u textures %u "
-         "resolves %u readbacks %u feedback %u",
-         gpu_ticks_ * ms, gpu_wait_ms_ / gpu_waits_, g_made.chunks, g_made.targets, g_made.textures, g_made.resolves,
-         g_made.readbacks, g_made.feedback);
-    std::vector<std::pair<uint64_t, uint32_t>> top;
-    for (auto& [label, span] : gpu_spans_) top.push_back({span.first, label});
-    std::sort(top.rbegin(), top.rend());
-    for (auto& [ticks, label] : top) {
-        LOGR("gpu:   %.3f ms up to %08X (%.1f a frame)", ticks * ms, label,
-             double(gpu_spans_[label].second) / gpu_frames_);
-    }
-    gpu_spans_.clear();
-    gpu_ticks_ = 0;
-    gpu_frames_ = 0;
-    gpu_wait_ms_ = 0;
-    gpu_waits_ = 0;
-    g_made = {};
-    gpu_start_ = now;
 }
 
 // a full screen pipeline of hlsl's vs and entry, kept by its source; null when it cannot be made

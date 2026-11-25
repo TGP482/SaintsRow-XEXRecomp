@@ -259,8 +259,16 @@ uint64_t NowMs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
 }
 
+// a help box took the continue: its keys press nothing more until released, as the game is back in play under them
+std::atomic<bool> g_continue_taken{false};
+
 // guest thread: a press of Enter or the pause key, for a help box or cutscene to take
 void UpdateContinue() {
+    if (g_continue_taken.exchange(false)) {
+        g_stale[VK_RETURN] = true;
+        g_stale[Key(kPause, 0)] = true;
+        g_stale[Key(kPause, 1)] = true;
+    }
     static bool was_down = false;
     bool down = Down(VK_RETURN) || Down(Key(kPause, 0)) || Down(Key(kPause, 1));
     if (down && !was_down) g_continue_ms = NowMs();
@@ -452,7 +460,9 @@ bool KbmActive() { return g_kbm; }
 
 bool TakeContinue() {
     uint64_t at = g_continue_ms.exchange(0);
-    return at && NowMs() - at < kContinueFreshMs;
+    bool taken = at && NowMs() - at < kContinueFreshMs;
+    if (taken) g_continue_taken = true;
+    return taken;
 }
 
 bool HudHidden() { return g_hud_hidden; }

@@ -3557,15 +3557,6 @@ void D3D12Backend::Occlusion(const State& s, const OcclusionArgs& a) {
     if (rect.right <= rect.left || rect.bottom <= rect.top) return;
     float c[kAoConstants];
     OcclusionConstants(a, d, rect, rt->w, rt->h, c);
-    // diag
-    if (cap_) {
-        std::fprintf(cap_, "%04u occlusion rt %u %ux%u x%u fmt %d ds %u, zs %g zo %g, consts", cap_i_, rt->surface.base,
-                     rt->w, rt->h, rt->samples, int(rt->fmt), ds->surface.base, d.ndc_scale[2], d.ndc_offset[2]);
-        for (int i = 0; i < kAoConstants; i++) std::fprintf(cap_, " %g", c[i]);
-        std::fprintf(cap_, "\n");
-        CapSave(*rt, std::to_string(cap_i_) + "_ao_before", 1);
-        CapSave(*ds, std::to_string(cap_i_) + "_ao_depth", 1);
-    }
     AoPass raw{.entry = a.method == kAoGtao ? "gtao" : "occlusion", .rtv = Rtv(kAoRtv)};
     AoPass across{.entry = "occlusion_blur", .rtv = Rtv(kAoRtv + 1), .src = ao_[0].Get(), .step_x = 1};
     AoPass down{.entry = "occlusion_apply", .out = rt->fmt, .samples = rt->samples, .blend = true, .rtv = Rtv(rt->view),
@@ -3580,12 +3571,6 @@ void D3D12Backend::Occlusion(const State& s, const OcclusionArgs& a) {
     Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     if (ok) OcclusionPass(down, *ds, c, rect);
     Unbind();
-    // diag
-    if (cap_) {
-        CapSave(ao_[1].Get(), ao_state_[1], kAoFormat, 1, false, rt->w, rt->h, 1, std::to_string(cap_i_) + "_ao_blur");
-        CapSave(*ds, std::to_string(cap_i_) + "_ao_depth_after", 1);
-        CapSave(*rt, std::to_string(cap_i_++) + "_ao_after", 1);
-    }
 }
 
 bool D3D12Backend::EnsureOcclusionTargets(uint32_t w, uint32_t h) {

@@ -47,6 +47,7 @@ void LoadSettings(const void* table) {
     s.invert_mouse_y = t["invert_mouse_y"].value_or(s.invert_mouse_y);
     s.pad_sensitivity_x = LoadSensitivity(t, "pad_sensitivity_x", s.pad_sensitivity_x);
     s.pad_sensitivity_y = LoadSensitivity(t, "pad_sensitivity_y", s.pad_sensitivity_y);
+    s.aim_assist = t["aim_assist"].value_or(s.aim_assist);
     uint32_t last_button = uint32_t(std::size(gyro::kButtonNames) - 1);
     s.gyro.enabled = t["gyro_aiming"].value_or(s.gyro.enabled);
     s.gyro.sensitivity = std::clamp(t["gyro_sensitivity"].value_or(s.gyro.sensitivity), 0.1f, 5.0f);
@@ -78,6 +79,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("invert_mouse_y", s.invert_mouse_y);
     t.insert_or_assign("pad_sensitivity_x", Rounded(s.pad_sensitivity_x));
     t.insert_or_assign("pad_sensitivity_y", Rounded(s.pad_sensitivity_y));
+    t.insert_or_assign("aim_assist", s.aim_assist);
     t.insert_or_assign("gyro_aiming", s.gyro.enabled);
     t.insert_or_assign("gyro_sensitivity", Rounded(s.gyro.sensitivity));
     t.insert_or_assign("gyro_axis", int64_t(s.gyro.axis));

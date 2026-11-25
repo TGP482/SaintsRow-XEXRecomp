@@ -278,9 +278,10 @@ PPC_FUNC(GUEST(Customize_Zoom)) {
 
 PPC_EXTERN_FUNC(GUEST_ORIG(AimAssist_Apply));
 
-// no aim assist on keyboard and mouse: both switches off for the call, which then only clears the steer
+// no aim assist on keyboard and mouse, nor with AIM ASSIST off: both switches off for the call, which then only clears
+// the steer
 PPC_FUNC(GUEST(AimAssist_Apply)) {
-    if (!sr::keys::KbmActive()) {
+    if (!sr::keys::KbmActive() && sr::Get().aim_assist) {
         GUEST_ORIG(AimAssist_Apply)(ctx, base);
         return;
     }

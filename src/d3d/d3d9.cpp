@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "d3d/occlusion.h"
 #include "gpu/backend.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -973,6 +974,27 @@ void PassFence(uint32_t writeback, uint32_t fence) {
     g_signals.fetch_add(1, std::memory_order_release);
 }
 
+// a clear in the device's state, into the buffer it records or at once
+void ClearNow(uint32_t dev, uint32_t flags, const float rgba[4], float z, uint32_t stencil, const gpu::Rect* rect) {
+    std::lock_guard lock(g_lock);
+    FlushVertices(dev);
+    gpu::State s;
+    ReadRegisters(dev, s);
+    if (uint32_t buffer = RecordingTo(dev)) {
+        Recorded& r = g_buffers[buffer].Now().Add();
+        r.op = RecordedOp::Clear;
+        r.state = s;
+        r.flags = flags;
+        std::memcpy(r.color, rgba, sizeof(r.color));
+        r.z = z;
+        r.stencil = stencil;
+        r.has_rect = rect != nullptr;
+        if (rect) r.rect = *rect;
+        return;
+    }
+    Backend()->Clear(s, flags, rgba, z, stencil, rect);
+}
+
 // D3DCLEAR flags on the bound targets, within rect or the scissor; colour is a guest float4, 0 for black
 [[maybe_unused]] void ClearBound(uint32_t dev, uint32_t flags, uint32_t color, float z, uint32_t stencil,
                                  const gpu::Rect* rect) {
@@ -982,27 +1004,11 @@ void PassFence(uint32_t writeback, uint32_t fence) {
     }
     if (!R32(dev + kDevDepth)) flags &= ~(kClearDepth | kClearStencil);
     if (!flags) return;
-    std::lock_guard lock(g_lock);
-    FlushVertices(dev);
-    gpu::State s;
-    ReadRegisters(dev, s);
     float rgba[4] = {};
     if (color) {
         for (uint32_t i = 0; i < 4; i++) rgba[i] = GF(color + i * 4);
     }
-    if (uint32_t buffer = RecordingTo(dev)) {
-        Recorded& r = g_buffers[buffer].Now().Add();
-        r.op = RecordedOp::Clear;
-        r.state = s;
-        r.flags = flags;
-        std::memcpy(r.color, rgba, sizeof(rgba));
-        r.z = z;
-        r.stencil = stencil;
-        r.has_rect = rect != nullptr;
-        if (rect) r.rect = *rect;
-        return;
-    }
-    Backend()->Clear(s, flags, rgba, z, stencil, rect);
+    ClearNow(dev, flags, rgba, z, stencil, rect);
 }
 
 // a resolve as the library takes it: the source rect (null for the destination's size), where it lands, then the clear
@@ -1085,6 +1091,16 @@ void ResolveTo(uint32_t dev, const ResolveCall& c) {
 }
 
 }  // namespace
+
+void Occlusion(uint32_t dev, const gpu::OcclusionArgs& a) {
+    if (!R32(dev + kDevTargets) || !R32(dev + kDevDepth)) return;
+    float color[4];
+    float z = 0;
+    uint32_t stencil = 0;
+    gpu::Rect rect{};
+    gpu::PackOcclusion(a, color, z, stencil, rect);
+    ClearNow(dev, gpu::kClearOcclusion, color, z, stencil, &rect);
+}
 
 // Shaders: the library makes its object, the host translates the container's microcode as created
 HLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }

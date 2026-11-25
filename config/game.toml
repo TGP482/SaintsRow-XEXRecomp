@@ -139,6 +139,8 @@ Camera_Yaw                           = 0x8210CFE0  # f1 the frame's yaw from the
 Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Camera +0x160, within the pitch limits
 PlayerControls_Update                = 0x8216A038  # control scheme 1's update, on foot or driving by Player +0x1170
 AimAssist_Apply                      = 0x824878D0  # slows the look (Camera +0x134) and steers it onto the target, per its switches
+# ambient occlusion (src/game/ambient_occlusion.cpp)
+RenderState                          = 0x826306A8  # the calling render thread's or render job's view state
 # the field of view (src/common/fov.cpp)
 Camera_DrawnFov                      = 0x8210A860  # f1 the horizontal degrees the frame draws and culls with, from Camera +0xBC
 # the character creator's and shops' view (src/common/mouse.cpp)
@@ -193,7 +195,29 @@ Player = 0x8309ABEC  # the local player, 0 outside a game
 PauseDepth = 0x8370DAE4  # s32, Game_Pause 8220C778 raises it, as the pause menu opens; the world stands still above 0
 MissionCount = 0x82B31084  # u32, the missions sr_city_init added (82211080), up to 100
 Missions = 0x82B313A8  # mission records, 0x64 apart: +0 name hash, +4 name, +0x24 display name, +0x2C kind
+OpaqueCount = 0x8370D768  # s32, the opaque list's entries, 0x24 apart from 0x838BFEC8
+FogOn = 0x827D6C96  # u8, the Fog console toggle 8218CDE8 reads
+FogStart = 0x8370D730  # float, view distance the fog starts at
+FogStrength = 0x827D6CA0  # float, the most fog a pixel takes
+FogEnd = 0x827D6CA4  # float, view distance it is strongest from
+FogColour = 0x827DDD24  # float r, g, b from 0 to 1
 ActiveMission = 0x82B3106C  # u32, the running mission or activity record, 0 for none
+
+[[hook]]  # the base pass (82191328) before its loop
+at = 0x82191408
+call = "BasePassStart"
+
+[[hook]]  # the base pass loop's head, r28 the entry's flags; false goes to the next entry
+at = 0x82191438
+call = "BasePassEntry"
+on_false = 0x82191578
+regs = ["r28"]
+
+[[hook]]  # after the base pass loop; true walks the list again from r31 0 and r28 the first entry's flags
+at = 0x8219158C
+call = "BasePassEnd"
+on_true = 0x82191438
+regs = ["r28", "r31"]
 
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)
 [[switch]]

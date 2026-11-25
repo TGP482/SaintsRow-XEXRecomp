@@ -25,6 +25,10 @@ namespace {
 // Camera
 constexpr uint32_t kCameraPitch = 0x160;  // float radians, clamped by Camera_Pitch
 
+// Player
+constexpr uint32_t kControlFlags = 0x1170;  // u32, 3 on foot, 5 in a vehicle (821680F0)
+constexpr uint32_t kVehicleControls = 4;
+
 constexpr UINT_PTR kCursorTimer = 0x53524D53;  // "SRMS", no other timer on the window
 constexpr UINT kCursorPollMs = 16;
 constexpr uint64_t kPlayTimeoutMs = 250;  // the camera stops running in menus and on loading screens
@@ -100,7 +104,10 @@ double TakePitch() {
 
 namespace sr {
 
-bool InPlay() { return NowMs() - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
+bool InPlay() {
+    bool paused = int32_t(kernel::R32(SYM_PauseDepth)) > 0;
+    return !paused && NowMs() - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs;
+}
 
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 
@@ -149,17 +156,14 @@ bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Camera_Yaw));
 PPC_EXTERN_FUNC(GUEST_ORIG(Camera_Pitch));
-PPC_EXTERN_FUNC(GUEST_ORIG(VehicleControls_Enter));
-PPC_EXTERN_FUNC(GUEST_ORIG(VehicleControls_Exit));
+PPC_EXTERN_FUNC(GUEST_ORIG(PlayerControls_Update));
 
-PPC_FUNC(GUEST(VehicleControls_Enter)) {
-    g_in_vehicle.store(true, std::memory_order_relaxed);
-    GUEST_ORIG(VehicleControls_Enter)(ctx, base);
-}
-
-PPC_FUNC(GUEST(VehicleControls_Exit)) {
-    g_in_vehicle.store(false, std::memory_order_relaxed);
-    GUEST_ORIG(VehicleControls_Exit)(ctx, base);
+// latched once the update is done, as its callback rewrites the flags each frame
+PPC_FUNC(GUEST(PlayerControls_Update)) {
+    GUEST_ORIG(PlayerControls_Update)(ctx, base);
+    uint32_t player = kernel::R32(SYM_Player);
+    bool vehicle = player && (kernel::R32(player + kControlFlags) & kVehicleControls);
+    g_in_vehicle.store(vehicle, std::memory_order_relaxed);
 }
 
 // the frame's yaw turns on by the mouse's, the camera keeps it as its own

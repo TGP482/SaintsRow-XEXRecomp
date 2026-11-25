@@ -8,9 +8,10 @@ struct Pad;
 
 namespace sr {
 
-// the follow camera ran in the last 250 ms, else a menu, a loading screen or a film has the screen; any thread
+// the follow camera ran in the last 250 ms and the game is not paused, else a menu, a loading screen or a film has
+// the screen; any thread
 bool InPlay();
-// not in a vehicle's controls; any thread
+// the player's controls are not a vehicle's, as of the last frame that ran them; any thread
 bool OnFoot();
 // wheel notches since the last take, up positive; any thread
 int TakeWheel();

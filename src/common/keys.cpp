@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <bitset>
 #include <cmath>
 #include <cstdlib>
 #include <iterator>
@@ -174,20 +175,39 @@ bool Down(uint8_t vk) {
     return vk && (GetAsyncKeyState(int(LiveKey(vk))) & 0x8000);
 }
 
+// guest thread: keys held as play and the menus swap press nothing until they come up, so the key that paused does
+// not back straight out
+std::bitset<256> g_stale;
+
+void UpdateStale(bool play) {
+    static bool was_play = false;
+    if (play != was_play) g_stale.set();
+    was_play = play;
+}
+
+bool Live(uint8_t vk) {
+    bool down = Down(vk);
+    if (!down) g_stale[vk] = false;
+    return down && !g_stale[vk];
+}
+
 bool IsMouse(uint8_t vk) {
     return vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2 ||
            vk == kWheelUp || vk == kWheelDown;
 }
 
 // in menus the mouse buttons press no binds
-bool BindDown(uint8_t vk, bool play) { return Down(vk) && (play || !IsMouse(vk)); }
+bool BindDown(uint8_t vk, bool play) { return Live(vk) && (play || !IsMouse(vk)); }
 
 bool Held(int action, bool play) { return BindDown(Key(action, 0), play) || BindDown(Key(action, 1), play); }
 
 // a film skips on A; these keys skip it as they come up, so the key that skips presses nothing after it
 constexpr uint8_t kSkipKeys[] = {VK_SHIFT, VK_RETURN, VK_SPACE, VK_ESCAPE, VK_LBUTTON};
 
-bool MoviePlaying() { return kernel::R32(SYM_MovieHandle) != 0; }
+// a menu's background loop is no film
+constexpr uint32_t kMenuBackground = 1;
+
+bool MoviePlaying() { return kernel::R32(SYM_MovieHandle) != 0 && kernel::R32(SYM_MovieMode) != kMenuBackground; }
 
 // guest thread: A held for kTapPolls once a skip key comes up while a film plays, never past the film's end
 bool UpdateMovieSkip() {
@@ -304,6 +324,7 @@ void PressKeys(input::Pad& pad) {
         return;
     }
     bool play = InPlay();
+    UpdateStale(play);
     int x = 0;
     int y = 0;
     bool walk = false;
@@ -328,11 +349,11 @@ void PressKeys(input::Pad& pad) {
         }
     }
     for (const Fixed& f : kFixed)
-        if (!play && Down(f.vk)) pad.buttons |= f.button;
-    if (!play && Down(VK_RBUTTON)) pad.buttons |= input::kB;
+        if (!play && Live(f.vk)) pad.buttons |= f.button;
+    if (!play && Live(VK_RBUTTON)) pad.buttons |= input::kB;
     // in menus the wheel steps the selection
-    if (!play && g_wheel_held == kWheelUp) pad.buttons |= input::kDpadUp;
-    if (!play && g_wheel_held == kWheelDown) pad.buttons |= input::kDpadDown;
+    if (!play && Live(kWheelUp)) pad.buttons |= input::kDpadUp;
+    if (!play && Live(kWheelDown)) pad.buttons |= input::kDpadDown;
     if (!x && !y) return;
     // a diagonal stays on the stick's circle
     double scale = (walk ? kWalkSpeed : 1.0) * 32767.0 / std::hypot(double(x), double(y));

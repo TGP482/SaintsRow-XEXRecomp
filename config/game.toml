@@ -82,6 +82,8 @@ Frame_Limit                          = 0x8262FFE0  # (quantize, quantum, fixed s
 Strings_Find                         = 0x8251F318  # (table, key hash) the text in the loaded strings.txt, 0 for none
 # PC prompts (src/common/prompts.cpp)
 Text_ButtonTag                       = 0x8251D0C0  # (text in out, icon out) a "<btn name>" tag, for draw, measure, wrap
+Prompt_Measure                       = 0x8228EB50  # (text, icon slot) f1 a menu prompt's width, slot -1 for none
+Prompt_Draw                          = 0x8228EC40  # (f1 x, f2 y, f3 alpha, r5 text, r6 icon, r7 pressed icon, r8 align)
 # the port's pages in OPTIONS (src/common/options_menu.cpp), drawn as the CONTROLS page
 OptionsSelection_return              = 0x82348F3C  # 823487B8, the OPTIONS build's Menu_SetSelection
 OptionsPick_return                   = 0x823491C8  # 82349018 played the select sound for A, it acts on items 0 to 2 only
@@ -131,8 +133,7 @@ IntroSecondMovie_return              = 0x822828CC  # 822827B0 starts logo_voliti
 # the follow camera (src/common/mouse.cpp)
 Camera_Yaw                           = 0x8210CFE0  # f1 the frame's yaw from the turn rates the input wrote (8216C418)
 Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Camera +0x160, within the pitch limits
-VehicleControls_Enter                = 0x82170860  # the vehicle control scheme taken as the player gets in (camera mode 12)
-VehicleControls_Exit                 = 0x821708B8  # and given back on foot (camera mode 4)
+PlayerControls_Update                = 0x8216A038  # control scheme 1's update, on foot or driving by Player +0x1170
 # the controller's look (src/common/pad_look.cpp)
 Input_ActionAxis                     = 0x8216F128  # (action) f1 its axis through the control scheme, look 6/7, vehicle 20/21
 
@@ -156,9 +157,14 @@ UiScaleX = 0x82FFB4E8  # float, the menus' scale for the output width
 UiScaleY = 0x82FFB4EC  # float, and for its height
 FrameTimeMin = 0x827AA6D8  # float seconds, the limiter's floor
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
+PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)
+Bitmaps = 0x82816484  # the bitmap names: +0x50 bucket count, +0x54 buckets (82643430)
+MovieMode = 0x8370DA78  # u32, 0 film, 1 menu background loop (821FC118), 2 boot logos, 3 attract mode
 ShowFps = 0x829E1237  # u8, the show_fps console toggle Frame_DrawOverlays reads
 PadInvert = 0x829B83F2  # u8, the controls options: 0x40 invert rotation, 0x20 invert y
 Camera = 0x827D9778  # the follow camera every input mode turns, on foot and in vehicles
+Player = 0x8309ABEC  # the local player, 0 outside a game
+PauseDepth = 0x8370DAE4  # s32, Game_Pause 8220C778 raises it, as the pause menu opens; the world stands still above 0
 
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)
 [[switch]]

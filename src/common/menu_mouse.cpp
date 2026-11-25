@@ -14,6 +14,7 @@
 #include <windows.h>
 
 #include "app/app.h"
+#include "common/aspect.h"
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/mouse.h"
@@ -70,11 +71,9 @@ bool CursorOnScreen(int screen_w, int screen_h, float& x, float& y) {
     RECT r;
     if (!hwnd || GetForegroundWindow() != hwnd || !GetCursorPos(&p) || !ScreenToClient(hwnd, &p)) return false;
     if (!GetClientRect(hwnd, &r) || r.right <= 0 || r.bottom <= 0) return false;
-    float aspect = app::Widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
-    float frame_w = std::min(float(r.right), r.bottom * aspect);
-    float frame_h = frame_w / aspect;
-    x = (p.x - (r.right - frame_w) / 2) * screen_w / frame_w;
-    y = (p.y - (r.bottom - frame_h) / 2) * screen_h / frame_h;
+    sr::Box frame = sr::FrameBox(float(r.right), float(r.bottom));
+    x = (p.x - frame.x) * screen_w / frame.w;
+    y = (p.y - frame.y) * screen_h / frame.h;
     return true;
 }
 

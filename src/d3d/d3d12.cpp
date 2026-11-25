@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "common/aspect.h"
 #include "common/settings.h"
 #include "d3d/occlusion.h"
 #include "d3d/smaa_shader.h"
@@ -4603,7 +4604,7 @@ bool D3D12Backend::EnsureOutTargets() {
     return CreateOutTarget(kOutFrame, kOutFrameFormat) && CreateOutTarget(kOutPanel, kSwapFormat);
 }
 
-// the frame over the window at the console's aspect, bars around it, into target of format rtv
+// the frame over its box in the window (FrameBox), bars around it, into target of format rtv
 void D3D12Backend::BlitToSwap(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, DXGI_FORMAT fmt, DXGI_FORMAT rtv,
                               D3D12_CPU_DESCRIPTOR_HANDLE target, UINT mapping, uint32_t w, uint32_t h) {
     ID3D12PipelineState* pso = EnsureResolvePipeline(rtv, false, true);
@@ -4617,9 +4618,7 @@ void D3D12Backend::BlitToSwap(ID3D12Resource* src, D3D12_RESOURCE_STATES& state,
         }
     }
     L().cl->OMSetRenderTargets(1, &target, FALSE, nullptr);
-    float aspect = app::Widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
-    float vw = std::min(float(swap_w_), swap_h_ * aspect);
-    float vh = vw / aspect;
+    sr::Box box = sr::FrameBox(float(swap_w_), float(swap_h_));
     uint32_t views = AllocViews(kPsTextures);
     NullViews(views + 1, kPsTextures - 1);
     D3D12_SHADER_RESOURCE_VIEW_DESC v{};
@@ -4637,7 +4636,7 @@ void D3D12Backend::BlitToSwap(ID3D12Resource* src, D3D12_RESOURCE_STATES& state,
         cb[11] = 1;
     }
     D3D12_GPU_VIRTUAL_ADDRESS addr = UploadConstants(cb, sizeof(cb));
-    D3D12_VIEWPORT vp{(swap_w_ - vw) / 2, (swap_h_ - vh) / 2, vw, vh, 0, 1};
+    D3D12_VIEWPORT vp{box.x, box.y, box.w, box.h, 0, 1};
     D3D12_RECT sc{0, 0, LONG(swap_w_), LONG(swap_h_)};
     L().cl->RSSetViewports(1, &vp);
     L().cl->RSSetScissorRects(1, &sc);

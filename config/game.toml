@@ -146,6 +146,8 @@ RenderState                          = 0x826306A8  # the calling render thread's
 Sky_Colours                          = 0x82153760  # (three float3 out) the time of day's sky colours, r4 the sun's
 # the field of view (src/common/fov.cpp)
 Camera_DrawnFov                      = 0x8210A860  # f1 the horizontal degrees the frame draws and culls with, from Camera +0xBC
+# the frame's shape (src/common/aspect.cpp)
+View_Setup                           = 0x82631070  # (f1 horizontal degrees, eye) the frame's view, vertical angle from the screen's pixel aspect
 # the character creator's and shops' view (src/common/mouse.cpp)
 Customize_Zoom                       = 0x822881A0  # (f1 the item's distance) eases CustomizeDistance by action 0xE, each frame
 Matrix_Turn                          = 0x8262FC58  # (3x3 matrix, f1 radians) about its up axis; 822882C0 turns Player +0x20 by it
@@ -161,6 +163,9 @@ Human_SetPosition                    = 0x8243E6F8  # (human, position, 0, -1) mo
 
 [data]
 ControlScheme = 0x829CC818  # the active control scheme's actions, {button, second button, input, name} each
+Widescreen = 0x8370D672  # u8, the video mode at boot was widescreen (82184260); Camera_DrawnFov widens 4:3 angles by it
+Screen = 0x82839930  # the screen info Screen_Size gives off the render thread, 0xB0 bytes; the render thread's follows it
+ScreenCopies = 0x840B5040  # six copies of it 0xC0 apart, which 8263DCF0 selects for render targets
 HudShown = 0x827AEDF2  # u8, the show_hud console toggle the game sets for films and menus
 MenuList = 0x8370DDC4
 MenuState = 0x8370DDB0  # u32, the front end's menu state: 0x15 OPTIONS, 0x16 CONTROLS

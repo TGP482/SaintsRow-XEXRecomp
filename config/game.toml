@@ -138,6 +138,7 @@ Startup_Load                         = 0x821FED30  # loads the startup, loading 
 Camera_Yaw                           = 0x8210CFE0  # f1 the frame's yaw from the turn rates the input wrote (8216C418)
 Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Camera +0x160, within the pitch limits
 PlayerControls_Update                = 0x8216A038  # control scheme 1's update, on foot or driving by Player +0x1170
+AimAssist_Apply                      = 0x824878D0  # slows the look (Camera +0x134) and steers it onto the target, per its switches
 # the character creator's and shops' view (src/common/mouse.cpp)
 Customize_Zoom                       = 0x822881A0  # (f1 the item's distance) eases CustomizeDistance by action 0xE, each frame
 Matrix_Turn                          = 0x8262FC58  # (3x3 matrix, f1 radians) about its up axis; 822882C0 turns Player +0x20 by it
@@ -182,6 +183,8 @@ MovieMode = 0x8370DA78  # u32, 0 film, 1 menu background loop (821FC118), 2 boot
 ShowFps = 0x829E1237  # u8, the show_fps console toggle Frame_DrawOverlays reads
 PadInvert = 0x829B83F2  # u8, the controls options: 0x40 invert rotation, 0x20 invert y
 Camera = 0x827D9778  # the follow camera every input mode turns, on foot and in vehicles
+AimAssistSlow = 0x827ACBD5  # u8, the Aim_assist_slow console toggle, set by default
+AimAssistSteer = 0x827ACBD6  # u8, the Aim_assist_steer console toggle, set by default
 CustomizeDistance = 0x827D9390  # float, the customize view's distance, half to one and a half times the item's
 CustomizeTurnLocked = 0x827B05AA  # u8, set while a customize view's player may not turn (822882C0)
 Player = 0x8309ABEC  # the local player, 0 outside a game

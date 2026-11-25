@@ -24,6 +24,7 @@
 namespace {
 
 // Camera
+constexpr uint32_t kCameraAimSlow = 0x134;  // float, the look's scale under aim assist, 1 for none
 constexpr uint32_t kCameraPitch = 0x160;  // float radians, clamped by Camera_Pitch
 
 // Player
@@ -267,4 +268,25 @@ PPC_FUNC(GUEST(Customize_Zoom)) {
     GUEST_ORIG(Customize_Zoom)(ctx, base);
     UpdateTurn(ctx);
     UpdateZoom(item);
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(AimAssist_Apply));
+
+// no aim assist on keyboard and mouse: both switches off for the call, which then only clears the steer
+PPC_FUNC(GUEST(AimAssist_Apply)) {
+    if (!sr::keys::KbmActive()) {
+        GUEST_ORIG(AimAssist_Apply)(ctx, base);
+        return;
+    }
+    uint8_t slow = kernel::R8(SYM_AimAssistSlow);
+    uint8_t steer = kernel::R8(SYM_AimAssistSteer);
+    kernel::W8(SYM_AimAssistSlow, 0);
+    kernel::W8(SYM_AimAssistSteer, 0);
+    GUEST_ORIG(AimAssist_Apply)(ctx, base);
+    kernel::W8(SYM_AimAssistSlow, slow);
+    kernel::W8(SYM_AimAssistSteer, steer);
+    float none = 1.0f;
+    uint32_t raw;
+    std::memcpy(&raw, &none, 4);
+    kernel::W32(SYM_Camera + kCameraAimSlow, raw);
 }

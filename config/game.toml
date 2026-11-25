@@ -26,6 +26,7 @@ Crt_LongJmp                         = 0x82701790
 # Direct3D 9, drawn by the host
 D3D_InterruptHandler                = 0x825D3BA0
 D3D_MakeSpace                       = 0x825D38C0
+D3D_WaitForGpu                      = 0x825DAA80  # a turn of BlockOnFence 825D39A8's wait, 1 to go on
 D3DDevice_BeginCommandBuffer        = 0x825D9C40
 D3DDevice_BeginIndexedVertices      = 0x825D1B78  # its one caller (an 8 vertex box, 82199A58) writes and ends it inline
 D3DDevice_BeginVertices             = 0x825D1680  # the title writes the vertices and ends it inline

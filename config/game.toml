@@ -139,6 +139,8 @@ Camera_Yaw                           = 0x8210CFE0  # f1 the frame's yaw from the
 Camera_Pitch                         = 0x8210C9E0  # adds the pitch rate to Camera +0x160, within the pitch limits
 PlayerControls_Update                = 0x8216A038  # control scheme 1's update, on foot or driving by Player +0x1170
 AimAssist_Apply                      = 0x824878D0  # slows the look (Camera +0x134) and steers it onto the target, per its switches
+# the field of view (src/common/fov.cpp)
+Camera_DrawnFov                      = 0x8210A860  # f1 the horizontal degrees the frame draws and culls with, from Camera +0xBC
 # the character creator's and shops' view (src/common/mouse.cpp)
 Customize_Zoom                       = 0x822881A0  # (f1 the item's distance) eases CustomizeDistance by action 0xE, each frame
 Matrix_Turn                          = 0x8262FC58  # (3x3 matrix, f1 radians) about its up axis; 822882C0 turns Player +0x20 by it

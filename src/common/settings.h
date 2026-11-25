@@ -13,6 +13,7 @@ struct Settings {
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool smaa = false;
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
+    uint32_t fov = 75;  // horizontal degrees at 16:9, 45 to 140; 75 is the game's on foot
     float mouse_sensitivity_x = 1.0f;
     float mouse_sensitivity_y = 1.0f;
     bool invert_mouse_x = false;

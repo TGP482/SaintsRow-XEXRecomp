@@ -32,6 +32,7 @@ void LoadSettings(const void* table) {
     auto& t = *static_cast<const toml::table*>(table);
     Settings& s = Get();
     s.monitor = t["monitor"].value_or(s.monitor);
+    s.fov = std::clamp(t["fov"].value_or(s.fov), 45u, 140u);
     s.skip_intros = t["skip_intros"].value_or(s.skip_intros);
     s.fps_counter = t["fps_counter"].value_or(s.fps_counter);
     s.hdr_output = t["hdr_output"].value_or(s.hdr_output);
@@ -59,6 +60,7 @@ void SaveSettings(void* table) {
     auto& t = *static_cast<toml::table*>(table);
     const Settings& s = Get();
     t.insert_or_assign("monitor", s.monitor);
+    t.insert_or_assign("fov", int64_t(s.fov));
     t.insert_or_assign("skip_intros", s.skip_intros);
     t.insert_or_assign("fps_counter", s.fps_counter);
     t.insert_or_assign("hdr_output", s.hdr_output);

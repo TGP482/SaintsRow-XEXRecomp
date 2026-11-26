@@ -200,6 +200,7 @@ FrameCount = 0x83710320  # u32, frames Frame_Limit measured
 CameraPosition = 0x827D97A4  # float x, y, z, the camera Frame_Build copies (827DDBB8)
 CameraRows = 0x827D97C8  # float 3x3, its right, up and forward rows
 Objects = 0x830866D4  # object pointer per handle's low 16 bits, 0x10 apart, 0x1000 of them (8244A650)
+AnimPlayers = 0x8283E7D0  # 77 anim players 0x1F5C apart, by handle % 77 (826F0BC0)
 LegalBitmap = 0x827D5EE0  # s32, the legal screen the startup draw (821FF2A0) fades over the first load, -1 for none
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
 PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)

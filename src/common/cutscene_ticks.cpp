@@ -1,7 +1,8 @@
 // In game cutscenes step the game in whole 30 fps ticks, as on the console, so Havok takes its two 1/60 s steps a
 // tick and the scene's objects keep to its audio. Frames between ticks still run and draw with almost no time
 // passing (frame_limit.cpp). Every frame draws the camera, each object's place and each character's bones between
-// their last two ticks, a tick behind, and puts the tick's back once the render frame is built.
+// their last two ticks, a tick behind. The render thread reads places and bones after the frame is handed over, so
+// the tick's are put back as the next frame starts.
 #include "common/cutscene_ticks.h"
 
 #include <algorithm>
@@ -32,11 +33,19 @@ constexpr uint32_t kHuman = 1;
 constexpr uint32_t kObjectPosition = 0x14;  // 3 floats
 constexpr uint32_t kObjectRows = 0x20;      // 3x3
 constexpr uint32_t kObjectRenderInfo = 0x238;
-constexpr uint32_t kRenderInfoAnims = 0xE08;
-// an anim player: model space bones at +0xC00, 3x4 each (826F1F78), counted by its skeleton (+0x1BF4) at +4
+constexpr uint32_t kRenderInfoAnims = 0xE08;  // an anim player handle
+// anim players by handle (826F0BC0)
+constexpr uint32_t kAnimPlayerCount = 77;
+constexpr uint32_t kAnimPlayerSize = 0x1F5C;
+// an anim player: 3x4 bones, model space at +0xC00 (826F1F78) counted by its skeleton (+0x1BF4) at +4, the ones
+// Frame_Build skins with at +0 counted at +8, the rest from +0 after its rig's (+0x1BF0) +0x28th (826F37C0)
+constexpr uint32_t kAnimsSkin = 0;
+constexpr uint32_t kAnimsRig = 0x1BF0;
+constexpr uint32_t kRigRest = 0x28;
 constexpr uint32_t kAnimsBones = 0xC00;
 constexpr uint32_t kAnimsSkeleton = 0x1BF4;
 constexpr uint32_t kSkeletonBones = 4;
+constexpr uint32_t kSkeletonSkin = 8;
 constexpr uint32_t kBoneFloats = 12;
 constexpr uint32_t kMostBones = 64;
 constexpr uint32_t kGuestHeap = 0x40000000;
@@ -49,6 +58,7 @@ struct Place {
 struct Thing {
     Place place;
     uint32_t bones = 0;  // the anim player's bones, 0 for none
+    uint32_t skin = 0;   // floats of pose read from kAnimsSkin, the rest from kAnimsBones
     std::vector<float> pose;
 };
 
@@ -62,6 +72,7 @@ Clock::time_point g_last_tick{};
 Clock::time_point g_next_tick{};
 bool g_between = false;
 bool g_ticked = false;  // a cutscene tick has been drawn
+bool g_shown = false;   // blended places and bones are in the objects until the next frame starts
 Place g_camera_before{};
 Place g_camera_after{};
 std::unordered_map<uint32_t, Tracked> g_things;  // by object
@@ -113,14 +124,20 @@ void WriteCamera(const Place& c) {
 
 uint32_t Pointer(uint32_t at) { return at >= kGuestHeap ? R32(at) : 0; }
 
-// a human's anim player with its bone count, 0 when it has none to draw
-uint32_t AnimPlayer(uint32_t object, uint32_t& bones) {
-    bones = 0;
+// a human's anim player with its bone counts, 0 when it has none to draw
+uint32_t AnimPlayer(uint32_t object, uint32_t& bones, uint32_t& skin) {
+    bones = skin = 0;
     if (R32(object + kObjectType) != kHuman) return 0;
-    uint32_t anims = Pointer(Pointer(object + kObjectRenderInfo) + kRenderInfoAnims);
+    uint32_t info = Pointer(object + kObjectRenderInfo);
+    int32_t handle = info >= kGuestHeap ? int32_t(R32(info + kRenderInfoAnims)) : -1;
+    if (handle < 0) return 0;
+    uint32_t anims = SYM_AnimPlayers + uint32_t(handle) % kAnimPlayerCount * kAnimPlayerSize;
     uint32_t skeleton = Pointer(anims + kAnimsSkeleton);
     if (skeleton < kGuestHeap) return 0;
     bones = std::min(R32(skeleton + kSkeletonBones), kMostBones);
+    skin = std::min(R32(skeleton + kSkeletonSkin), bones);
+    uint32_t rig = Pointer(anims + kAnimsRig);
+    if (rig >= kGuestHeap) skin = std::clamp(R32(rig + kRigRest) + bones - skin, skin, kMostBones);
     return anims;
 }
 
@@ -128,12 +145,14 @@ Thing ReadThing(uint32_t object) {
     Thing t;
     ReadFloats(object + kObjectPosition, t.place.position, 3);
     ReadFloats(object + kObjectRows, t.place.rows, 9);
-    uint32_t count = 0;
-    uint32_t anims = AnimPlayer(object, count);
+    uint32_t count = 0, skin = 0;
+    uint32_t anims = AnimPlayer(object, count, skin);
     if (anims && count) {
         t.bones = anims;
-        t.pose.resize(count * kBoneFloats);
-        ReadFloats(anims + kAnimsBones, t.pose.data(), uint32_t(t.pose.size()));
+        t.skin = skin * kBoneFloats;
+        t.pose.resize(t.skin + count * kBoneFloats);
+        ReadFloats(anims + kAnimsSkin, t.pose.data(), t.skin);
+        ReadFloats(anims + kAnimsBones, t.pose.data() + t.skin, uint32_t(t.pose.size()) - t.skin);
     }
     return t;
 }
@@ -141,7 +160,9 @@ Thing ReadThing(uint32_t object) {
 void WriteThing(uint32_t object, const Thing& t) {
     WriteFloats(object + kObjectPosition, t.place.position, 3);
     WriteFloats(object + kObjectRows, t.place.rows, 9);
-    if (t.bones) WriteFloats(t.bones + kAnimsBones, t.pose.data(), uint32_t(t.pose.size()));
+    if (!t.bones) return;
+    WriteFloats(t.bones + kAnimsSkin, t.pose.data(), t.skin);
+    WriteFloats(t.bones + kAnimsBones, t.pose.data() + t.skin, uint32_t(t.pose.size()) - t.skin);
 }
 
 // every live object's tick: the last tick's after becomes its before
@@ -164,9 +185,11 @@ void ShowThings(float share) {
         if (!t.blend) continue;
         Thing shown;
         shown.place = BlendPlace(t.before.place, t.after.place, share);
-        bool same_pose = t.before.bones == t.after.bones && t.before.pose.size() == t.after.pose.size();
+        bool same_pose = t.before.bones == t.after.bones && t.before.skin == t.after.skin &&
+                         t.before.pose.size() == t.after.pose.size();
         if (t.after.bones && same_pose && !Cut(t.before.place.position, t.after.place.position)) {
             shown.bones = t.after.bones;
+            shown.skin = t.after.skin;
             shown.pose.resize(t.after.pose.size());
             Lerp(shown.pose.data(), t.before.pose.data(), t.after.pose.data(), uint32_t(shown.pose.size()), share);
         }
@@ -175,6 +198,8 @@ void ShowThings(float share) {
 }
 
 void PutThingsBack() {
+    if (!g_shown) return;
+    g_shown = false;
     for (auto& [object, t] : g_things) {
         if (t.blend) WriteThing(object, t.after);
     }
@@ -185,6 +210,7 @@ void PutThingsBack() {
 namespace sr {
 
 bool BetweenCutsceneTicks() {
+    PutThingsBack();
     auto now = Clock::now();
     if (!R8(SYM_CutsceneOn)) {
         g_next_tick = now;
@@ -220,7 +246,7 @@ PPC_FUNC(GUEST(Frame_Build)) {
     float share = Share();
     WriteCamera(BlendPlace(g_camera_before, g_camera_after, share));
     ShowThings(share);
+    g_shown = true;
     GUEST_ORIG(Frame_Build)(ctx, base);
     WriteCamera(g_camera_after);
-    PutThingsBack();
 }

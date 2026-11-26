@@ -4469,8 +4469,13 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
                      a.prim, count, bound.w, bound.h, rt, ds, static_cast<unsigned long long>(k.vs),
                      static_cast<unsigned long long>(k.ps));
         CapState(s);
-        CapShader(s.vs, vs_opt, k.vs);
-        if (s.ps) CapShader(s.ps, ps_opt, k.ps);
+        // the variants drawn with, motion's included
+        ShaderOptions cap_vs = vs_opt;
+        ShaderOptions cap_ps = ps_opt;
+        cap_vs.motion = bound.motion;
+        cap_ps.motion = bound.motion;
+        CapShader(s.vs, cap_vs, k.vs);
+        if (s.ps) CapShader(s.ps, cap_ps, k.ps);
         CapConstants("vs", s.consts, vs->info);
         CapConstants("ps", s.consts + kConstBytes, ps_info);
         CapStreams(a, vs->info, min, max);
@@ -5220,13 +5225,14 @@ void D3D12Backend::BeginScene() { upscale_.scene = Fsr(); }
 // the scene's colour upscaled into the title's target of its surface, which the rest of the frame draws on, and its
 // depth over the title's, which the glow tests against
 void D3D12Backend::Upscale(Target& scene, Target* depth) {
+    fsr::Frame f;
+    // while the scene's targets are still its own, which the motion's key names
+    bool inputs = scene.samples == 1 && SceneInputs(scene, depth, f);
     upscale_.scene = false;
     Target* out = EnsureTarget(scene.surface, false, scene.width, scene.height);
     Target* out_depth = depth ? EnsureTarget(depth->surface, true, depth->width, depth->height) : nullptr;
     if (!out) return;
     ApplySpanClear(*out);
-    fsr::Frame f;
-    bool inputs = scene.samples == 1 && SceneInputs(scene, depth, f);
     bool ok = false;
     if (inputs && EnsureUpscaled(out->w, out->h)) {
         f.output = {upscale_.out.Get(), 0, upscale_.w, upscale_.h};

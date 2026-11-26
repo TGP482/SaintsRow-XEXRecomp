@@ -38,7 +38,7 @@ void LoadSettings(const void* table) {
     s.hdr_output = t["hdr_output"].value_or(s.hdr_output);
     s.colour_blind = std::min(t["colour_blind"].value_or(s.colour_blind), 3u);
     s.smaa = t["smaa"].value_or(s.smaa);
-    s.ambient_occlusion = std::min(t["ambient_occlusion"].value_or(s.ambient_occlusion), 2u);
+    s.ambient_occlusion = std::min(t["ambient_occlusion"].value_or(s.ambient_occlusion), 3u);
     s.volumetric_clouds = t["volumetric_clouds"].value_or(s.volumetric_clouds);
     s.shadow_filter = std::min(t["shadow_filter"].value_or(s.shadow_filter), uint32_t(kFilterPcss));
     s.mouse_sensitivity_x = LoadSensitivity(t, "mouse_sensitivity_x", s.mouse_sensitivity_x);

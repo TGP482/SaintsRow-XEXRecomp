@@ -55,6 +55,7 @@ struct Shader {
     std::vector<uint32_t> code;
     uint64_t hash = 0;  // of code
     ShaderInfo info;  // default options: what the title's Direct3D links and fetches by
+    FirstFetch first_fetch;  // pixel: what an alpha tested draw's test reads in RTAO's scene
     std::unordered_map<uint64_t, std::unique_ptr<Variant>> variants;
 };
 
@@ -117,9 +118,19 @@ constexpr float kMaskSoftRadius = 0.1f;  // world units, SHADOW FILTERING's soft
 constexpr uint32_t kStencilDsv = kDsvCount;  // past the targets' views: a read only view of a depth target
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
 constexpr float kAoMaxSpan = 0.15f;  // of the view's height, the most one pixel's samples may cover
+// RTAO: the world's triangles streamed out of its draws as host clip positions, each with the interpolator its alpha
+// test reads, built into one scene a frame
+constexpr uint32_t kRayStride = 32;
+constexpr uint64_t kRayVertices = 6ull << 20;  // 2M triangles, 192 MB
+constexpr uint32_t kRayDraws = 4096;
+constexpr uint32_t kRayCounter = 8;  // bytes of a draw's stream output counter
+constexpr uint32_t kDivideChunk = 65535 * 64;  // records one dispatch divides at most, one a thread
+constexpr uint32_t kCasterBytes = 16;     // RayDraw::caster, as kAoHlsl's CasterHit reads it
+constexpr uint32_t kStreamPosition = 1;  // PipelineKey::stream_out, then kStreamPosition + 1 + n with interpolator n
 constexpr int kResolveConsts = 20;  // kResolveHlsl's cbuffer, zero past what a caller sets
 
 std::atomic<bool> g_hdr_display{false};
+std::atomic<bool> g_ray_tracing{false};
 
 enum : uint32_t {
     kRootVsConsts,
@@ -132,6 +143,7 @@ enum : uint32_t {
     kRootVsSamplers,
     kRootPsSamplers,
     kRootSamplerHeap,  // the whole sampler heap, for translated shaders
+    kRootHeap,         // the whole view heap, for RTAO's alpha tests; only with ray tracing
     kRootCount,
 };
 
@@ -395,7 +407,7 @@ struct PipelineKey {
     float poly_offset[2] = {};
     uint32_t topology = 0;
     uint32_t strip_cut = 0;
-    uint32_t unused = 0;  // no padding: the key is hashed and compared as bytes
+    uint32_t stream_out = 0;  // RTAO's; no padding: the key is hashed and compared as bytes
 };
 
 // cache/pipelines.bin: the header, then per pipeline its record, the shaders' DXIL and the driver's blob
@@ -1047,6 +1059,100 @@ float2 gtao(float4 pos : SV_Position) : SV_Target {
     }
     return float2(pow(saturate(vis / 3), 2.2), c.z);
 }
+#ifdef RT
+// RTAO: 4 cosine weighted rays a pixel, turned and spread by the 4x4 dither, through the world's draws as they streamed
+// out, alpha tested ones through their test; falloff and power as gtao's. opt.x the ray length
+RaytracingAccelerationStructure scene : register(t2);
+ByteAddressBuffer casters : register(t3);  // a draw's first record, alpha view, reference, compare and uv components
+ByteAddressBuffer records : register(t4);  // a vertex's clip position, then the interpolator its alpha test reads
+Texture2D<float4> t_heap[] : register(t0, space3);
+SamplerState s_heap : register(s0, space3);
+// an alpha tested draw's test where the ray crosses its triangle prim
+bool CasterHit(uint caster, uint prim, float2 bary) {
+    uint4 c = casters.Load4(caster * 16);
+    uint at = (c.x + prim * 3) * 32 + 16;
+    float4 a = asfloat(records.Load4(at));
+    float4 b = asfloat(records.Load4(at + 32));
+    float4 d = asfloat(records.Load4(at + 64));
+    float4 tex = a + (b - a) * bary.x + (d - a) * bary.y;
+    float2 uv = float2(tex[c.w >> 4 & 3], tex[c.w >> 6 & 3]);
+    float alpha = t_heap[NonUniformResourceIndex(c.y)].SampleLevel(s_heap, uv, 0).a;
+    float ref = asfloat(c.z);
+    switch (c.w & 7) {
+        case 0: return false;
+        case 1: return alpha < ref;
+        case 2: return alpha == ref;
+        case 3: return alpha <= ref;
+        case 4: return alpha > ref;
+        case 5: return alpha != ref;
+        case 6: return alpha >= ref;
+    }
+    return true;
+}
+// corner k of a draw's triangle prim in view space
+float3 Corner(uint caster, uint prim, uint k) {
+    uint first = casters.Load(caster * 16);
+    return asfloat(records.Load3((first + prim * 3 + k) * 32));
+}
+// the surface pixel c shows as the scene holds it, within 2% of the depth's distance: its exact point and face normal,
+// where the depth's normal and its pixel wide offset miss far away. n keeps the depth's normal without one; span is the
+// pixels the ray length covers there
+float3 Surface(float3 c, float span, inout float3 n) {
+    RayDesc eye;
+    eye.Origin = 0;
+    eye.Direction = c / c.z;  // t is the distance
+    eye.TMin = c.z * 0.98;
+    eye.TMax = c.z * 1.02;
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, eye);
+    while (q.Proceed()) {
+        float2 bary = q.CandidateTriangleBarycentrics();
+        if (CasterHit(q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), bary)) q.CommitNonOpaqueTriangleHit();
+    }
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return c + n * (opt.x / span + 0.01);
+    uint caster = q.CommittedGeometryIndex();
+    uint prim = q.CommittedPrimitiveIndex();
+    float3 a = Corner(caster, prim, 0);
+    float3 face = normalize(cross(Corner(caster, prim, 1) - a, Corner(caster, prim, 2) - a));
+    n = dot(face, c) > 0 ? -face : face;
+    // past float error at the hit's distance
+    return eye.Direction * q.CommittedRayT() + n * (0.002 + q.CommittedRayT() * 2e-4);
+}
+float2 rtao(float4 pos : SV_Position) : SV_Target {
+    float3 c = View(pos.xy);
+    float2 rad = Span(c.z);
+    float span = max(rad.x, rad.y);
+    if (span < 1) return float2(1, c.z);
+    float3 n = Normal(pos.xy, c);
+    if (dot(n, c) > 0) n = -n;
+    float3 origin = Surface(c, span, n);
+    float3 t = normalize(cross(n, abs(n.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0)));
+    float3 b = cross(n, t);
+    int2 cell = int2(pos.xy) & 3;
+    float turn = kDither[cell.y * 4 + cell.x] * (6.2831853 / 16);
+    float spread = kDither[cell.x * 4 + cell.y] / 16;
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.TMin = 0;
+    ray.TMax = opt.x;
+    float occluded = 0;
+    for (int i = 0; i < 4; i++) {
+        float u = (i + spread) / 4;
+        float phi = i * 2.3999632 + turn;
+        float r = sqrt(u);
+        ray.Direction = t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(1 - u);
+        RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+        q.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
+        while (q.Proceed()) {
+            float2 bary = q.CandidateTriangleBarycentrics();
+            if (CasterHit(q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), bary)) q.CommitNonOpaqueTriangleHit();
+        }
+        float hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? q.CommittedRayT() : opt.x;
+        occluded += saturate((opt.x - hit) / (opt.x * 0.615));
+    }
+    return float2(pow(1 - occluded / 4, 2.2), c.z);
+}
+#endif
 // opt.zw: step; 5 taps average the 4 pixel dither, depth edges left out
 float Smooth(float2 pos, out float z) {
     int2 p = int2(pos);
@@ -1353,6 +1459,91 @@ void OcclusionBlend(D3D12_RENDER_TARGET_BLEND_DESC& b) {
     b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
 }
 
+// a draw RTAO streams out: its records, the viewport FillDrawConstants gave it and its caster: first record, the view
+// of the texture its alpha test reads, the test's reference and compare, uv components from bit 4; always passes
+// without a test
+struct RayDraw {
+    uint32_t count = 0;
+    uint32_t stream = 0;  // PipelineKey::stream_out
+    bool alpha = false;
+    float ndc_scale[3] = {};
+    float ndc_offset[3] = {};
+    uint32_t caster[4] = {0, 0, 0, 7};
+};
+
+// a record: the clip position, then the interpolator an alpha test reads or a gap
+D3D12_STREAM_OUTPUT_DESC RayOutput(uint32_t stream) {
+    static const auto kDecls = [] {
+        std::array<std::array<D3D12_SO_DECLARATION_ENTRY, 2>, 17> d{};
+        for (uint32_t i = 0; i < d.size(); i++) {
+            d[i][0] = {0, "SV_Position", 0, 0, 4, 0};
+            d[i][1] = {0, i ? "TEXCOORD" : nullptr, i ? i - 1 : 0, 0, 4, 0};
+        }
+        return d;
+    }();
+    static const UINT kStrides[] = {kRayStride};
+    return {kDecls[stream - kStreamPosition].data(), 2, kStrides, 1, 0};
+}
+
+// a raw view of bytes of r from offset
+D3D12_SHADER_RESOURCE_VIEW_DESC RawBufferView(uint64_t offset, uint64_t bytes) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC v{};
+    v.Format = DXGI_FORMAT_R32_TYPELESS;
+    v.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    v.Buffer.FirstElement = offset / 4;
+    v.Buffer.NumElements = UINT(bytes / 4);
+    v.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+    return v;
+}
+
+// records' host clip positions into the view space kViewHlsl's View() makes, a vertex a thread: x and y scaled and
+// offset by w, the distance, taken from w itself as the host's reversed z holds almost none of it far away
+const char* kDivideHlsl = R"(
+RWByteAddressBuffer records : register(u0);
+cbuffer C : register(b0) {
+    uint first;
+    uint count;
+    float2 scale;
+    float2 offset;
+};
+[numthreads(64, 1, 1)]
+void main(uint id : SV_DispatchThreadID) {
+    if (id >= count) return;
+    uint at = (first + id) * 32;
+    float4 p = asfloat(records.Load4(at));
+    records.Store3(at, asuint(float3(p.xy * scale + offset * p.w, p.w)));
+}
+)";
+struct DivideConstants {
+    uint32_t first;
+    uint32_t count;
+    float scale[2];
+    float offset[2];
+};
+constexpr uint32_t kDivideConstants = sizeof(DivideConstants) / 4;
+
+// draws whose records the same divide turns into view space
+bool SameViewport(const RayDraw& a, const RayDraw& b) {
+    bool scale = std::equal(a.ndc_scale, a.ndc_scale + 2, b.ndc_scale);
+    return scale && std::equal(a.ndc_offset, a.ndc_offset + 2, b.ndc_offset);
+}
+
+// triangles a strip of count indices draws, restarting at all ones indices when cut; byte order keeps all ones
+uint32_t StripTriangles(const DrawArgs& a, uint32_t count, bool cut) {
+    if (!cut || !a.indices) return count > 2 ? count - 2 : 0;
+    uint32_t size = a.index32 ? 4 : 2;
+    uint32_t triangles = 0;
+    uint32_t run = 0;
+    for (uint32_t i = 0; i < a.count; i++) {
+        const uint8_t* p = a.indices + i * size;
+        bool restart = p[0] == 0xFF && p[1] == 0xFF && (size == 2 || (p[2] == 0xFF && p[3] == 0xFF));
+        run = restart ? 0 : run + 1;
+        if (run >= 3) triangles++;
+    }
+    return triangles;
+}
+
 class D3D12Backend final : public Backend, public Context {
 public:
     ~D3D12Backend() override;
@@ -1514,7 +1705,7 @@ private:
     bool CreateSmaaTarget(int i, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
     bool DrawSmaaPasses(ID3D12Resource* src, DXGI_FORMAT fmt, uint32_t w, uint32_t h, const char* hlsl);
     D3D12_CPU_DESCRIPTOR_HANDLE SmaaView(int i) { return Rtv(kSmaaRtv + i); }
-    // one full screen pass of kViewHlsl with kAoHlsl or kCloudHlsl, t0 the depth, t1 src
+    // one full screen pass of kViewHlsl with kAoHlsl or kCloudHlsl, t0 the depth, t1 src, t2 RTAO's scene
     struct AoPass {
         const char* entry;
         DXGI_FORMAT out = kAoFormat;
@@ -1529,8 +1720,25 @@ private:
         bool half = false;    // into the top left quarter of its target
         bool stencil = false;  // kCloudHlsl's, drawn where the depth's stencil is 0, through kStencilDsv
         bool shadow = false;   // kShadowMaskHlsl's
+        D3D12_GPU_VIRTUAL_ADDRESS scene = 0;
     };
     void Occlusion(const State& s, const OcclusionArgs& a);
+    void BeginRayScene();
+    uint32_t RayVertices(const State& s, const DrawArgs& a, const PipelineKey& k, D3D12_PRIMITIVE_TOPOLOGY topo,
+                         uint32_t count, bool alpha_test, RayDraw& d);
+    void StreamOut(const DrawConstants& c, RayDraw d);
+    D3D12_GPU_VIRTUAL_ADDRESS BuildRayScene(const OcclusionArgs& a);
+    bool CreateDividePipeline();
+    void DivideRecords(const OcclusionArgs& a);
+    bool BuildStructure(ID3D12GraphicsCommandList4* cl4, const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& in,
+                        ComPtr<ID3D12Resource>& dst);
+    bool Grow(ComPtr<ID3D12Resource>& r, uint64_t bytes, D3D12_RESOURCE_STATES state);
+    bool MakeBuffer(ComPtr<ID3D12Resource>& r, uint64_t bytes, D3D12_RESOURCE_STATES state);
+    // buffers are back in COMMON once a list ran
+    void BuffersDecayed() {
+        ray_vertices_state_ = D3D12_RESOURCE_STATE_COMMON;
+        ray_counters_state_ = D3D12_RESOURCE_STATE_COMMON;
+    }
     bool EnsureOcclusionTargets(uint32_t w, uint32_t h);
     void VolumetricClouds(const State& s, const OcclusionArgs& a);
     void ShadowMask(const State& s, const OcclusionArgs& a);
@@ -1624,6 +1832,22 @@ private:
     uint32_t ao_w_ = 0;
     uint32_t ao_h_ = 0;
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> ao_pipelines_;
+    // RTAO: inline ray tracing, null without; the world's streamed out triangles and their scene
+    ComPtr<ID3D12Device5> dev5_;
+    bool ray_capture_ = false;  // between OcclusionScene and Occlusion
+    std::vector<RayDraw> ray_draws_;
+    uint64_t ray_used_ = 0;  // vertices
+    Alloc ray_casters_{};    // the scene's draws' casters, as BuildRayScene uploaded them
+    ComPtr<ID3D12Resource> ray_vertices_;
+    ComPtr<ID3D12Resource> ray_counters_;
+    D3D12_RESOURCE_STATES ray_vertices_state_ = D3D12_RESOURCE_STATE_COMMON;
+    D3D12_RESOURCE_STATES ray_counters_state_ = D3D12_RESOURCE_STATE_COMMON;
+    std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> ray_geometry_;
+    ComPtr<ID3D12Resource> ray_bottom_;
+    ComPtr<ID3D12Resource> ray_top_;
+    ComPtr<ID3D12Resource> ray_scratch_;
+    ComPtr<ID3D12RootSignature> divide_root_;
+    ComPtr<ID3D12PipelineState> divide_pso_;
     // volumetric clouds' march at half size, grown to the largest target so far
     ComPtr<ID3D12Resource> clouds_;
     D3D12_RESOURCE_STATES clouds_state_ = D3D12_RESOURCE_STATE_COMMON;
@@ -1814,6 +2038,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     if (!CreateDevice() || !CreateSwapChain()) return false;
     CreateHeaps();
     if (!CreateRootSignature()) return false;
+    if (dev5_ && !CreateDividePipeline()) LOGE("D3D12: no RTAO divide pipeline, GTAO in its place");
     CreateFrames();
     LoadPipelineCache();
     ImGui_ImplDX12_Init(dev_.Get(), kFrames, kSwapFormat, ui_heap_.Get(),
@@ -1858,6 +2083,11 @@ bool D3D12Backend::CreateDevice() {
     BOOL tear = FALSE;
     if (SUCCEEDED(factory_.As(&f5))) f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tear, sizeof(tear));
     tearing_ = tear;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5{};
+    dev_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof(o5));
+    if (o5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1) dev_.As(&dev5_);
+    g_ray_tracing = dev5_ != nullptr;
+    LOGR("D3D12: RTAO %s", dev5_ ? "available" : "unavailable, GTAO in its place");
     return true;
 }
 
@@ -1967,9 +2197,23 @@ bool D3D12Backend::CreateRootSignature() {
     table(kRootPsSamplers, &ps_samplers, 1, D3D12_SHADER_VISIBILITY_PIXEL);
     table(kRootSamplerHeap, &heap_samplers, 1, D3D12_SHADER_VISIBILITY_ALL);
 
+    D3D12_DESCRIPTOR_RANGE heap_views{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 0, 3, 0};
+    table(kRootHeap, &heap_views, 1, D3D12_SHADER_VISIBILITY_PIXEL);
+    D3D12_STATIC_SAMPLER_DESC alpha{};
+    alpha.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    alpha.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    alpha.AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    alpha.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    alpha.MaxLOD = D3D12_FLOAT32_MAX;
+    alpha.RegisterSpace = 3;
+    alpha.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
     D3D12_ROOT_SIGNATURE_DESC rsd{};
-    rsd.NumParameters = kRootCount;
+    rsd.NumParameters = dev5_ ? kRootCount : kRootHeap;
     rsd.pParameters = p;
+    rsd.NumStaticSamplers = dev5_ ? 1 : 0;
+    rsd.pStaticSamplers = &alpha;
+    rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT;  // RTAO's world draws
     ComPtr<ID3DBlob> blob;
     ComPtr<ID3DBlob> err;
     if (FAILED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) {
@@ -2116,6 +2360,7 @@ void D3D12Backend::Submit(bool wait) {
     L().cl->Close();
     ID3D12CommandList* lists[] = {L().cl.Get()};
     queue_->ExecuteCommandLists(1, lists);
+    BuffersDecayed();
     queue_->Signal(fence_.Get(), ++fence_value_);
     Frame& f = CurrentFrame();
     f.fence = fence_value_;
@@ -2446,6 +2691,7 @@ Shader* D3D12Backend::CreateShader(ShaderStage stage, const uint32_t* code, size
     s->code.assign(code, code + dwords);
     s->hash = Hash64(code, dwords * 4);
     TranslateShader(stage, code, dwords, ShaderOptions{}, s->info);
+    if (stage == ShaderStage::Pixel) s->first_fetch = FindFirstFetch(code, dwords);
     if (s->info.unknown) LOGR("shader: %u instructions not understood", s->info.unknown);
     if (s->info.memexport) LOGR("shader: memory export left out");
     shaders_.push_back(std::move(s));
@@ -2563,6 +2809,7 @@ void D3D12Backend::FillPipelineDesc(const PipelineKey& k, D3D12_GRAPHICS_PIPELIN
     }
     d.DSVFormat = DXGI_FORMAT(k.ds_format);
     d.SampleDesc.Count = k.samples;
+    if (k.stream_out) d.StreamOutput = RayOutput(k.stream_out);
 }
 
 ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PipelineKey& k, const Variant& vs, const Variant* ps) {
@@ -3753,7 +4000,7 @@ void D3D12Backend::RecordLane(Lane& lane, size_t first, size_t end) {
 
 void D3D12Backend::DrawBatch(size_t count, const DrawSource& get) {
     size_t lanes = std::min<size_t>(kLanes - 1, count / kLaneDraws);
-    if (lanes < 2 || ext_ || cap_ || open_queries_) {
+    if (lanes < 2 || ext_ || cap_ || open_queries_ || ray_capture_) {
         Backend::DrawBatch(count, get);
         return;
     }
@@ -3771,6 +4018,7 @@ void D3D12Backend::DrawBatch(size_t count, const DrawSource& get) {
     lists[0] = L().cl.Get();
     for (size_t i = 0; i < lanes; i++) lists[i + 1] = lanes_[i + 1]->cl.Get();
     queue_->ExecuteCommandLists(UINT(lanes + 1), lists);
+    BuffersDecayed();
     L().cl->Reset(CurrentFrame().alloc.Get(), nullptr);
     Rebind();
 }
@@ -3838,6 +4086,9 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
     bool strip = topo == D3D_PRIMITIVE_TOPOLOGY_LINESTRIP || topo == D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
     // PA_SU_SC_MODE_CNTL multi_prim_ib_ena: strips restart at an all ones index
     if (strip && Bits(s.Reg(kPaSuScModeCntl), 21, 1)) k.strip_cut = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF;
+    RayDraw ray;
+    uint32_t ray_vertices = RayVertices(s, a, k, topo, count, ps_opt.alpha_test, ray);
+    k.stream_out = ray.stream;
     ID3D12PipelineState* pso = EnsurePipeline(k, *vs, ps);
     if (!pso) return;
     g_perf.draws++;
@@ -3862,7 +4113,9 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
     if (Latch(L().binds.stencil_ref, stencil_ref)) L().cl->OMSetStencilRef(stencil_ref);
     if (Latch(L().binds.pso, pso)) L().cl->SetPipelineState(pso);
     if (Latch(L().binds.topology, topo)) L().cl->IASetPrimitiveTopology(topo);
+    if (ray_vertices) StreamOut(c, ray);
     L().cl->DrawIndexedInstanced(count, 1, 0, 0, 0);
+    if (ray_vertices) L().cl->SOSetTargets(0, 1, nullptr);
     L().binds.valid = true;
     if (cap_) {
         uint32_t rt = bound.rt ? bound.rt->surface.base : 0;
@@ -3894,6 +4147,10 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
                          const Rect* rect) {
     if (flags & kClearOcclusion) {
         if (rect) Occlusion(s, UnpackOcclusion(color, z, stencil, *rect));
+        return;
+    }
+    if (flags & kClearOcclusionScene) {
+        BeginRayScene();
         return;
     }
     if (flags & kClearShadowMask) {
@@ -3939,6 +4196,12 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
 
 // multiplies occlusion from the bound depth into the bound colour target
 void D3D12Backend::Occlusion(const State& s, const OcclusionArgs& a) {
+    bool traced = std::exchange(ray_capture_, false);
+    if (cap_ && traced) {
+        std::fprintf(cap_, "%04u occlusion method %u, RTAO scene of %zu draws, %llu vertices\n", cap_i_++, a.method,
+                     ray_draws_.size(), static_cast<unsigned long long>(ray_used_));
+    }
+    if (cap_ && !traced) std::fprintf(cap_, "%04u occlusion method %u, no RTAO scene\n", cap_i_++, a.method);
     uint32_t height = TargetHeight(s);
     Target* rt = ColorTarget(s, 0, height);
     Target* ds = DepthTarget(s, height);
@@ -3951,9 +4214,19 @@ void D3D12Backend::Occlusion(const State& s, const OcclusionArgs& a) {
     FillDrawConstants(s, b, d);
     D3D12_RECT rect = HostRect(GuestScissor(s, b.w, b.h), b.scale);
     if (rect.right <= rect.left || rect.bottom <= rect.top) return;
+    if (cap_ && traced && !ray_draws_.empty()) {
+        const RayDraw& last = ray_draws_.back();
+        std::fprintf(cap_, "     ndc here %g %g %g %g, last scene draw %g %g %g %g\n", d.ndc_scale[0], d.ndc_scale[1],
+                     d.ndc_offset[0], d.ndc_offset[1], last.ndc_scale[0], last.ndc_scale[1], last.ndc_offset[0],
+                     last.ndc_offset[1]);
+    }
     float c[kAoConstants];
     OcclusionConstants(a, d, rect, rt->w, rt->h, c);
-    AoPass raw{.entry = a.method == kAoGtao ? "gtao" : "occlusion", .rtv = Rtv(kAoRtv)};
+    // RTAO without inline ray tracing is GTAO
+    D3D12_GPU_VIRTUAL_ADDRESS scene = traced ? BuildRayScene(a) : 0;
+    const char* entry = a.method == kAoSsao ? "occlusion" : "gtao";
+    if (scene) entry = "rtao";
+    AoPass raw{.entry = entry, .rtv = Rtv(kAoRtv), .scene = scene};
     AoPass across{.entry = "occlusion_blur", .rtv = Rtv(kAoRtv + 1), .src = ao_[0].Get(), .step_x = 1};
     AoPass down{.entry = "occlusion_apply", .out = rt->fmt, .samples = rt->samples, .blend = true, .rtv = Rtv(rt->view),
                 .src = ao_[1].Get(), .step_y = 1};
@@ -4161,11 +4434,13 @@ ID3D12PipelineState* D3D12Backend::EnsureOcclusionPipeline(const AoPass& p, bool
     if (pso) return pso.Get();
     const char* pass = p.clouds || p.stencil ? kCloudHlsl : kAoHlsl;
     if (p.shadow) pass = kShadowMaskHlsl;
-    std::string src = std::string(ms_depth ? "#define MS 1\n" : "") + kViewHlsl + pass;
+    bool rt = p.scene != 0;
+    std::string src = std::string(ms_depth ? "#define MS 1\n" : "") + (rt ? "#define RT 1\n" : "") + kViewHlsl + pass;
     std::vector<uint8_t> vs;
     std::vector<uint8_t> ps;
+    std::string entry = std::string("#define ") + p.entry + " main\n";
     if (!CompileHlsl("#define vs main\n" + src, L"vs_6_0", vs)) return nullptr;
-    if (!CompileHlsl(std::string("#define ") + p.entry + " main\n" + src, L"ps_6_0", ps)) return nullptr;
+    if (!CompileHlsl(entry + src, rt ? L"ps_6_5" : L"ps_6_0", ps)) return nullptr;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
     d.pRootSignature = root_.Get();
     d.VS = {vs.data(), vs.size()};
@@ -4213,6 +4488,17 @@ bool D3D12Backend::OcclusionPass(const AoPass& p, Target& depth, float c[kAoCons
         v.Format = kSkyMaskFormat;
         dev_->CreateShaderResourceView(sky_mask_.Get(), &v, ViewCpu(views + used++));
     }
+    if (p.scene) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC r{};
+        r.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
+        r.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        r.RaytracingAccelerationStructure.Location = p.scene;
+        dev_->CreateShaderResourceView(nullptr, &r, ViewCpu(views + used++));
+        D3D12_SHADER_RESOURCE_VIEW_DESC casters = RawBufferView(ray_casters_.offset, ray_draws_.size() * kCasterBytes);
+        dev_->CreateShaderResourceView(ray_casters_.res, &casters, ViewCpu(views + used++));
+        D3D12_SHADER_RESOURCE_VIEW_DESC records = RawBufferView(0, ray_used_ * kRayStride);
+        dev_->CreateShaderResourceView(ray_vertices_.Get(), &records, ViewCpu(views + used++));
+    }
     NullViews(views + used, kPsTextures - used);
     ID3D12GraphicsCommandList* cl = L().cl.Get();
     D3D12_CPU_DESCRIPTOR_HANDLE dsv = Dsv(kStencilDsv);
@@ -4234,9 +4520,217 @@ bool D3D12Backend::OcclusionPass(const AoPass& p, Target& depth, float c[kAoCons
     cl->SetPipelineState(pso);
     cl->SetGraphicsRootConstantBufferView(kRootFlow, UploadConstants(c, kAoConstants * sizeof(float)));
     cl->SetGraphicsRootDescriptorTable(kRootPsViews, ViewGuest(views));
+    // the alpha tests' textures, wherever their draws' tables are
+    if (p.scene) cl->SetGraphicsRootDescriptorTable(kRootHeap, ViewGuest(0));
     cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cl->DrawInstanced(3, 1, 0, 0);
     return true;
+}
+
+// RTAO
+
+// the world's opaque draws from here to Occlusion stream out their triangles, each draw from a zeroed counter
+void D3D12Backend::BeginRayScene() {
+    ray_capture_ = false;
+    if (!divide_pso_) return;
+    if (!ray_vertices_ && !MakeBuffer(ray_vertices_, kRayVertices * kRayStride, D3D12_RESOURCE_STATE_COMMON)) return;
+    if (!ray_counters_ && !MakeBuffer(ray_counters_, kRayDraws * kRayCounter, D3D12_RESOURCE_STATE_COMMON)) return;
+    uint64_t bytes = kRayDraws * kRayCounter;
+    Alloc zeros = Upload(bytes, kRayCounter);
+    std::memset(zeros.cpu, 0, bytes);
+    Transition(ray_counters_.Get(), ray_counters_state_, D3D12_RESOURCE_STATE_COPY_DEST);
+    L().cl->CopyBufferRegion(ray_counters_.Get(), 0, zeros.res, zeros.offset, bytes);
+    ray_draws_.clear();
+    ray_used_ = 0;
+    ray_capture_ = true;
+}
+
+// vertices the draw streams out: triangles writing depth without alpha to mask, none past the scene's room. An alpha
+// tested one is traced through its first fetch, the texture its shader opens with, else as solid. The base pass's
+// opaque list keeps alpha blending on (07060706) while it writes depth, so blending doesn't rule a draw out
+uint32_t D3D12Backend::RayVertices(const State& s, const DrawArgs& a, const PipelineKey& k,
+                                   D3D12_PRIMITIVE_TOPOLOGY topo, uint32_t count, bool alpha_test, RayDraw& d) {
+    if (!ray_capture_ || !Bits(k.depth_control, 2, 1) || (k.color_control & 0x10)) return 0;
+    uint32_t triangles = 0;
+    if (topo == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) triangles = count / 3;
+    if (topo == D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) triangles = StripTriangles(a, count, k.strip_cut != 0);
+    uint64_t vertices = uint64_t(triangles) * 3;
+    if (!vertices) return 0;
+    if (ray_draws_.size() >= kRayDraws || ray_used_ + vertices > kRayVertices) {
+        static bool logged = false;
+        if (!std::exchange(logged, true)) LOGR("D3D12: RTAO scene full, draws past it left out");
+        return 0;
+    }
+    d.count = uint32_t(vertices);
+    d.stream = kStreamPosition;
+    FirstFetch f = s.ps ? s.ps->first_fetch : FirstFetch{};
+    if (alpha_test && f.reg >= 0) {
+        d.alpha = true;
+        d.stream = kStreamPosition + 1 + uint32_t(f.reg);
+        // the first fetch's view leads the pixel shader's table
+        d.caster[1] = L().binds.stages[1].table;
+        d.caster[2] = std::bit_cast<uint32_t>(s.RegF(kRbAlphaRef));
+        d.caster[3] = Bits(s.Reg(kRbColorControl), 0, 3) | uint32_t(f.x) << 4 | uint32_t(f.y) << 6;
+    }
+    return d.count;
+}
+
+// the draw's records after the last one's
+void D3D12Backend::StreamOut(const DrawConstants& c, RayDraw d) {
+    Transition(ray_vertices_.Get(), ray_vertices_state_, D3D12_RESOURCE_STATE_STREAM_OUT);
+    Transition(ray_counters_.Get(), ray_counters_state_, D3D12_RESOURCE_STATE_STREAM_OUT);
+    d.caster[0] = uint32_t(ray_used_);
+    std::copy(c.ndc_scale, c.ndc_scale + 3, d.ndc_scale);
+    std::copy(c.ndc_offset, c.ndc_offset + 3, d.ndc_offset);
+    D3D12_STREAM_OUTPUT_BUFFER_VIEW v{};
+    v.BufferLocation = ray_vertices_->GetGPUVirtualAddress() + ray_used_ * kRayStride;
+    v.SizeInBytes = uint64_t(d.count) * kRayStride;
+    v.BufferFilledSizeLocation = ray_counters_->GetGPUVirtualAddress() + ray_draws_.size() * kRayCounter;
+    L().cl->SOSetTargets(0, 1, &v);
+    ray_used_ += d.count;
+    ray_draws_.push_back(d);
+}
+
+// one bottom level structure of the streamed out draws in view space, a geometry each in draw order, held once by the
+// top level one the rays trace; their casters go up beside it
+D3D12_GPU_VIRTUAL_ADDRESS D3D12Backend::BuildRayScene(const OcclusionArgs& a) {
+    ComPtr<ID3D12GraphicsCommandList4> cl4;
+    if (ray_draws_.empty() || FAILED(L().cl.As(&cl4))) return 0;
+    DivideRecords(a);
+    ray_casters_ = Upload(ray_draws_.size() * kCasterBytes, kCasterBytes);
+    D3D12_GPU_VIRTUAL_ADDRESS vertices = ray_vertices_->GetGPUVirtualAddress();
+    ray_geometry_.clear();
+    for (size_t i = 0; i < ray_draws_.size(); i++) {
+        const RayDraw& d = ray_draws_[i];
+        std::memcpy(ray_casters_.cpu + i * kCasterBytes, d.caster, kCasterBytes);
+        D3D12_RAYTRACING_GEOMETRY_DESC& g = ray_geometry_.emplace_back();
+        g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        g.Flags = d.alpha ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+        g.Triangles.VertexCount = d.count;
+        g.Triangles.VertexBuffer = {vertices + uint64_t(d.caster[0]) * kRayStride, kRayStride};
+    }
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS bottom{};
+    bottom.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+    bottom.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+    bottom.NumDescs = UINT(ray_geometry_.size());
+    bottom.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    bottom.pGeometryDescs = ray_geometry_.data();
+    // built from and read by the alpha tests
+    Transition(ray_vertices_.Get(), ray_vertices_state_, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    if (!BuildStructure(cl4.Get(), bottom, ray_bottom_)) return 0;
+    D3D12_RAYTRACING_INSTANCE_DESC instance{};
+    instance.Transform[0][0] = 1;
+    instance.Transform[1][1] = 1;
+    instance.Transform[2][2] = 1;
+    instance.InstanceMask = 0xFF;
+    instance.AccelerationStructure = ray_bottom_->GetGPUVirtualAddress();
+    Alloc held = Upload(sizeof(instance), D3D12_RAYTRACING_INSTANCE_DESCS_BYTE_ALIGNMENT);
+    std::memcpy(held.cpu, &instance, sizeof(instance));
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS top{};
+    top.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+    top.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+    top.NumDescs = 1;
+    top.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    top.InstanceDescs = held.gpu;
+    if (!BuildStructure(cl4.Get(), top, ray_top_)) return 0;
+    return ray_top_->GetGPUVirtualAddress();
+}
+
+bool D3D12Backend::CreateDividePipeline() {
+    D3D12_ROOT_PARAMETER p[2] = {};
+    p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    p[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    p[1].Constants.Num32BitValues = kDivideConstants;
+    p[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_SIGNATURE_DESC rsd{};
+    rsd.NumParameters = 2;
+    rsd.pParameters = p;
+    ComPtr<ID3DBlob> blob;
+    ComPtr<ID3DBlob> err;
+    if (FAILED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
+    if (FAILED(dev_->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                         IID_PPV_ARGS(&divide_root_)))) {
+        return false;
+    }
+    std::vector<uint8_t> cs;
+    if (!CompileHlsl(kDivideHlsl, L"cs_6_0", cs)) return false;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+    d.pRootSignature = divide_root_.Get();
+    d.CS = {cs.data(), cs.size()};
+    return SUCCEEDED(dev_->CreateComputePipelineState(&d, IID_PPV_ARGS(&divide_pso_)));
+}
+
+// each run of draws sharing a viewport divided into view space: a host clip position goes back through the draw's ndc
+// mapping and the projection, linear in x, y and w
+void D3D12Backend::DivideRecords(const OcclusionArgs& a) {
+    Transition(ray_vertices_.Get(), ray_vertices_state_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12GraphicsCommandList* cl = L().cl.Get();
+    cl->SetComputeRootSignature(divide_root_.Get());
+    cl->SetPipelineState(divide_pso_.Get());
+    cl->SetComputeRootUnorderedAccessView(0, ray_vertices_->GetGPUVirtualAddress());
+    for (size_t i = 0; i < ray_draws_.size();) {
+        const RayDraw& d = ray_draws_[i];
+        uint32_t count = d.count;
+        size_t end = i + 1;
+        while (end < ray_draws_.size() && SameViewport(d, ray_draws_[end])) count += ray_draws_[end++].count;
+        DivideConstants k{};
+        k.scale[0] = a.proj[0] / d.ndc_scale[0];
+        k.scale[1] = a.proj[1] / d.ndc_scale[1];
+        k.offset[0] = -a.proj[0] * (d.ndc_offset[0] / d.ndc_scale[0] + a.proj[2]);
+        k.offset[1] = -a.proj[1] * (d.ndc_offset[1] / d.ndc_scale[1] + a.proj[3]);
+        for (uint32_t done = 0; done < count; done += kDivideChunk) {
+            k.first = d.caster[0] + done;
+            k.count = std::min(count - done, kDivideChunk);
+            cl->SetComputeRoot32BitConstants(1, kDivideConstants, &k, 0);
+            cl->Dispatch((k.count + 63) / 64, 1, 1);
+        }
+        i = end;
+    }
+    D3D12_RESOURCE_BARRIER uav{};
+    uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    uav.UAV.pResource = ray_vertices_.Get();
+    cl->ResourceBarrier(1, &uav);
+    // the graphics pipeline is set again by the next draw
+    Unbind();
+}
+
+// in built into dst; the barriers keep it after the last reads of dst and the scratch, and before the next
+bool D3D12Backend::BuildStructure(ID3D12GraphicsCommandList4* cl4,
+                                  const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& in,
+                                  ComPtr<ID3D12Resource>& dst) {
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+    dev5_->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
+    if (!Grow(dst, info.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE)) return false;
+    if (!Grow(ray_scratch_, info.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_COMMON)) return false;
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC d{};
+    d.Inputs = in;
+    d.DestAccelerationStructureData = dst->GetGPUVirtualAddress();
+    d.ScratchAccelerationStructureData = ray_scratch_->GetGPUVirtualAddress();
+    D3D12_RESOURCE_BARRIER uav{};
+    uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    cl4->ResourceBarrier(1, &uav);
+    cl4->BuildRaytracingAccelerationStructure(&d, 0, nullptr);
+    cl4->ResourceBarrier(1, &uav);
+    return true;
+}
+
+// r holds at least bytes, made a quarter bigger so a growing scene seldom makes it again
+bool D3D12Backend::Grow(ComPtr<ID3D12Resource>& r, uint64_t bytes, D3D12_RESOURCE_STATES state) {
+    if (r && r->GetDesc().Width >= bytes) return true;
+    if (r) Release(std::move(r));
+    return MakeBuffer(r, bytes + bytes / 4, state);
+}
+
+bool D3D12Backend::MakeBuffer(ComPtr<ID3D12Resource>& r, uint64_t bytes, D3D12_RESOURCE_STATES state) {
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC d = BufferDesc(bytes);
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(&r));
+    if (SUCCEEDED(hr)) return true;
+    LOGE("D3D12: no %llu byte RTAO buffer", static_cast<unsigned long long>(bytes));
+    return false;
 }
 
 // D3D Resolve: the target's rect to the texture at dst_base, held on the host and read in place of guest memory
@@ -5264,3 +5758,4 @@ std::unique_ptr<Backend> CreateBackend() { return std::make_unique<D3D12Backend>
 }  // namespace gpu
 
 bool sr::HdrDisplay() { return gpu::g_hdr_display; }
+bool sr::RayTracing() { return gpu::g_ray_tracing; }

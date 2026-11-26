@@ -33,6 +33,7 @@
 #include "common/panel_colors.h"
 #include "common/settings.h"
 #include "core/input.h"
+#include "d3d/occlusion.h"
 
 namespace sr {
 
@@ -52,7 +53,7 @@ const char* const kAudioOutputNames[] = {"AUTOMATIC", "MONO", "2.0 STEREO", "5.1
 constexpr uint32_t kDumpFormats[] = {0, 1};
 const char* const kDumpFormatNames[] = {"PNG", "DDS"};
 const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
-const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO"};
+const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO", "RTAO"};
 const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
@@ -497,6 +498,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         }
         case kAmbientOcclusion:
             StepName(Get().ambient_occlusion, kAmbientOcclusionNames, step, text);
+            if (Get().ambient_occlusion == gpu::kAoRtao && !RayTracing()) {
+                std::snprintf(text, sizeof(text), "RTAO (NOT SUPPORTED)");
+            }
             break;
         case kVolumetricClouds:
             Flip(Get().volumetric_clouds, step);

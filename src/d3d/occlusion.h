@@ -10,13 +10,14 @@
 namespace gpu {
 
 constexpr uint32_t kClearOcclusion = 0x100;
+constexpr uint32_t kClearOcclusionScene = 0x200;  // RTAO traces the world drawn from here to the occlusion
 // volumetric clouds over the sky drawn so far, its method the CloudViewAt slot
 constexpr uint32_t kClearClouds = 0x800000;
 // SHADOW FILTERING on the bound stencil volume mask, its method the CloudViewAt slot whose sun is in view space
 constexpr uint32_t kClearShadowMask = 0x400000;
 
 // the AMBIENT OCCLUSION setting
-enum : uint32_t { kAoOff = 0, kAoSsao = 1, kAoGtao = 2 };
+enum : uint32_t { kAoOff = 0, kAoSsao = 1, kAoGtao = 2, kAoRtao = 3 };
 
 struct OcclusionArgs {
     float proj[4] = {};  // 1 / x scale, 1 / y scale, x and y centre: view x = (ndc x - centre) / scale * distance
@@ -64,6 +65,8 @@ inline OcclusionArgs UnpackOcclusion(const float color[4], float z, uint32_t ste
 namespace d3d {
 // on the title's thread between the draws it goes after, over dev's bound colour and depth targets
 void Occlusion(uint32_t dev, const gpu::OcclusionArgs& a);
+// on the title's thread before the world's draws RTAO traces
+void OcclusionScene(uint32_t dev);
 // on the title's thread after the sky's draws
 void VolumetricClouds(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v);
 // on the title's thread once the stencil volumes' mask is filled, before its resolve; only v.sun is read

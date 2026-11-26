@@ -12,7 +12,7 @@ struct Settings {
     bool hdr_output = false;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool smaa = false;
-    uint32_t ambient_occlusion = 0;  // 0 off, 1 SSAO, 2 GTAO
+    uint32_t ambient_occlusion = 0;  // 0 off, 1 SSAO, 2 GTAO, 3 RTAO
     bool volumetric_clouds = false;  // cumulus over the sky, lit by the sun or the moon
     uint32_t shadow_filter = 0;  // the sun shadow map's edges, kFilterSharp as the game
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
@@ -37,6 +37,8 @@ enum : uint32_t { kFilterSharp, kFilterSoft, kFilterPcss };
 Settings& Get();
 // the game window's display has Windows HDR on (d3d12.cpp); any thread
 bool HdrDisplay();
+// inline ray tracing for RTAO, known once the renderer made its device (d3d12.cpp)
+bool RayTracing();
 
 // GameInfo load and save
 void LoadSettings(const void* table);

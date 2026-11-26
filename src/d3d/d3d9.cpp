@@ -1121,6 +1121,8 @@ void MarkView(uint32_t dev, uint32_t flag, const gpu::OcclusionArgs& a, const gp
 
 void Occlusion(uint32_t dev, const gpu::OcclusionArgs& a) { MarkScene(dev, gpu::kClearOcclusion, a); }
 
+void OcclusionScene(uint32_t dev) { MarkScene(dev, gpu::kClearOcclusionScene, {}); }
+
 void VolumetricClouds(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v) {
     MarkView(dev, gpu::kClearClouds, a, v);
 }

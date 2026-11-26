@@ -3,6 +3,7 @@
 // 82195330 builds), then the occlusion goes in over the world's depth, then the characters alone. They and every later
 // pass (the lights' and the translucent list) land on top. Running the whole pass twice cleared the stencil the world
 // wrote, which the later passes mask by. The fog is linear over view distance, as 8218CDE8 hands it to the shaders.
+// RTAO traces the world's draws from the base pass's start to the occlusion.
 #include <algorithm>
 #include <cstdint>
 
@@ -53,8 +54,9 @@ void MarkOcclusion(PPCContext& ctx, uint32_t method) {
 }  // namespace
 
 // before the base pass loop
-void BasePassStart(PPCContext&, uint8_t*) {
+void BasePassStart(PPCContext& ctx, uint8_t*) {
     t_phase = sr::Get().ambient_occlusion == gpu::kAoOff ? Phase::All : Phase::World;
+    if (sr::Get().ambient_occlusion == gpu::kAoRtao) d3d::OcclusionScene(sr::ThreadDevice(ctx));
 }
 
 // after the base pass loop: true walks the list again from its first entry, r31 the index and r28 its flags

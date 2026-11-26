@@ -162,6 +162,7 @@ void EndHudFit() {
 PPC_EXTERN_FUNC(GUEST_ORIG(Xtbl_ReadInt));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_Begin));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_End));
+PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_Clip));
 
 // the HUD layout loader (822DC7F0) reads every cluster's XOffset then YOffset from its mode's ClusterOffset node
 PPC_FUNC(GUEST(Xtbl_ReadInt)) {
@@ -196,4 +197,21 @@ PPC_FUNC(GUEST(Draw2D_Begin)) {
 PPC_FUNC(GUEST(Draw2D_End)) {
     if (g_fit.on) EndDraw();
     GUEST_ORIG(Draw2D_End)(ctx, base);
+}
+
+// a part clipped to its own rect (the minimap) has the rect moved with it; the whole screen stays whole
+PPC_FUNC(GUEST(Draw2D_Clip)) {
+    int32_t left = int32_t(ctx.r[3]);
+    int32_t top = int32_t(ctx.r[4]);
+    int32_t right = int32_t(ctx.r[5]);
+    int32_t bottom = int32_t(ctx.r[6]);
+    bool whole = left <= 0 && right >= int32_t(g_fit.width) - 1;
+    if (g_fit.on && !whole && left <= right) {
+        float k = g_fit.k;
+        float anchor = AnchorNear((left + right + 1) * 0.5f, (top + bottom + 1) * 0.5f);
+        float shift = anchor * (1.0f - k) * g_fit.width;
+        ctx.r[3] = uint32_t(int32_t(std::floor(left * k + shift)));
+        ctx.r[5] = uint32_t(int32_t(std::ceil((right + 1) * k + shift)) - 1);
+    }
+    GUEST_ORIG(Draw2D_Clip)(ctx, base);
 }

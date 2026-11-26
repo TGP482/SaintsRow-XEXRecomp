@@ -114,6 +114,7 @@ Hud_Draw                             = 0x822E1508  # each frame from Frame_DrawO
 Xtbl_ReadInt                         = 0x825C0090  # (s32 out, node, tag) a table node's child as an int, 1 when found; node +0 its name
 Draw2D_Begin                         = 0x82641418  # (count, source) the next 2D batch's 0x1C byte vertices to fill, 0 when full
 Draw2D_End                           = 0x826414E8  # draws the last batch, or records the end off the render frame
+Draw2D_Clip                          = 0x8263E210  # (left, top, right, bottom) inclusive, the 2D clip rect and device scissor
 # the main menu watermark (src/common/watermark.cpp)
 MainMenu_Draw                        = 0x82286948  # each frame, the attract mode logo at the bottom left
 Text_Draw                            = 0x8264E988  # (x, y, UTF-16 text, unused, font, render state, f1 scale)

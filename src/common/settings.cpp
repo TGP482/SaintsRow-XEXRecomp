@@ -39,6 +39,7 @@ void LoadSettings(const void* table) {
     s.colour_blind = std::min(t["colour_blind"].value_or(s.colour_blind), 3u);
     s.smaa = t["smaa"].value_or(s.smaa);
     s.taa = t["taa"].value_or(s.taa);
+    s.fsr = t["fsr"].value_or(s.fsr);
     s.ambient_occlusion = std::min(t["ambient_occlusion"].value_or(s.ambient_occlusion), 3u);
     s.volumetric_clouds = t["volumetric_clouds"].value_or(s.volumetric_clouds);
     s.shadow_filter = std::min(t["shadow_filter"].value_or(s.shadow_filter), uint32_t(kFilterPcss));
@@ -75,6 +76,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("colour_blind", int64_t(s.colour_blind));
     t.insert_or_assign("smaa", s.smaa);
     t.insert_or_assign("taa", s.taa);
+    t.insert_or_assign("fsr", s.fsr);
     t.insert_or_assign("ambient_occlusion", int64_t(s.ambient_occlusion));
     t.insert_or_assign("volumetric_clouds", s.volumetric_clouds);
     t.insert_or_assign("shadow_filter", int64_t(s.shadow_filter));

@@ -1,6 +1,6 @@
-// Motion vectors for TAA. The base pass (82191328, recorded into a command buffer on a job thread) hands over its
-// camera as it starts; the scene ends before 82515DC0 draws the distortion and particles over it and resolves it, so
-// TAA runs over the opaque, lit and translucent scene.
+// Motion vectors for TAA and FSR. The scene (82193A20) starts before 821929C8's first draws; the base pass (82191328,
+// recorded into a command buffer on a job thread) hands over its camera as it starts; the scene ends before 82515DC0
+// resolves it, its distortion and particles drawn, or after 82515DC0 when that drew nothing.
 #include <cstdint>
 
 #include "common/settings.h"
@@ -32,7 +32,10 @@ void MotionPassStart(PPCContext& ctx, uint8_t*) {
     d3d::MotionBegin(sr::ThreadDevice(ctx), c);
 }
 
-// the scene before 82515DC0
+void MotionSceneBegin(PPCContext& ctx, uint8_t*) {
+    if (sr::Motion()) d3d::SceneBegin(sr::ThreadDevice(ctx));
+}
+
 void MotionSceneEnd(PPCContext& ctx, uint8_t*) {
     if (sr::Motion()) d3d::SceneEnd(sr::ThreadDevice(ctx));
 }

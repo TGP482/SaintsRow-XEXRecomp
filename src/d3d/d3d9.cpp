@@ -1148,6 +1148,11 @@ void MotionBegin(uint32_t dev, const gpu::MotionCamera& c) {
     MarkScene(dev, gpu::kClearMotionBegin, a);
 }
 
+// with or without targets bound: the scene's own are made from here
+void SceneBegin(uint32_t dev) {
+    const float none[4] = {};
+    ClearNow(dev, gpu::kClearSceneBegin, none, 0, 0, nullptr);
+}
 void SceneEnd(uint32_t dev) { MarkScene(dev, gpu::kClearSceneEnd, {}); }
 
 // Shaders: the library makes its object, the host translates the container's microcode as created

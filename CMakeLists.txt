@@ -24,9 +24,33 @@ include(${SDK}/cmake/XexRecomp.cmake)
 list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/xaudio|xdk/d3d9|gpu/d3d12|gpu/shaders)\\.cpp$")
 # gyro aiming reads the controllers through SDL
 set_source_files_properties(src/common/gyro.cpp PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
+# AMD FSR 3, built from the open source AMD FSR SDK in third_party/fidelityfx with the glue in src/d3d/fsr; its
+# shaders go to the FSR folder beside the exe, compiled when first used
+set(FFX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fidelityfx)
+set(FFX_DEFINES FFX_BACKEND_DX12 FFX_UPSCALER FFX_FRAMEGENERATION NOMINMAX)
+file(GLOB_RECURSE FFX_SOURCES CONFIGURE_DEPENDS ${FFX_DIR}/*.cpp)
+add_library(fidelityfx STATIC ${FFX_SOURCES})
+target_include_directories(fidelityfx PRIVATE ${FFX_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/fsr)
+target_compile_definitions(fidelityfx PRIVATE ${FFX_DEFINES} UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+# ffx_message.cpp uses FFX_UNUSED without including the header that defines it
+target_compile_options(fidelityfx PRIVATE -w -include ${FFX_DIR}/api/internal/ffx_util.h)
+file(GLOB FSR_GLUE_SOURCES CONFIGURE_DEPENDS src/d3d/fsr/*.cpp)
+set_source_files_properties(src/d3d/fsr.cpp ${FSR_GLUE_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "-isystem;${FFX_DIR};-I${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/fsr" COMPILE_DEFINITIONS "${FFX_DEFINES}")
+file(GLOB_RECURSE FSR_SHADERS RELATIVE ${FFX_DIR} CONFIGURE_DEPENDS
+    ${FFX_DIR}/api/internal/gpu/*
+    ${FFX_DIR}/upscalers/fsr3/include/gpu/*
+    ${FFX_DIR}/upscalers/fsr3/internal/shaders/*
+    ${FFX_DIR}/framegeneration/fsr3/include/gpu/*
+    ${FFX_DIR}/framegeneration/fsr3/internal/shaders/*)
+foreach(file ${FSR_SHADERS})
+    configure_file(${FFX_DIR}/${file} ${CMAKE_BINARY_DIR}/FSR/shaders/${file} COPYONLY)
+endforeach()
+configure_file(${FFX_DIR}/license.txt ${CMAKE_BINARY_DIR}/FSR/license.txt COPYONLY)
 
 file(GLOB XEX_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp)
 list(FILTER XEX_HOST_SOURCES EXCLUDE REGEX "/src/game/")
+list(APPEND XEX_HOST_SOURCES ${FSR_GLUE_SOURCES})
 
 # partitions as xex_symbols wrote them into config/game.toml
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
@@ -53,3 +77,4 @@ set_source_files_properties(src/common/version.rc PROPERTIES
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_BINARY_DIR} OBJECT_DEPENDS ${BUILD_INFO})
 target_sources(SaintsRow PRIVATE src/common/version.rc)
 add_dependencies(SaintsRow build_info)
+target_link_libraries(SaintsRow PRIVATE fidelityfx)

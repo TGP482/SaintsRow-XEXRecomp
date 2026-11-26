@@ -1,6 +1,6 @@
-// Motion vectors of the scene, for TAA. The title marks the base pass's start with the camera and the scene's end
-// with clears no D3DCLEAR value uses; the render thread matches each draw to last frame's, whose vertex constants it
-// runs again
+// Motion vectors of the scene, for TAA and FSR. The title marks the scene's start, the base pass's start with the
+// camera and the scene's end with clears no D3DCLEAR value uses; the render thread matches each draw to last
+// frame's, whose vertex constants it runs again
 #pragma once
 #include <cstdint>
 #include <unordered_map>
@@ -10,6 +10,7 @@
 namespace gpu {
 
 constexpr uint32_t kClearMotionBegin = 0x400;  // the camera in the MotionCameraAt slot its occlusion method names
+constexpr uint32_t kClearSceneBegin = 0x1000;  // the camera's pass, for FSR
 constexpr uint32_t kClearSceneEnd = 0x2000;
 
 // a camera's matrices as the render state keeps them (826306A8 +0x50 and +0x90), row major for row vectors
@@ -78,7 +79,8 @@ private:
 }  // namespace gpu
 
 namespace d3d {
-// on the title's thread at the base pass's start, and before the scene's last resolve
+// on the title's thread before the scene's first draw, at the base pass's start, and before the scene's last resolve
+void SceneBegin(uint32_t dev);
 void MotionBegin(uint32_t dev, const gpu::MotionCamera& c);
 void SceneEnd(uint32_t dev);
 }  // namespace d3d

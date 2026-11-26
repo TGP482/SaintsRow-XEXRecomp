@@ -33,6 +33,7 @@
 #include "common/panel_colors.h"
 #include "common/settings.h"
 #include "core/input.h"
+#include "d3d/fsr.h"
 #include "d3d/occlusion.h"
 
 namespace sr {
@@ -437,16 +438,42 @@ void StepGyroRow(int id, int step, char (&text)[64]) {
     }
 }
 
-// MSAA's sample counts, then TAA
+// MSAA's sample counts, then TAA and FSR
 void StepAntiAliasing(app::Settings& s, int step, char (&text)[64]) {
     constexpr int kTaa = int(std::size(kMsaaValues));
-    int i = Get().taa ? kTaa : NearestIndex(kMsaaValues, kTaa, s.msaa);
+    constexpr int kFsr = kTaa + 1;
+    int i = NearestIndex(kMsaaValues, kTaa, s.msaa);
+    if (Get().taa) i = kTaa;
+    if (Get().fsr) i = kFsr;
     if (step) {
-        i = StepIndex(i, step, kTaa + 1);
+        i = StepIndex(i, step, kFsr + 1);
         Get().taa = i == kTaa;
+        Get().fsr = i == kFsr;
         s.msaa = i < kTaa ? kMsaaValues[i] : 0;
     }
-    std::snprintf(text, sizeof(text), "%s", i < kTaa ? kMsaaNames[i] : "TAA");
+    if (i < kTaa) std::snprintf(text, sizeof(text), "%s", kMsaaNames[i]);
+    else if (i == kTaa) std::snprintf(text, sizeof(text), "TAA");
+    else std::snprintf(text, sizeof(text), "FSR3%s", fsr::StatusNote(fsr::UpscalingStatus()));
+}
+
+// with FSR, its range in fives and its modes' percentages, named
+constexpr uint32_t kFsrPercents[] = {33, 35, 40, 45, 50, 55, 59, 60, 65, 67, 70, 75, 80, 85, 90, 95, 100};
+
+void StepRenderResolution(app::Settings& s, int step, char (&text)[64]) {
+    uint32_t percent = s.render_percent;
+    if (Get().fsr) {
+        percent = kFsrPercents[StepTable(kFsrPercents, s.render_percent, step)];
+        for (const fsr::ModePoint& m : fsr::kModes) {
+            if (m.percent != percent) continue;
+            std::snprintf(text, sizeof(text), "%u%% %s", percent, m.name);
+            return;
+        }
+    } else if (step) {
+        s.render_percent = uint32_t(StepRange(int(s.render_percent), 20, 200, 5, step));
+        percent = s.render_percent;
+    }
+    app::Mode out = StepResolution(s, 0);
+    std::snprintf(text, sizeof(text), "%u%% (%ux%u)", percent, out.width * percent / 100, out.height * percent / 100);
 }
 
 void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
@@ -466,13 +493,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "%ux%u", m.width, m.height);
             break;
         }
-        case kRenderResolution: {
-            if (step) s.render_percent = uint32_t(StepRange(int(s.render_percent), 20, 200, 5, step));
-            app::Mode out = StepResolution(s, 0);
-            std::snprintf(text, sizeof(text), "%u%% (%ux%u)", s.render_percent, out.width * s.render_percent / 100,
-                          out.height * s.render_percent / 100);
+        case kRenderResolution:
+            StepRenderResolution(s, step, text);
             break;
-        }
         case kFov: {
             uint32_t& fov = Get().fov;
             if (step) fov = uint32_t(StepRange(int(fov), 45, 140, 1, step));
@@ -674,6 +697,7 @@ void RestoreDefaults(int page) {
     Get().colour_blind = Settings{}.colour_blind;
     Get().smaa = Settings{}.smaa;
     Get().taa = Settings{}.taa;
+    Get().fsr = Settings{}.fsr;
     Get().ambient_occlusion = Settings{}.ambient_occlusion;
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
     Get().shadow_filter = Settings{}.shadow_filter;

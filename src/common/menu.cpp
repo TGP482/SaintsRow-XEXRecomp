@@ -46,7 +46,7 @@ constexpr uint32_t kHostApplyDisplay = WM_APP + 1;  // main.cpp's kApplyDisplay
 constexpr uint32_t kAnisoValues[] = {0, 2, 4, 8, 16};
 const char* const kAnisoNames[] = {"OFF", "2x", "4x", "8x", "16x"};
 constexpr uint32_t kMsaaValues[] = {0, 2, 4, 8};
-const char* const kMsaaNames[] = {"OFF", "2x", "4x", "8x"};
+const char* const kMsaaNames[] = {"OFF", "2x MSAA", "4x MSAA", "8x MSAA"};
 constexpr uint32_t kAudioOutputs[] = {audio::kOutputAuto, audio::kOutputMono, audio::kOutputStereo,
                                       audio::kOutputSurround};
 const char* const kAudioOutputNames[] = {"AUTOMATIC", "MONO", "2.0 STEREO", "5.1 SURROUND"};
@@ -130,7 +130,7 @@ enum RowId {
     kColourBlind,
     kAmbientOcclusion,
     kVolumetricClouds,
-    kMsaa,
+    kAntiAliasing,
     kSmaa,
     kAniso,
     kShadowFilter,
@@ -178,7 +178,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kAmbientOcclusion, "AMBIENT OCCLUSION"},
     {Kind::Value, kVolumetricClouds, "VOLUMETRIC CLOUDS"},
-    {Kind::Value, kMsaa, "MSAA"},
+    {Kind::Value, kAntiAliasing, "ANTI ALIASING"},
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Value, kShadowFilter, "SHADOW FILTERING"},
@@ -437,6 +437,18 @@ void StepGyroRow(int id, int step, char (&text)[64]) {
     }
 }
 
+// MSAA's sample counts, then TAA
+void StepAntiAliasing(app::Settings& s, int step, char (&text)[64]) {
+    constexpr int kTaa = int(std::size(kMsaaValues));
+    int i = Get().taa ? kTaa : NearestIndex(kMsaaValues, kTaa, s.msaa);
+    if (step) {
+        i = StepIndex(i, step, kTaa + 1);
+        Get().taa = i == kTaa;
+        s.msaa = i < kTaa ? kMsaaValues[i] : 0;
+    }
+    std::snprintf(text, sizeof(text), "%s", i < kTaa ? kMsaaNames[i] : "TAA");
+}
+
 void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
     switch (id) {
         case kMonitor:
@@ -509,8 +521,8 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kShadowFilter:
             StepName(Get().shadow_filter, kShadowFilterNames, step, text);
             break;
-        case kMsaa:
-            std::snprintf(text, sizeof(text), "%s", kMsaaNames[StepTable(kMsaaValues, s.msaa, step)]);
+        case kAntiAliasing:
+            StepAntiAliasing(s, step, text);
             break;
         case kSmaa:
             Flip(Get().smaa, step);
@@ -661,6 +673,7 @@ void RestoreDefaults(int page) {
     Get().hdr_output = Settings{}.hdr_output;
     Get().colour_blind = Settings{}.colour_blind;
     Get().smaa = Settings{}.smaa;
+    Get().taa = Settings{}.taa;
     Get().ambient_occlusion = Settings{}.ambient_occlusion;
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
     Get().shadow_filter = Settings{}.shadow_filter;

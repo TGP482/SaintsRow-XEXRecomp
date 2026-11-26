@@ -30,7 +30,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 ### Graphics
 - **Ambient Occlusion** - Adds screen space ambient occlusion, creating soft contact shadows where surfaces meet. Choose between SSAO, GTAO and hardware ray traced RTAO.
 - **Volumetric Clouds** - Adds volumetric clouds to the sky, lit by the sun by day and the moon by night.
-- **Multisample Antialiasing (MSAA)** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image. MSAA does not smooth alpha-tested edges such as fences and foliage.
+- **Anti Aliasing** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image, or TAA.
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
@@ -87,3 +87,4 @@ Run `build.bat`. The first build recompiles the game and takes a while. The exe 
 
 - [Xbox 360 XEX Recomp](https://github.com/TGP482/Xbox360XEX-Recomp), the recompiler and runtime this is built on.
 - [toml++](https://github.com/marzer/tomlplusplus) for the configs, [Dear ImGui](https://github.com/ocornut/imgui) for the settings overlay and [SDL](https://github.com/libsdl-org/SDL) for the window, input and controllers.
+- [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) for sharpening TAA under the MIT license. AMD and FidelityFX are trademarks of Advanced Micro Devices, Inc.

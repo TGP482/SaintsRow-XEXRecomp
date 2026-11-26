@@ -229,6 +229,10 @@ FogColour = 0x827DDD24  # float r, g, b from 0 to 1
 SkyLight = 0x837B81BC  # float x, y, z toward the sun while it is up, else the moon, a unit long (8214FD68), y up
 ActiveMission = 0x82B3106C  # u32, the running mission or activity record, 0 for none
 
+[[hook]]  # the base pass (82191328) with its fog range set, before BasePassStart
+at = 0x82191400
+call = "MotionPassStart"
+
 [[hook]]  # the base pass (82191328) before its loop
 at = 0x82191408
 call = "BasePassStart"
@@ -244,6 +248,10 @@ at = 0x8219158C
 call = "BasePassEnd"
 on_true = 0x82191438
 regs = ["r28", "r31"]
+
+[[hook]]  # 82193A20 before 82515DC0 draws the distortion and particles and resolves the scene
+at = 0x82193C28
+call = "MotionSceneEnd"
 
 [[hook]]  # 821929C8 once the base pass is replayed; the renderer holds the clouds for the sky after it
 at = 0x82192B3C

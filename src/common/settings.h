@@ -12,6 +12,7 @@ struct Settings {
     bool hdr_output = false;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool smaa = false;
+    bool taa = false;  // temporal anti aliasing in place of MSAA, sharpened by AMD CAS
     uint32_t ambient_occlusion = 0;  // 0 off, 1 SSAO, 2 GTAO, 3 RTAO
     bool volumetric_clouds = false;  // cumulus over the sky, lit by the sun or the moon
     uint32_t shadow_filter = 0;  // the sun shadow map's edges, kFilterSharp as the game
@@ -35,6 +36,9 @@ struct Settings {
 enum : uint32_t { kFilterSharp, kFilterSoft, kFilterPcss };
 
 Settings& Get();
+// the scene's motion vectors are wanted
+inline bool Motion() { return Get().taa; }
+
 // the game window's display has Windows HDR on (d3d12.cpp); any thread
 bool HdrDisplay();
 // inline ray tracing for RTAO, known once the renderer made its device (d3d12.cpp)

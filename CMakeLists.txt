@@ -20,8 +20,8 @@ else()
     set(SDK ${xex_sdk_SOURCE_DIR})
 endif()
 include(${SDK}/cmake/XexRecomp.cmake)
-# src/d3d and src/xaudio replace the SDK's D3D HLE, renderer and XAudio HLE
-list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/xaudio|xdk/d3d9|gpu/d3d12)\\.cpp$")
+# src/d3d and src/xaudio replace the SDK's D3D HLE, renderer, shader translator and XAudio HLE
+list(FILTER XEX_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/xaudio|xdk/d3d9|gpu/d3d12|gpu/shaders)\\.cpp$")
 # gyro aiming reads the controllers through SDL
 set_source_files_properties(src/common/gyro.cpp PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 

@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "d3d/motion.h"
 #include "d3d/occlusion.h"
 #include "gpu/backend.h"
 #include "kernel/memory.h"
@@ -1131,6 +1132,24 @@ void ShadowMask(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView&
     MarkView(dev, gpu::kClearShadowMask, a, v);
 }
 
+namespace {
+
+constexpr uint32_t kMotionCameras = 16;  // a few a frame, read by the render thread frames later
+gpu::MotionCamera g_motion_cameras[kMotionCameras];
+uint32_t g_motion_next = 0;
+
+}  // namespace
+
+// the camera rides in a slot, as a recorded command buffer may be replayed after the next frame's begins
+void MotionBegin(uint32_t dev, const gpu::MotionCamera& c) {
+    gpu::OcclusionArgs a;
+    a.method = g_motion_next++ % kMotionCameras;
+    g_motion_cameras[a.method] = c;
+    MarkScene(dev, gpu::kClearMotionBegin, a);
+}
+
+void SceneEnd(uint32_t dev) { MarkScene(dev, gpu::kClearSceneEnd, {}); }
+
 // Shaders: the library makes its object, the host translates the container's microcode as created
 HLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }
 HLE_AFTER(D3DDevice_CreatePixelShader) { CreateShader(a[0], uint32_t(ctx.r[3]), false); }
@@ -1694,3 +1713,4 @@ PPC_FUNC(GUEST(D3DQuery_GetData)) {
 }  // namespace d3d
 
 gpu::CloudView gpu::CloudViewAt(uint32_t slot) { return d3d::g_cloud_views[slot % d3d::kCloudViews]; }
+gpu::MotionCamera gpu::MotionCameraAt(uint32_t slot) { return d3d::g_motion_cameras[slot % d3d::kMotionCameras]; }

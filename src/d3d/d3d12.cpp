@@ -30,6 +30,8 @@
 #include "app/app.h"
 #include "common/aspect.h"
 #include "common/settings.h"
+#include "d3d/cas_shader.h"
+#include "d3d/motion.h"
 #include "d3d/occlusion.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
@@ -114,6 +116,12 @@ constexpr uint32_t kCloudRtv = kAoRtv + kAoTargets;  // the volumetric clouds' m
 constexpr DXGI_FORMAT kCloudFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT kSkyMaskFormat = DXGI_FORMAT_R8_UNORM;
 constexpr uint32_t kShadowMaskRtv = kCloudRtv + 2;  // the stencil volumes' mask and its casters' distance
+constexpr uint32_t kMotionRtv = kShadowMaskRtv + 1;  // motion vectors as the draws wrote them, then completed
+constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
+constexpr float kNoMotion = 32768;  // the drawn motion's clear, and an unmatched draw's: the depth is reprojected there
+constexpr uint32_t kTaaRtv = kMotionRtv + 2;  // TAA's two histories, this frame's and the last
+constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+constexpr uint32_t kJitterPhases = 8;  // Halton 2 and 3
 constexpr float kMaskSoftRadius = 0.1f;  // world units, SHADOW FILTERING's soft and PCSS's without a caster found
 constexpr uint32_t kStencilDsv = kDsvCount;  // past the targets' views: a read only view of a depth target
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
@@ -138,6 +146,8 @@ enum : uint32_t {
     kRootFlow,
     kRootDraw,
     kRootFetch,
+    kRootPrevConsts,  // a motion draw's vertex constants last frame
+    kRootMotion,
     kRootVsViews,
     kRootPsViews,
     kRootVsSamplers,
@@ -407,7 +417,9 @@ struct PipelineKey {
     float poly_offset[2] = {};
     uint32_t topology = 0;
     uint32_t strip_cut = 0;
-    uint32_t stream_out = 0;  // RTAO's; no padding: the key is hashed and compared as bytes
+    uint32_t stream_out = 0;  // RTAO's
+    uint32_t motion = 0;      // kMotionTarget's format, 0 none
+    uint32_t unused = 0;      // no padding: the key is hashed and compared as bytes
 };
 
 // cache/pipelines.bin: the header, then per pipeline its record, the shaders' DXIL and the driver's blob
@@ -458,7 +470,7 @@ struct Frame {
 
 // a draw's render targets as OMSetRenderTargets takes them, 0 for none
 struct TargetViews {
-    SIZE_T rtv[4] = {};
+    SIZE_T rtv[kMotionTarget + 1] = {};
     SIZE_T dsv = 0;
 };
 
@@ -1462,6 +1474,157 @@ void OcclusionBlend(D3D12_RENDER_TARGET_BLEND_DESC& b) {
 // a draw RTAO streams out: its records, the viewport FillDrawConstants gave it and its caster: first record, the view
 // of the texture its alpha test reads, the test's reference and compare, uv components from bit 4; always passes
 // without a test
+// the motion vectors the scene's draws left, with the depth reprojected from last frame's camera where none did.
+// reproject: a title clip position to last frame's; ndc: a pixel centre to the title's ndc; zuv: z = (raw - y) / x,
+// then the title's ndc to the target's uv
+const char* kMotionHlsl = R"(
+cbuffer M : register(b1) {
+    row_major float4x4 reproject;
+    float4 ndc;
+    float4 zuv;
+};
+Texture2D<float> depth : register(t0);
+Texture2D<float2> drawn : register(t1);
+// a multisampled scene's, read at sample 0
+Texture2DMS<float> depth_ms : register(t2);
+Texture2DMS<float2> drawn_ms : register(t3);
+float4 vs(uint id : SV_VertexID) : SV_Position {
+    float2 t = float2((id << 1) & 2, id & 2);
+    return float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+float2 complete(float4 pos, float2 m, float z) {
+    if (m.x < 16384) return m;
+    float2 n = pos.xy * ndc.xy + ndc.zw;
+    float4 last = mul(float4(n, (z - zuv.y) / zuv.x, 1), reproject);
+    float2 mv = (last.xy / last.w - n) * zuv.zw;
+    return last.w > 0 ? clamp(mv, -2, 2) : 2;
+}
+float2 motion(float4 pos : SV_Position) : SV_Target {
+    int3 p = int3(pos.xy, 0);
+    return complete(pos, drawn.Load(p), depth.Load(p));
+}
+float2 motion_ms(float4 pos : SV_Position) : SV_Target {
+    int2 p = int2(pos.xy);
+    return complete(pos, drawn_ms.Load(p, 0), depth_ms.Load(p, 0));
+}
+)";
+
+// TAA: the scene blended into its history where its motion carries it back, the history clipped to the scene around
+const char* kTaaHlsl = R"(
+cbuffer P : register(b1) { float4 p0; float4 p1; };
+Texture2D scene : register(t0);
+Texture2D history : register(t1);
+Texture2D<float2> motion : register(t2);
+SamplerState ls : register(s0);
+float4 vs(uint id : SV_VertexID) : SV_Position {
+    float2 t = float2((id << 1) & 2, id & 2);
+    return float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+float3 ycocg(float3 c) {
+    return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25)));
+}
+float3 rgb(float3 c) {
+    return float3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
+}
+// Catmull Rom from nine bilinear taps, so the history stays sharp as it moves
+float3 history_at(float2 uv, float2 size) {
+    float2 p = uv * size - 0.5;
+    float2 f = frac(p);
+    float2 c = (floor(p) + 0.5) / size;
+    float2 w0 = f * (-0.5 + f * (1 - 0.5 * f));
+    float2 w1 = 1 + f * f * (-2.5 + 1.5 * f);
+    float2 w2 = f * (0.5 + f * (2 - 1.5 * f));
+    float2 w3 = f * f * (-0.5 + 0.5 * f);
+    float2 at[3] = {c - 1 / size, c + w2 / (w1 + w2) / size, c + 2 / size};
+    float2 w[3] = {w0, w1 + w2, w3};
+    float3 r = 0;
+    for (int y = 0; y < 3; y++) {
+        for (int x = 0; x < 3; x++) r += history.SampleLevel(ls, float2(at[x].x, at[y].y), 0).rgb * w[x].x * w[y].y;
+    }
+    return max(r, 0);
+}
+// p0.xy the jitter in uv, p0.z 1 when the history holds nothing
+float4 taa(float4 pos : SV_Position) : SV_Target {
+    int2 px = int2(pos.xy);
+    float2 size;
+    scene.GetDimensions(size.x, size.y);
+    float2 uv = pos.xy / size;
+    // alpha is the scene's own, unjittered
+    float alpha = scene.SampleLevel(ls, uv + p0.xy, 0).a;
+    float3 c = ycocg(scene.Load(int3(px, 0)).rgb);
+    float3 sum = 0;
+    float3 sq = 0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            float3 n = ycocg(scene.Load(int3(clamp(px + int2(x, y), 0, int2(size) - 1), 0)).rgb);
+            sum += n;
+            sq += n * n;
+        }
+    }
+    float2 mv = motion.Load(int3(px, 0));
+    float2 last = uv + mv;
+    if (p0.z > 0 || any(abs(mv) >= 2) || any(last != saturate(last))) return float4(rgb(c), alpha);
+    float3 mean = sum / 9;
+    float3 spread = sqrt(max(sq / 9 - mean * mean, 0)) * 1.25 + 1e-5;
+    float3 h = ycocg(history_at(last, size));
+    float3 v = abs(h - mean) / spread;
+    float out_by = max(v.x, max(v.y, v.z));
+    if (out_by > 1) h = mean + (h - mean) / out_by;
+    // weighted by inverse luma so bright specks don't flicker
+    float wc = 0.1 / (1 + c.x);
+    float wh = 0.9 / (1 + h.x);
+    return float4(rgb((c * wc + h * wh) / (wc + wh)), alpha);
+}
+)";
+
+// AMD CAS around ffx_a.h and ffx_cas.h: TAA's frame sharpened into the scene, a pixel each
+const char* kCasDefines = "#define A_GPU 1\n#define A_HLSL 1\n";
+const char* kCasLoad = R"(
+cbuffer P : register(b1) { uint4 const1; float4 alpha_shift; };
+Texture2D img : register(t0);
+Texture2D scene : register(t1);
+SamplerState ls : register(s0);
+AF3 CasLoad(ASU2 p) { return img.Load(int3(p, 0)).rgb; }
+void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) {}
+)";
+const char* kCasPass = R"(
+struct O { float4 p : SV_Position; };
+O vs(uint id : SV_VertexID) {
+    O o;
+    float2 t = float2((id << 1) & 2, id & 2);
+    o.p = float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+    return o;
+}
+float4 cas(O i) : SV_Target {
+    AF3 c;
+    // sharpening only reads no scaling constants
+    CasFilter(c.r, c.g, c.b, AU2(i.p.xy), AU4(0, 0, 0, 0), const1, true);
+    float2 size;
+    img.GetDimensions(size.x, size.y);
+    return float4(c, scene.SampleLevel(ls, i.p.xy / size + alpha_shift.xy, 0).a);
+}
+)";
+
+// the radical inverse of i in base b, 0 to 1
+float Halton(uint32_t i, uint32_t b) {
+    float f = 1;
+    float r = 0;
+    for (; i; i /= b) {
+        f /= float(b);
+        r += f * float(i % b);
+    }
+    return r;
+}
+
+// b5 of a motion draw
+struct MotionConstants {
+    float reproject[16];
+    // 0 left to the depth's reprojection, 1 run over the previous constants, 2 its position held still in the world,
+    // 3 held still on screen
+    uint32_t prev;
+    uint32_t unused[3];
+};
+
 struct RayDraw {
     uint32_t count = 0;
     uint32_t stream = 0;  // PipelineKey::stream_out
@@ -1668,8 +1831,9 @@ private:
         float scale = 1;
         Target* rt = nullptr;  // the first colour target
         Target* ds = nullptr;
+        bool motion = false;  // the motion target bound at kMotionTarget
     };
-    bool BindTargets(const State& s, const ShaderInfo& ps, PipelineKey& k, Bound& b);
+    bool BindTargets(const State& s, const ShaderInfo& ps, PipelineKey& k, Bound& b, bool motion = false);
     void FillDrawConstants(const State& s, const Bound& b, DrawConstants& c) const;
     Rect GuestScissor(const State& s, uint32_t w, uint32_t h) const;
     D3D12_RECT HostRect(const Rect& r, float scale) const;
@@ -1748,6 +1912,20 @@ private:
     static bool SkyDraw(const State& s);
     ID3D12PipelineState* EnsureOcclusionPipeline(const AoPass& p, bool ms_depth);
     bool OcclusionPass(const AoPass& p, Target& depth, float c[kAoConstants], const D3D12_RECT& rect);
+    // motion vectors of the scene's draws, then TAA over the scene where they end
+    void BeginMotion(const State& s, const MotionCamera& camera);
+    void EndMotion(const State& s);
+    void EndScene(const State& s);
+    bool EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples);
+    bool MotionWanted(const State& s, const ShaderInfo& ps) const;
+    bool MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs, Variant*& ps);
+    void BindMotion(const State& s, const DrawArgs& a, const ShaderInfo& vs);
+    void CompleteMotion(Target& depth, const DrawConstants& d);
+    void TargetView(ID3D12Resource* res, DXGI_FORMAT fmt, uint32_t samples, uint32_t slot);
+    static bool Taa() { return sr::Get().taa; }
+    bool EnsureHistory(uint32_t w, uint32_t h);
+    void ResolveTemporal(Target& scene);
+    bool DrawSharpened(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, Target& out);
     void RenderUi();
     void PresentHdr(const xenos::TextureFetch& t, D3D12_CPU_DESCRIPTOR_HANDLE bb);
     void ShowFrame(const xenos::TextureFetch& t);
@@ -1867,6 +2045,40 @@ private:
     std::atomic<bool> sky_drawn_{false};  // since the last colour or stencil clear
     bool clouds_pending_ = false;  // a marker came, the sky still to draw
     OcclusionArgs clouds_args_;
+    // motion vectors: as the scene's draws wrote them, then completed by reprojecting the depth where none did
+    struct Motion {
+        bool open = false;       // between kClearMotionBegin and kClearSceneEnd
+        bool completed = false;  // EndMotion completed the open one's
+        uint64_t rt_key = 0;     // the scene's colour target
+        uint32_t width = 0;      // its title pixels, the width TAA jitters
+        ComPtr<ID3D12Resource> drawn;  // at the scene's samples
+        ComPtr<ID3D12Resource> done;
+        D3D12_RESOURCE_STATES drawn_state = D3D12_RESOURCE_STATE_COMMON;
+        D3D12_RESOURCE_STATES done_state = D3D12_RESOURCE_STATE_COMMON;
+        uint32_t w = 0;
+        uint32_t h = 0;
+        uint32_t samples = 1;
+        float inverse[16] = {};  // this frame's title clip space back to the world
+        float last_clip[16] = {};
+        bool has_last = false;
+        float reproject[16] = {};
+        D3D12_GPU_VIRTUAL_ADDRESS consts[2] = {};  // b5 by MotionConstants::prev
+        uint32_t draws = 0;
+        uint32_t matched = 0;
+    } motion_;
+    MotionHistory motion_history_;
+    // TAA: this frame's history and the last, at the scene's host size
+    struct Taa {
+        ComPtr<ID3D12Resource> history[2];
+        D3D12_RESOURCE_STATES state[2] = {};
+        uint32_t w = 0;
+        uint32_t h = 0;
+        uint32_t now = 0;
+        uint64_t last = 0;  // the present the history was made for
+        uint32_t jitters = 0;
+        bool reset = true;  // nothing carries over from the last frame
+    } taa_;
+    float jitter_[2] = {};  // host pixels the scene's draws are offset by
     uint32_t guest_w_ = 0, guest_h_ = 0;
     float scale_ = 1;
     uint32_t msaa_ = 1;      // host samples of the title's multisampled targets
@@ -2140,7 +2352,7 @@ void D3D12Backend::CreateHeaps() {
         D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
         for (uint32_t i = 0; i < kSamplerCount; i++) dev_->CreateSampler(&fill, {cpu.ptr + SIZE_T(i) * sampler_inc_});
     }
-    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kShadowMaskRtv + 1, false, rtv_heap_);
+    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kTaaRtv + 2, false, rtv_heap_);
     dsv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kStencilDsv + 1, false, dsv_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kPsTextures + kFrames, false, copy_heap_);
@@ -2191,6 +2403,8 @@ bool D3D12Backend::CreateRootSignature() {
     cbv(kRootFlow, 1, D3D12_SHADER_VISIBILITY_ALL);
     cbv(kRootDraw, 2, D3D12_SHADER_VISIBILITY_ALL);
     cbv(kRootFetch, 3, D3D12_SHADER_VISIBILITY_VERTEX);
+    cbv(kRootPrevConsts, 4, D3D12_SHADER_VISIBILITY_VERTEX);
+    cbv(kRootMotion, 5, D3D12_SHADER_VISIBILITY_VERTEX);
     table(kRootVsViews, vs_views, 2, D3D12_SHADER_VISIBILITY_VERTEX);
     table(kRootPsViews, &ps_views, 1, D3D12_SHADER_VISIBILITY_PIXEL);
     table(kRootVsSamplers, &vs_samplers, 1, D3D12_SHADER_VISIBILITY_VERTEX);
@@ -2488,6 +2702,8 @@ uint64_t TargetMapKey(const Surface& sf, bool depth, uint32_t width, uint64_t ke
     return k ^ key * 0x9E3779B97F4A7C15ull;
 }
 
+uint64_t MapKey(const Target& t) { return TargetMapKey(t.surface, t.depth, t.width, t.key); }
+
 // a colour target's view format when the extension left the console's
 DXGI_FORMAT ReadFormat(const Target& t) {
     return t.fmt == ColorFormat(t.surface.format) ? ColorReadFormat(t.surface.format) : t.fmt;
@@ -2757,6 +2973,19 @@ void FillBlend(const PipelineKey& k, D3D12_BLEND_DESC& d) {
         rt.LogicOp = D3D12_LOGIC_OP_NOOP;
         rt.RenderTargetWriteMask = UINT8(Bits(k.color_mask, 4 * i, 4));
     }
+    if (!k.motion) return;
+    D3D12_RENDER_TARGET_BLEND_DESC& m = d.RenderTarget[kMotionTarget];
+    m.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    m.LogicOp = D3D12_LOGIC_OP_NOOP;
+    // a blended draw's motion replaces what is behind only where its alpha covers (0 or 1 from the shader)
+    if (!d.RenderTarget[0].BlendEnable) return;
+    m.BlendEnable = TRUE;
+    m.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+    m.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    m.BlendOp = D3D12_BLEND_OP_ADD;
+    m.SrcBlendAlpha = D3D12_BLEND_ONE;
+    m.DestBlendAlpha = D3D12_BLEND_ZERO;
+    m.BlendOpAlpha = D3D12_BLEND_OP_ADD;
 }
 
 // RB_DEPTHCONTROL: stencil 0, z 1, z write 2, z func 4, back stencil 7, stencil func, fail, pass, z fail from 8,
@@ -2806,6 +3035,11 @@ void D3D12Backend::FillPipelineDesc(const PipelineKey& k, D3D12_GRAPHICS_PIPELIN
     for (uint32_t i = 0; i < 4; i++) {
         d.RTVFormats[i] = DXGI_FORMAT(k.rt_formats[i]);
         if (k.rt_formats[i]) d.NumRenderTargets = i + 1;
+    }
+    if (k.motion) {
+        for (uint32_t i = d.NumRenderTargets; i < kMotionTarget; i++) d.RTVFormats[i] = kNullRtvFormat;
+        d.RTVFormats[kMotionTarget] = DXGI_FORMAT(k.motion);
+        d.NumRenderTargets = kMotionTarget + 1;
     }
     d.DSVFormat = DXGI_FORMAT(k.ds_format);
     d.SampleDesc.Count = k.samples;
@@ -3467,9 +3701,9 @@ void D3D12Backend::FillKeyStates(const State& s, float scale, PipelineKey& k) co
 }
 
 // the colour targets the pixel shader writes and the mask lets through, and the depth target when tested
-bool D3D12Backend::BindTargets(const State& s, const ShaderInfo& ps, PipelineKey& k, Bound& b) {
+bool D3D12Backend::BindTargets(const State& s, const ShaderInfo& ps, PipelineKey& k, Bound& b, bool motion) {
     uint32_t height = TargetHeight(s);
-    D3D12_CPU_DESCRIPTOR_HANDLE rtv[4];
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv[kMotionTarget + 1];
     uint32_t count = 0;
     b = {TargetWidth(s), height, scale_};
     k.samples = HostSamples(SurfaceSamples(s));
@@ -3499,6 +3733,16 @@ bool D3D12Backend::BindTargets(const State& s, const ShaderInfo& ps, PipelineKey
     if (!count && !ds) return false;
     b.ds = ds;
     b.scale = b.rt ? b.rt->scale : ds->scale;
+    if (motion && ds && b.rt && MapKey(*b.rt) == motion_.rt_key && b.rt->samples == motion_.samples) {
+        while (count < kMotionTarget) {
+            k.rt_formats[count] = kNullRtvFormat;
+            rtv[count++] = Rtv(kNullRtv);
+        }
+        Transition(motion_.drawn.Get(), motion_.drawn_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        rtv[count++] = Rtv(kMotionRtv);
+        k.motion = kMotionFormat;
+        b.motion = true;
+    }
     D3D12_CPU_DESCRIPTOR_HANDLE dsv = ds ? Dsv(ds->view) : D3D12_CPU_DESCRIPTOR_HANDLE{};
     TargetViews views;
     for (uint32_t i = 0; i < count; i++) views.rtv[i] = rtv[i].ptr;
@@ -3543,6 +3787,11 @@ void D3D12Backend::FillDrawConstants(const State& s, const Bound& b, DrawConstan
     c.alpha_ref = s.RegF(kRbAlphaRef);
     c.vpos_scale = 1 / b.scale;
     c.vtx_fmt = Bits(vte, 8, 3);
+    // TAA's jitter over the scene's draws
+    if (motion_.open && b.w == motion_.width) {
+        c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
+        c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
+    }
     // bits 0 to 5 enable the user planes, 16 turns clipping off
     uint32_t clip = s.Reg(kPaClClipCntl);
     for (uint32_t i = 0; i < 6; i++) {
@@ -4000,7 +4249,8 @@ void D3D12Backend::RecordLane(Lane& lane, size_t first, size_t end) {
 
 void D3D12Backend::DrawBatch(size_t count, const DrawSource& get) {
     size_t lanes = std::min<size_t>(kLanes - 1, count / kLaneDraws);
-    if (lanes < 2 || ext_ || cap_ || open_queries_ || ray_capture_) {
+    // motion matches each draw to last frame's in draw order
+    if (lanes < 2 || ext_ || cap_ || open_queries_ || ray_capture_ || motion_.open) {
         Backend::DrawBatch(count, get);
         return;
     }
@@ -4061,15 +4311,21 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
     BindViews(s, vs->info, ps_info);
 
     PipelineKey k;
-    k.vs = vs->key;
-    k.ps = ps ? ps->key : 0;
     Bound bound;
     PipelineKey unbound = k;
-    if (!BindTargets(s, ps_info, k, bound)) return;
+    bool motion = MotionWanted(s, ps_info);
+    if (!BindTargets(s, ps_info, k, bound, motion)) return;
     if (ext_ && ext_->Bound(*this, s, bound.rt, bound.ds)) {
+        k = unbound;
+        if (!BindTargets(s, ps_info, k, bound, motion)) return;
+    }
+    // while its motion variants build the draw goes without, its motion left to the depth's reprojection
+    if (bound.motion && !MotionVariants(s, vs_opt, ps_opt, vs, ps)) {
         k = unbound;
         if (!BindTargets(s, ps_info, k, bound)) return;
     }
+    k.vs = vs->key;
+    k.ps = ps ? ps->key : 0;
     if (cap_ && bound.rt) CapStep(bound.rt);
     FillKeyStates(s, bound.scale, k);
     if (!k.ds_format) k.depth_control = 0;
@@ -4102,6 +4358,7 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
     uint32_t b0 = k.blend[0];
     uint32_t src_blend = (b0 & 0x1FFF1FFF) != 0x00010001 ? Bits(b0, 0, 5) : 1;
     BindConstants(s, UploadStreams(a, vs->info, min, max), c, bound.rt, src_blend);
+    if (bound.motion) BindMotion(s, a, vs->info);
     D3D12_VIEWPORT vp{0, 0, std::ceil(bound.w * bound.scale), std::ceil(bound.h * bound.scale), 0, 1};
     D3D12_RECT sc = HostRect(GuestScissor(s, bound.w, bound.h), bound.scale);
     if (Latch(L().binds.viewport, vp)) L().cl->RSSetViewports(1, &vp);
@@ -4145,6 +4402,14 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
 // D3D Clear, within the scissor: a whole target clear also clears the targets its EDRAM range holds
 void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], float z, uint32_t stencil,
                          const Rect* rect) {
+    if (flags & kClearMotionBegin) {
+        if (rect) BeginMotion(s, MotionCameraAt(UnpackOcclusion(color, z, stencil, *rect).method));
+        return;
+    }
+    if (flags & kClearSceneEnd) {
+        EndScene(s);
+        return;
+    }
     if (flags & kClearOcclusion) {
         if (rect) Occlusion(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
@@ -4731,6 +4996,310 @@ bool D3D12Backend::MakeBuffer(ComPtr<ID3D12Resource>& r, uint64_t bytes, D3D12_R
     if (SUCCEEDED(hr)) return true;
     LOGE("D3D12: no %llu byte RTAO buffer", static_cast<unsigned long long>(bytes));
     return false;
+}
+
+// Motion vectors
+
+// the scene's colour target: its draws write motion beside it until the scene's end
+void D3D12Backend::BeginMotion(const State& s, const MotionCamera& camera) {
+    motion_.open = false;
+    motion_.completed = false;
+    Target* rt = ColorTarget(s, 0, TargetHeight(s));
+    if (!rt || !EnsureMotionTargets(rt->w, rt->h, rt->samples)) {
+        motion_.has_last = false;
+        return;
+    }
+    float clip[16];
+    ClipMatrix(camera, clip);
+    if (!InvertMatrix(clip, motion_.inverse)) {
+        motion_.has_last = false;
+        return;
+    }
+    float* reproject = motion_.reproject;
+    if (!motion_.has_last || !Reprojection(clip, motion_.last_clip, reproject)) {
+        std::fill(reproject, reproject + 16, 0.0f);
+        for (int i = 0; i < 4; i++) reproject[i * 5] = 1;
+        taa_.reset = true;
+    }
+    if (cap_) {
+        const float* p = camera.proj;
+        const float* v = camera.view;
+        const char* last = motion_.has_last ? "with" : "no";
+        std::fprintf(cap_, "%04u motion begin: proj %g %g %g %g, view at %g %g %g, %s last\n", cap_i_++, p[0], p[5],
+                     p[10], p[14], v[12], v[13], v[14], last);
+    }
+    std::memcpy(motion_.last_clip, clip, sizeof(clip));
+    motion_.has_last = true;
+    MotionConstants c{};
+    std::memcpy(c.reproject, reproject, sizeof(c.reproject));
+    for (uint32_t prev = 0; prev < 2; prev++) {
+        c.prev = prev;
+        motion_.consts[prev] = UploadConstants(&c, sizeof(c));
+    }
+    motion_history_.Begin();
+    Transition(motion_.drawn.Get(), motion_.drawn_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    const float none[4] = {kNoMotion, kNoMotion, 0, 0};
+    L().cl->ClearRenderTargetView(Rtv(kMotionRtv), none, 0, nullptr);
+    motion_.rt_key = MapKey(*rt);
+    motion_.width = rt->width;
+    motion_.draws = 0;
+    motion_.matched = 0;
+    jitter_[0] = 0;
+    jitter_[1] = 0;
+    if (Taa()) {
+        uint32_t i = taa_.jitters++ % kJitterPhases + 1;
+        jitter_[0] = Halton(i, 2) - 0.5f;
+        jitter_[1] = Halton(i, 3) - 0.5f;
+    }
+    motion_.open = true;
+}
+
+void D3D12Backend::EndMotion(const State& s) {
+    if (!std::exchange(motion_.open, false)) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    bool same = rt && ds && MapKey(*rt) == motion_.rt_key && ds->samples == motion_.samples;
+    if (!same || ds->w != motion_.w || ds->h != motion_.h) {
+        if (cap_) std::fprintf(cap_, "%04u motion: the scene's targets are no longer bound\n", cap_i_++);
+        return;
+    }
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    FillDrawConstants(s, b, d);
+    CompleteMotion(*ds, d);
+    motion_.completed = true;
+    if (cap_) {
+        std::fprintf(cap_, "%04u motion: %u draws, %u matched to last frame\n", cap_i_++, motion_.draws,
+                     motion_.matched);
+        char name[32];
+        std::snprintf(name, sizeof(name), "%04u_motion", cap_i_++);
+        CapSave(motion_.done.Get(), motion_.done_state, kMotionFormat, 1, false, motion_.w, motion_.h, 50, name);
+    }
+}
+
+// the scene's end: its motion completed, then TAA over its colour target
+void D3D12Backend::EndScene(const State& s) {
+    EndMotion(s);
+    auto scene = targets_.find(motion_.rt_key);
+    if (Taa() && motion_.completed && scene != targets_.end()) ResolveTemporal(scene->second);
+    jitter_[0] = 0;
+    jitter_[1] = 0;
+}
+
+bool D3D12Backend::EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples) {
+    if (motion_.done && motion_.w == w && motion_.h == h && motion_.samples == samples) return true;
+    motion_.w = 0;
+    motion_.h = 0;
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC d = TextureDesc(kMotionFormat, w, h);
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    ComPtr<ID3D12Resource>* res[2] = {&motion_.drawn, &motion_.done};
+    D3D12_RESOURCE_STATES* state[2] = {&motion_.drawn_state, &motion_.done_state};
+    for (int i = 0; i < 2; i++) {
+        if (*res[i]) Release(std::move(*res[i]));
+        *state[i] = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        d.SampleDesc.Count = i ? 1 : samples;
+        HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, *state[i], nullptr,
+                                                   IID_PPV_ARGS(&*res[i]));
+        if (FAILED(hr)) {
+            LOGE("D3D12: no %ux%u motion vector target", w, h);
+            return false;
+        }
+        dev_->CreateRenderTargetView(res[i]->Get(), nullptr, Rtv(kMotionRtv + i));
+    }
+    motion_.w = w;
+    motion_.h = h;
+    motion_.samples = samples;
+    return true;
+}
+
+// a draw that writes depth and its colour unblended, or a depth tested one blended by its alpha (foliage, glass)
+bool D3D12Backend::MotionWanted(const State& s, const ShaderInfo& ps) const {
+    constexpr uint32_t kOpaque = 0x00010001;
+    constexpr uint32_t kAlphaBlend = 0x07060706;  // src alpha, one minus src alpha
+    if (!motion_.open || !(ps.exports & 1) || !Bits(s.Reg(kRbColorMask), 0, 4)) return false;
+    uint32_t depth = s.Reg(kRbDepthControl);
+    bool tested = Bits(depth, 1, 1);
+    bool writes_depth = tested && Bits(depth, 2, 1);
+    uint32_t blend = s.Reg(kRbBlendControl0) & 0x1FFF1FFF;
+    if (blend == kAlphaBlend) return tested;
+    return writes_depth && blend == kOpaque;
+}
+
+// the draw's variants with motion, false while they build
+bool D3D12Backend::MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs,
+                                  Variant*& ps) {
+    vs_opt.motion = true;
+    ps_opt.motion = true;
+    Variant* moving_vs = EnsureVariant(s.vs, vs_opt);
+    Variant* moving_ps = EnsureVariant(s.ps, ps_opt);
+    if (!moving_vs || !moving_ps) return false;
+    vs = moving_vs;
+    ps = moving_ps;
+    return true;
+}
+
+// the draw's vertex constants last frame when a draw of the same signature and object matches, else none
+void D3D12Backend::BindMotion(const State& s, const DrawArgs& a, const ShaderInfo& vs) {
+    // c4 to c7: the world view projection's rows, whose translation column is the object's origin in clip space
+    constexpr uint32_t kWorldViewProj = 4;
+    constexpr float kPlaceSteps = 16;  // a position's grid, so a still object's comes back the same each frame
+    uint64_t stream = 0;
+    uint64_t first = 0;
+    if (!vs.fetches.empty() && a.streams) {
+        stream = uint64_t(uintptr_t(a.streams[0].data));
+        first = a.streams[0].first;
+    }
+    const uint64_t parts[6] = {uint64_t(uintptr_t(s.vs)), uint64_t(uintptr_t(a.indices)),
+                               uint64_t(a.count) << 32 | a.start, uint64_t(uint32_t(a.base_vertex)), stream, first};
+    uint64_t signature = Hash64(parts, sizeof(parts));
+    auto reads = [&](uint32_t constant) { return vs.constants[constant / 128] >> (constant / 2 % 64) & 1; };
+    bool placed = reads(kWorldViewProj) && reads(kWorldViewProj + 2);
+    float origin[4] = {};
+    for (uint32_t r = 0; r < 4 && placed; r++) {
+        float t = std::bit_cast<float>(Be32(s.consts + (kWorldViewProj + r) * 16 + 12));
+        for (uint32_t c = 0; c < 4; c++) origin[c] += t * motion_.inverse[r * 4 + c];
+    }
+    placed = placed && std::isfinite(origin[3]) && origin[3] != 0;
+    float pos[3];
+    for (uint32_t i = 0; i < 3 && placed; i++) {
+        pos[i] = std::round(origin[i] / origin[3] * kPlaceSteps) / kPlaceSteps;
+        placed = std::isfinite(pos[i]);
+    }
+    MotionHistory::Draw& now = motion_history_.Record(signature, placed ? pos : nullptr, vs.constants, s.consts);
+    const MotionHistory::Draw* last = motion_history_.Match(now);
+    D3D12_GPU_VIRTUAL_ADDRESS consts = L().const_gpu[kRootVsConsts];
+    if (last) {
+        Alloc up = Upload(kConstBytes, kCbAlign);
+        motion_history_.Copy(*last, up.cpu);
+        consts = up.gpu;
+        motion_.matched++;
+    } else if (cap_) {
+        std::fprintf(cap_, "     motion %s: no match, left to the depth's reprojection\n", placed ? "placed" : "unplaced");
+    }
+    motion_.draws++;
+    if (Latch(L().binds.roots[kRootPrevConsts], consts)) {
+        L().cl->SetGraphicsRootConstantBufferView(kRootPrevConsts, consts);
+    }
+    D3D12_GPU_VIRTUAL_ADDRESS mc = motion_.consts[last ? 1 : 0];
+    if (Latch(L().binds.roots[kRootMotion], mc)) L().cl->SetGraphicsRootConstantBufferView(kRootMotion, mc);
+}
+
+void D3D12Backend::TargetView(ID3D12Resource* res, DXGI_FORMAT fmt, uint32_t samples, uint32_t slot) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC v{};
+    v.Format = fmt;
+    v.ViewDimension = samples > 1 ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
+    v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    v.Texture2D.MipLevels = 1;
+    dev_->CreateShaderResourceView(res, &v, ViewCpu(slot));
+}
+
+// kMotionHlsl into the completed target; d maps the title's ndc over the depth target as its draws did
+void D3D12Backend::CompleteMotion(Target& depth, const DrawConstants& d) {
+    bool ms = motion_.samples > 1;
+    ID3D12PipelineState* pso = EnsurePassPipeline(kMotionHlsl, ms ? "motion_ms" : "motion", kMotionFormat, -1);
+    if (!pso) return;
+    Transition(depth.res.Get(), depth.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(motion_.drawn.Get(), motion_.drawn_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(motion_.done.Get(), motion_.done_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    uint32_t views = AllocViews(kPsTextures);
+    uint32_t at = ms ? 2 : 0;
+    NullViews(views, kPsTextures);
+    TargetView(depth.res.Get(), DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, motion_.samples, views + at);
+    TargetView(motion_.drawn.Get(), kMotionFormat, motion_.samples, views + at + 1);
+    float c[24];
+    std::memcpy(c, motion_.reproject, sizeof(motion_.reproject));
+    // a pixel centre's host ndc back through the viewport to the title's; the host holds depth reversed,
+    // 1 - (ndc depth * zs + zo)
+    const float rest[8] = {2.0f / float(motion_.w) / d.ndc_scale[0], -2.0f / float(motion_.h) / d.ndc_scale[1],
+                           (-1 - d.ndc_offset[0]) / d.ndc_scale[0], (1 - d.ndc_offset[1]) / d.ndc_scale[1],
+                           -d.ndc_scale[2], 1 - d.ndc_offset[2], d.ndc_scale[0] * 0.5f, d.ndc_scale[1] * -0.5f};
+    std::memcpy(c + 16, rest, sizeof(rest));
+    ID3D12GraphicsCommandList* cl = L().cl.Get();
+    D3D12_CPU_DESCRIPTOR_HANDLE rh = Rtv(kMotionRtv + 1);
+    cl->OMSetRenderTargets(1, &rh, FALSE, nullptr);
+    D3D12_VIEWPORT vp{0, 0, float(motion_.w), float(motion_.h), 0, 1};
+    D3D12_RECT sc{0, 0, LONG(motion_.w), LONG(motion_.h)};
+    cl->RSSetViewports(1, &vp);
+    cl->RSSetScissorRects(1, &sc);
+    cl->SetPipelineState(pso);
+    cl->SetGraphicsRootConstantBufferView(kRootFlow, UploadConstants(c, sizeof(c)));
+    cl->SetGraphicsRootDescriptorTable(kRootPsViews, ViewGuest(views));
+    cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cl->DrawInstanced(3, 1, 0, 0);
+    Unbind();
+}
+
+// TAA
+
+bool D3D12Backend::EnsureHistory(uint32_t w, uint32_t h) {
+    if (taa_.history[0] && taa_.w == w && taa_.h == h) return true;
+    taa_.w = 0;
+    taa_.h = 0;
+    taa_.reset = true;
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC d = TextureDesc(kTaaFormat, w, h);
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    for (int i = 0; i < 2; i++) {
+        if (taa_.history[i]) Release(std::move(taa_.history[i]));
+        taa_.state[i] = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, taa_.state[i], nullptr,
+                                                   IID_PPV_ARGS(&taa_.history[i]));
+        if (FAILED(hr)) {
+            LOGE("D3D12: no %ux%u TAA history", w, h);
+            return false;
+        }
+        dev_->CreateRenderTargetView(taa_.history[i].Get(), nullptr, Rtv(kTaaRtv + i));
+    }
+    taa_.w = w;
+    taa_.h = h;
+    return true;
+}
+
+// the scene into this frame's history over last frame's, then sharpened back into the scene's target
+void D3D12Backend::ResolveTemporal(Target& scene) {
+    // multisampled with MSAA picked over TAA: the scene stays as drawn
+    if (scene.samples > 1 || !EnsureHistory(scene.w, scene.h)) return;
+    // a history older than the last present shows another view
+    bool reset = taa_.reset || presents_ - taa_.last > 1;
+    uint32_t prev = taa_.now;
+    uint32_t now = prev ^ 1;
+    Transition(scene.res.Get(), scene.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(taa_.history[prev].Get(), taa_.state[prev], D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(motion_.done.Get(), motion_.done_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(taa_.history[now].Get(), taa_.state[now], D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource* const src[3] = {scene.res.Get(), taa_.history[prev].Get(), motion_.done.Get()};
+    const DXGI_FORMAT fmt[3] = {ReadFormat(scene), kTaaFormat, kMotionFormat};
+    const float p[8] = {jitter_[0] / scene.w, jitter_[1] / scene.h, reset ? 1.0f : 0.0f, 0, 0, 0, 0, 0};
+    taa_.reset = !DrawPass(kTaaHlsl, "vs", "taa", kTaaFormat, Rtv(kTaaRtv + now), scene.w, scene.h, src, fmt, p, -1);
+    if (taa_.reset) return;
+    taa_.now = now;
+    taa_.last = presents_;
+    if (DrawSharpened(taa_.history[now].Get(), taa_.state[now], scene)) return;
+    Transition(scene.res.Get(), scene.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    D3D12_CPU_DESCRIPTOR_HANDLE rh = Rtv(scene.view);
+    L().cl->OMSetRenderTargets(1, &rh, FALSE, nullptr);
+    D3D12_VIEWPORT vp{0, 0, float(scene.w), float(scene.h), 0, 1};
+    D3D12_RECT sc{0, 0, LONG(scene.w), LONG(scene.h)};
+    L().cl->RSSetViewports(1, &vp);
+    L().cl->RSSetScissorRects(1, &sc);
+    const float whole[4] = {0, 0, 1, 1};
+    Blit(taa_.history[now].Get(), kTaaFormat, whole, false, true, 1, 1, scene.fmt);
+}
+
+// TAA's history into out through AMD CAS, alpha the history's own; false when its pipeline cannot be made
+bool D3D12Backend::DrawSharpened(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, Target& out) {
+    static const std::string hlsl = std::string(kCasDefines) + kFfxA + kCasLoad + kFfxCas + kCasPass;
+    // CasSetup (ffx_cas.h) without scaling, at sharpness 0, AMD's default with the least ringing
+    constexpr float kSharpness = 0.0f;
+    float sharp = -1.0f / std::lerp(8.0f, 5.0f, kSharpness);
+    const float p[8] = {sharp, 0, 8, 0, 0, 0, 0, 0};
+    Transition(src, state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(out.res.Get(), out.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource* const views[3] = {src, src, nullptr};
+    const DXGI_FORMAT fmt[3] = {kTaaFormat, kTaaFormat, kTaaFormat};
+    return DrawPass(hlsl.c_str(), "vs", "cas", out.fmt, Rtv(out.view), out.w, out.h, views, fmt, p, -1);
 }
 
 // D3D Resolve: the target's rect to the texture at dst_base, held on the host and read in place of guest memory

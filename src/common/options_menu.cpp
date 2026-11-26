@@ -89,8 +89,8 @@ bool EnsureBlock() {
 
 // the panel's upper case words in title case; acronyms, mixed case words and key names stay as they are
 std::string TitleCase(std::string_view text) {
-    static constexpr std::string_view kAcronyms[] = {"HDR", "MSAA", "SMAA", "FPS", "PNG", "DDS", "HUD", "LMB", "RMB",
-                                                     "MMB"};
+    static constexpr std::string_view kAcronyms[] = {"HDR", "MSAA", "SMAA", "TAA", "FPS", "PNG", "DDS", "HUD", "LMB",
+                                                     "RMB", "MMB"};
     static constexpr std::string_view kSmallWords[] = {"AND", "OR", "TO", "OF"};
     std::string out(text);
     size_t start = 0;

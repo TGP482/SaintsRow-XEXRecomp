@@ -261,6 +261,10 @@ call = "MotionSceneEnd"
 at = 0x82193C2C
 call = "MotionSceneEnd"
 
+[[hook]]  # the render loop (82188FB8) past the scene, before it draws the 2D the game queued
+at = 0x821891D8
+call = "MotionHudBegin"
+
 [[hook]]  # 821929C8 once the base pass is replayed; the renderer holds the clouds for the sky after it
 at = 0x82192B3C
 call = "SkyDrawn"

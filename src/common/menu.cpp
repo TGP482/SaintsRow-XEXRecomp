@@ -132,6 +132,7 @@ enum RowId {
     kAmbientOcclusion,
     kVolumetricClouds,
     kAntiAliasing,
+    kFrameGeneration,
     kSmaa,
     kAniso,
     kShadowFilter,
@@ -180,6 +181,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kAmbientOcclusion, "AMBIENT OCCLUSION"},
     {Kind::Value, kVolumetricClouds, "VOLUMETRIC CLOUDS"},
     {Kind::Value, kAntiAliasing, "ANTI ALIASING"},
+    {Kind::Value, kFrameGeneration, "FRAME GENERATION"},
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Value, kShadowFilter, "SHADOW FILTERING"},
@@ -456,6 +458,15 @@ void StepAntiAliasing(app::Settings& s, int step, char (&text)[64]) {
     else std::snprintf(text, sizeof(text), "FSR3%s", fsr::StatusNote(fsr::UpscalingStatus()));
 }
 
+// AMD FSR's frames generated between each two rendered
+void StepFrameGeneration(int step, char (&text)[64]) {
+    constexpr const char* kNames[] = {"OFF", "2X", "3X", "4X"};
+    uint32_t& frames = Get().frame_generation;
+    if (step) frames = uint32_t(StepIndex(int(std::min(frames, fsr::kMaxGenerated)), step, int(std::size(kNames))));
+    std::snprintf(text, sizeof(text), "%s%s", kNames[std::min(frames, fsr::kMaxGenerated)],
+                  frames ? fsr::StatusNote(fsr::GenerationStatus()) : "");
+}
+
 // with FSR, its range in fives and its modes' percentages, named
 constexpr uint32_t kFsrPercents[] = {33, 35, 40, 45, 50, 55, 59, 60, 65, 67, 70, 75, 80, 85, 90, 95, 100};
 
@@ -546,6 +557,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             break;
         case kAntiAliasing:
             StepAntiAliasing(s, step, text);
+            break;
+        case kFrameGeneration:
+            StepFrameGeneration(step, text);
             break;
         case kSmaa:
             Flip(Get().smaa, step);
@@ -698,6 +712,7 @@ void RestoreDefaults(int page) {
     Get().smaa = Settings{}.smaa;
     Get().taa = Settings{}.taa;
     Get().fsr = Settings{}.fsr;
+    Get().frame_generation = Settings{}.frame_generation;
     Get().ambient_occlusion = Settings{}.ambient_occlusion;
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
     Get().shadow_filter = Settings{}.shadow_filter;

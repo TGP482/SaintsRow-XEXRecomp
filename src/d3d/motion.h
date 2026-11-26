@@ -10,6 +10,7 @@
 namespace gpu {
 
 constexpr uint32_t kClearMotionBegin = 0x400;  // the camera in the MotionCameraAt slot its occlusion method names
+constexpr uint32_t kClearHudBegin = 0x800;  // the post effects done, frame generation keeps the frame
 constexpr uint32_t kClearSceneBegin = 0x1000;  // the camera's pass, for FSR
 constexpr uint32_t kClearSceneEnd = 0x2000;
 
@@ -83,4 +84,6 @@ namespace d3d {
 void SceneBegin(uint32_t dev);
 void MotionBegin(uint32_t dev, const gpu::MotionCamera& c);
 void SceneEnd(uint32_t dev);
+// on the render thread once the scene's post effects are done, before the 2D the game queued draws
+void HudBegin(uint32_t dev);
 }  // namespace d3d

@@ -1,6 +1,7 @@
 // Motion vectors for TAA and FSR. The scene (82193A20) starts before 821929C8's first draws; the base pass (82191328,
 // recorded into a command buffer on a job thread) hands over its camera as it starts; the scene ends before 82515DC0
-// resolves it, its distortion and particles drawn, or after 82515DC0 when that drew nothing.
+// resolves it, its distortion and particles drawn, or after 82515DC0 when that drew nothing. Frame generation keeps
+// the frame before the 2D the render loop draws after the scene.
 #include <cstdint>
 
 #include "common/settings.h"
@@ -38,4 +39,9 @@ void MotionSceneBegin(PPCContext& ctx, uint8_t*) {
 
 void MotionSceneEnd(PPCContext& ctx, uint8_t*) {
     if (sr::Motion()) d3d::SceneEnd(sr::ThreadDevice(ctx));
+}
+
+// the render loop (82188FB8) after the scene, before the 2D the game queued
+void MotionHudBegin(PPCContext& ctx, uint8_t*) {
+    if (sr::Get().frame_generation) d3d::HudBegin(sr::ThreadDevice(ctx));
 }

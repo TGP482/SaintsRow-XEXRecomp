@@ -6,6 +6,7 @@
 
 #include "common/menu.h"
 #include "common/settings.h"
+#include "gpu/latency.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -84,8 +85,10 @@ void StartMission(uint32_t hash) { g_queued = hash; }
 PPC_EXTERN_FUNC(GUEST_ORIG(Game_Frame));
 PPC_EXTERN_FUNC(GUEST_ORIG(Human_TakeDamage));
 
-// the main loop's frame; a queued mission waits out a pause and is dropped once another one runs
+// the main loop's frame, where anti latency starts it; a queued mission waits out a pause and is dropped once
+// another one runs
 PPC_FUNC(GUEST(Game_Frame)) {
+    gpu::latency::SimulationStart();
     if (g_queued && InPlay()) {
         uint32_t hash = g_queued.exchange(0);
         // a locked mission never starts (822157C8 progress bit 0x80)

@@ -1154,6 +1154,7 @@ void SceneBegin(uint32_t dev) {
     ClearNow(dev, gpu::kClearSceneBegin, none, 0, 0, nullptr);
 }
 void SceneEnd(uint32_t dev) { MarkScene(dev, gpu::kClearSceneEnd, {}); }
+void HudBegin(uint32_t dev) { MarkScene(dev, gpu::kClearHudBegin, {}); }
 
 // Shaders: the library makes its object, the host translates the container's microcode as created
 HLE_AFTER(D3DDevice_CreateVertexShader) { CreateShader(a[0], uint32_t(ctx.r[3]), true); }

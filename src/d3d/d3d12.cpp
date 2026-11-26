@@ -1,5 +1,6 @@
 #include "gpu/backend.h"
 #include "gpu/compiler.h"
+#include "gpu/latency.h"
 #include "gpu/ext.h"
 #include "gpu/shaders.h"
 #include "gpu/texturedumper.h"
@@ -29,6 +30,7 @@
 
 #include "app/app.h"
 #include "common/aspect.h"
+#include "common/menu.h"
 #include "common/settings.h"
 #include "d3d/cas_shader.h"
 #include "d3d/fsr.h"
@@ -121,6 +123,8 @@ constexpr uint32_t kMotionRtv = kShadowMaskRtv + 1;  // motion vectors as the dr
 constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
 constexpr float kNoMotion = 32768;  // the drawn motion's clear, and an unmatched draw's: the depth is reprojected there
 constexpr uint32_t kTaaRtv = kMotionRtv + 2;  // TAA's two histories, this frame's and the last
+constexpr uint32_t kHudlessRtv = kTaaRtv + 2;  // frame generation's two back buffers without the HUD
+constexpr uint32_t kMotionDepthRtv = kHudlessRtv + 2;  // frame generation's depth: a multisampled scene's sample 0
 constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr uint32_t kJitterPhases = 8;  // Halton 2 and 3, per output pixel a scene pixel covers
 constexpr uint64_t kSceneTarget = 1ull << 62;  // targets_ key bit of a target at the scene's scale, before FSR
@@ -1510,6 +1514,9 @@ float2 motion_ms(float4 pos : SV_Position) : SV_Target {
     int2 p = int2(pos.xy);
     return complete(pos, drawn_ms.Load(p, 0), depth_ms.Load(p, 0));
 }
+float depth_resolve(float4 pos : SV_Position) : SV_Target {
+    return depth_ms.Load(int2(pos.xy), 0);
+}
 )";
 
 // the scene's depth over a larger target, each pixel the scene pixel it covers; p0.xy the scene's size over its
@@ -1941,6 +1948,15 @@ private:
     bool EnsureUpscaled(uint32_t w, uint32_t h);
     void DrawStretched(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, DXGI_FORMAT fmt, Target& out);
     void CopyDepth(Target& from, Target& to);
+    // frame generation through FSR's swap chain, from the scene's depth and motion and the frame without the HUD
+    bool GenerationWanted() const { return sr::Get().frame_generation && fsr::FrameGeneration(); }
+    bool SceneInputs(Target& color, Target* depth, fsr::Frame& f);
+    void PrepareGeneration(const fsr::Frame& f);
+    void ConfigureGeneration(bool enabled, uint32_t render_w = 0, uint32_t render_h = 0);
+    void KeepHudless(const State& s);
+    bool EnsureHudless();
+    void DrawHudless(const xenos::TextureFetch& t);
+    void RecreateSwapChain();
     bool EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples);
     bool MotionWanted(const State& s, const ShaderInfo& ps) const;
     bool MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs, Variant*& ps);
@@ -1996,7 +2012,7 @@ private:
     ComPtr<IDXGIFactory4> factory_;
     ComPtr<ID3D12Device> dev_;
     ComPtr<ID3D12CommandQueue> queue_;
-    ComPtr<IDXGISwapChain3> swap_;
+    ComPtr<IDXGISwapChain4> swap_;
     ComPtr<ID3D12Resource> bb_[kFrames];
     ComPtr<ID3D12DescriptorHeap> view_heap_, sampler_heap_, rtv_heap_, dsv_heap_, ui_heap_;
     uint32_t view_inc_ = 0, sampler_inc_ = 0, rtv_inc_ = 0, dsv_inc_ = 0;
@@ -2079,8 +2095,10 @@ private:
         uint32_t width = 0;      // its title pixels, the width TAA jitters
         ComPtr<ID3D12Resource> drawn;  // at the scene's samples
         ComPtr<ID3D12Resource> done;
+        ComPtr<ID3D12Resource> depth;  // a multisampled scene's sample 0, for frame generation
         D3D12_RESOURCE_STATES drawn_state = D3D12_RESOURCE_STATE_COMMON;
         D3D12_RESOURCE_STATES done_state = D3D12_RESOURCE_STATE_COMMON;
+        D3D12_RESOURCE_STATES depth_state = D3D12_RESOURCE_STATE_COMMON;
         uint32_t w = 0;
         uint32_t h = 0;
         uint32_t samples = 1;
@@ -2113,7 +2131,24 @@ private:
         D3D12_RESOURCE_STATES out_state = D3D12_RESOURCE_STATE_COMMON;
         uint32_t w = 0;
         uint32_t h = 0;
+        uint64_t configured = ~0ull;  // the present frame generation was last set up for
     } upscale_;
+    // frame generation tells the HUD apart by the frame without it, in the back buffer's form
+    struct Hudless {
+        ComPtr<ID3D12Resource> frame;  // the front target as the post effects left it, before the HUD
+        D3D12_RESOURCE_STATES frame_state = D3D12_RESOURCE_STATE_COMMON;
+        DXGI_FORMAT frame_format = DXGI_FORMAT_UNKNOWN;
+        uint64_t kept = ~0ull;  // the frame it was kept for
+        // two: the swap chain may still generate from the last one while this frame draws the next
+        ComPtr<ID3D12Resource> out[2];
+        D3D12_RESOURCE_STATES out_state[2] = {};
+        uint32_t w = 0;
+        uint32_t h = 0;
+        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+        uint64_t used = ~0ull;  // the frame frame generation was handed it for
+    } hudless_;
+    bool generation_wanted_ = false;  // GenerationWanted when swap_ was made
+    bool generation_swap_ = false;    // swap_ is frame generation's
     float scene_scale_ = 1;
     uint32_t guest_w_ = 0, guest_h_ = 0;
     float scale_ = 1;
@@ -2275,6 +2310,7 @@ private:
 D3D12Backend::~D3D12Backend() {
     if (!dev_) return;
     Submit(true);
+    if (generation_swap_) fsr::DestroySwapChain(swap_.Get());
     fsr::Shutdown();
     ImGui_ImplDX12_Shutdown();
     if (event_) CloseHandle(event_);
@@ -2359,13 +2395,19 @@ bool D3D12Backend::CreateSwapChain() {
     sd.BufferCount = kFrames;
     sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     sd.Flags = tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+    IDXGISwapChain4* generated = nullptr;
+    generation_wanted_ = GenerationWanted();
+    generation_swap_ = generation_wanted_ && fsr::CreateSwapChain(factory_.Get(), queue_.Get(), hwnd, sd, &generated);
     ComPtr<IDXGISwapChain1> sc1;
-    if (FAILED(factory_->CreateSwapChainForHwnd(queue_.Get(), hwnd, &sd, nullptr, nullptr, &sc1))) {
+    if (generation_swap_) {
+        swap_.Attach(generated);
+    } else if (SUCCEEDED(factory_->CreateSwapChainForHwnd(queue_.Get(), hwnd, &sd, nullptr, nullptr, &sc1))) {
+        sc1.As(&swap_);
+    } else {
         LOGE("D3D12: no swap chain");
         return false;
     }
     factory_->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
-    sc1.As(&swap_);
     for (int i = 0; i < kFrames; i++) swap_->GetBuffer(i, IID_PPV_ARGS(&bb_[i]));
     return true;
 }
@@ -2393,7 +2435,7 @@ void D3D12Backend::CreateHeaps() {
         D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
         for (uint32_t i = 0; i < kSamplerCount; i++) dev_->CreateSampler(&fill, {cpu.ptr + SIZE_T(i) * sampler_inc_});
     }
-    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kTaaRtv + 2, false, rtv_heap_);
+    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kMotionDepthRtv + 1, false, rtv_heap_);
     dsv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kStencilDsv + 1, false, dsv_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kPsTextures + kFrames, false, copy_heap_);
@@ -2614,6 +2656,7 @@ void D3D12Backend::Rebind() {
 void D3D12Backend::Submit(bool wait) {
     L().cl->Close();
     ID3D12CommandList* lists[] = {L().cl.Get()};
+    latency::Executed();
     queue_->ExecuteCommandLists(1, lists);
     BuffersDecayed();
     queue_->Signal(fence_.Get(), ++fence_value_);
@@ -4311,6 +4354,7 @@ void D3D12Backend::DrawBatch(size_t count, const DrawSource& get) {
     L().cl->Close();
     lists[0] = L().cl.Get();
     for (size_t i = 0; i < lanes; i++) lists[i + 1] = lanes_[i + 1]->cl.Get();
+    latency::Executed();
     queue_->ExecuteCommandLists(UINT(lanes + 1), lists);
     BuffersDecayed();
     L().cl->Reset(CurrentFrame().alloc.Get(), nullptr);
@@ -4452,6 +4496,10 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
     }
     if (flags & kClearSceneBegin) {
         BeginScene();
+        return;
+    }
+    if (flags & kClearHudBegin) {
+        KeepHudless(s);
         return;
     }
     if (flags & kClearSceneEnd) {
@@ -5136,8 +5184,12 @@ void D3D12Backend::EndScene(const State& s) {
     uint32_t height = TargetHeight(s);
     Target* rt = ColorTarget(s, 0, height);
     Target* ds = DepthTarget(s, height);
+    fsr::Frame f;
+    // read before TAA's resolve, which sets the next reset
+    bool inputs = generation_swap_ && !upscale_.scene && rt && SceneInputs(*rt, ds, f);
     if (upscale_.scene && rt) Upscale(*rt, ds);
     else if (Taa() && motion_.completed && rt && MapKey(*rt) == motion_.rt_key) ResolveTemporal(*rt);
+    if (inputs) PrepareGeneration(f);
     upscale_.scene = false;
     jitter_[0] = 0;
     jitter_[1] = 0;
@@ -5173,25 +5225,15 @@ void D3D12Backend::Upscale(Target& scene, Target* depth) {
     Target* out_depth = depth ? EnsureTarget(depth->surface, true, depth->width, depth->height) : nullptr;
     if (!out) return;
     ApplySpanClear(*out);
-    bool inputs = motion_.completed && depth && MapKey(scene) == motion_.rt_key && scene.samples == 1;
+    fsr::Frame f;
+    bool inputs = scene.samples == 1 && SceneInputs(scene, depth, f);
     bool ok = false;
     if (inputs && EnsureUpscaled(out->w, out->h)) {
-        fsr::Frame f;
-        f.color = {scene.res.Get(), uint32_t(ReadFormat(scene)), scene.w, scene.h};
-        f.depth = {depth->res.Get(), uint32_t(DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS), depth->w, depth->h};
-        f.motion = {motion_.done.Get(), 0, motion_.w, motion_.h};
         f.output = {upscale_.out.Get(), 0, upscale_.w, upscale_.h};
-        f.camera = motion_camera_;
-        f.jitter[0] = jitter_[0];
-        f.jitter[1] = jitter_[1];
-        f.reset = taa_.reset;
-        f.index = presents_;
-        Transition(scene.res.Get(), scene.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-        Transition(depth->res.Get(), depth->state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-        Transition(motion_.done.Get(), motion_.done_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
         Transition(upscale_.out.Get(), upscale_.out_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         ok = fsr::Upscale(L().cl.Get(), f);
         Begin();  // FSR's passes left their heaps and root signature bound
+        if (ok) PrepareGeneration(f);
     }
     static int logged = -1;
     if (std::exchange(logged, int(ok)) != int(ok)) {
@@ -5205,6 +5247,176 @@ void D3D12Backend::Upscale(Target& scene, Target* depth) {
         DrawStretched(upscale_.out.Get(), upscale_.out_state, kUpscaledFormat, *out);
     }
     if (out_depth) CopyDepth(*depth, *out_depth);
+}
+
+// the scene's colour, depth and motion as FSR reads them, readable by shaders; false without this scene's motion
+bool D3D12Backend::SceneInputs(Target& color, Target* depth, fsr::Frame& f) {
+    if (!motion_.completed || !depth || MapKey(color) != motion_.rt_key) return false;
+    // a multisampled scene's depth as one sample, which CompleteMotion wrote
+    bool ms = motion_.samples > 1;
+    ID3D12Resource* depth_res = ms ? motion_.depth.Get() : depth->res.Get();
+    D3D12_RESOURCE_STATES& depth_state = ms ? motion_.depth_state : depth->state;
+    DXGI_FORMAT depth_format = ms ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+    f.color = {color.res.Get(), uint32_t(ReadFormat(color)), color.w, color.h};
+    f.depth = {depth_res, uint32_t(depth_format), depth->w, depth->h};
+    f.motion = {motion_.done.Get(), 0, motion_.w, motion_.h};
+    f.camera = motion_camera_;
+    f.jitter[0] = jitter_[0];
+    f.jitter[1] = jitter_[1];
+    f.reset = taa_.reset;
+    f.index = presents_;
+    Transition(color.res.Get(), color.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(depth_res, depth_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(motion_.done.Get(), motion_.done_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    return true;
+}
+
+// Frame generation
+
+// frames are generated from gameplay, never over the F10 panel
+void D3D12Backend::PrepareGeneration(const fsr::Frame& f) {
+    if (!generation_swap_) return;
+    ConfigureGeneration(!sr::MenuOpen(), f.color.w, f.color.h);
+    fsr::Prepare(L().cl.Get(), f);
+    Begin();  // FSR's passes left their heaps and root signature bound
+}
+
+// once a frame before its present through frame generation's swap chain
+void D3D12Backend::ConfigureGeneration(bool enabled, uint32_t render_w, uint32_t render_h) {
+    upscale_.configured = presents_;
+    fsr::Generation g;
+    g.swap = swap_.Get();
+    g.index = presents_;
+    g.enabled = enabled;
+    g.frames = sr::Get().frame_generation;
+    g.render_w = render_w;
+    g.render_h = render_h;
+    g.rect[2] = swap_w_;
+    g.rect[3] = swap_h_;
+    g.w = swap_w_;
+    g.h = swap_h_;
+    g.format = hdr_out_ ? kHdr10Format : kSwapFormat;
+    g.hdr = hdr_out_;
+    if (enabled && EnsureHudless()) {
+        g.hudless = hudless_.out[presents_ % 2].Get();
+        hudless_.used = presents_;
+    }
+    fsr::Configure(g);
+}
+
+// the full screen target as the post effects leave it, before the HUD draws over it
+void D3D12Backend::KeepHudless(const State& s) {
+    if (!generation_swap_) return;
+    Target* rt = ColorTarget(s, 0, TargetHeight(s));
+    if (!rt || rt->width != guest_w_) return;
+    D3D12_RESOURCE_DESC d = rt->res->GetDesc();
+    // a multisampled frame is resolved into one sample
+    bool resolve = d.SampleDesc.Count > 1;
+    d.SampleDesc = {1, 0};
+    d.Alignment = 0;
+    D3D12_RESOURCE_DESC have{};
+    if (hudless_.frame) have = hudless_.frame->GetDesc();
+    if (have.Width != d.Width || have.Height != d.Height || have.Format != d.Format) {
+        if (hudless_.frame) Release(std::move(hudless_.frame));
+        d.Flags = D3D12_RESOURCE_FLAG_NONE;
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+        hudless_.frame_state = D3D12_RESOURCE_STATE_COPY_DEST;
+        HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, hudless_.frame_state, nullptr,
+                                                   IID_PPV_ARGS(&hudless_.frame));
+        if (FAILED(hr)) {
+            LOGE("D3D12: no frame without the HUD");
+            return;
+        }
+    }
+    ApplySpanClear(*rt);
+    if (resolve) {
+        Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+        Transition(hudless_.frame.Get(), hudless_.frame_state, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+        L().cl->ResolveSubresource(hudless_.frame.Get(), 0, rt->res.Get(), 0, ReadFormat(*rt));
+    } else {
+        Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(hudless_.frame.Get(), hudless_.frame_state, D3D12_RESOURCE_STATE_COPY_DEST);
+        L().cl->CopyResource(hudless_.frame.Get(), rt->res.Get());
+    }
+    hudless_.frame_format = ReadFormat(*rt);
+    hudless_.kept = presents_;
+}
+
+// the back buffer's size and format, made again when they change
+bool D3D12Backend::EnsureHudless() {
+    DXGI_FORMAT format = hdr_out_ ? kHdr10Format : kSwapFormat;
+    if (hudless_.out[0] && hudless_.w == swap_w_ && hudless_.h == swap_h_ && hudless_.format == format) return true;
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC d = TextureDesc(format, swap_w_, swap_h_);
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    for (int i = 0; i < 2; i++) {
+        if (hudless_.out[i]) Release(std::move(hudless_.out[i]));
+        hudless_.out_state[i] = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, hudless_.out_state[i], nullptr,
+                                                   IID_PPV_ARGS(&hudless_.out[i]));
+        if (FAILED(hr)) {
+            LOGE("D3D12: no %ux%u back buffer without the HUD", swap_w_, swap_h_);
+            hudless_.w = 0;
+            return false;
+        }
+        dev_->CreateRenderTargetView(hudless_.out[i].Get(), nullptr, Rtv(kHudlessRtv + i));
+    }
+    hudless_.w = swap_w_;
+    hudless_.h = swap_h_;
+    hudless_.format = format;
+    return true;
+}
+
+// the frame kept before the HUD as the back buffer shows the front buffer, else the front buffer itself
+void D3D12Backend::DrawHudless(const xenos::TextureFetch& t) {
+    Begin();  // RenderUi left ImGui's heap and root signature bound
+    auto front = resolved_.find(ResolvedKey(t.base, 0));
+    bool kept = hudless_.kept == presents_ && front != resolved_.end();
+    uint32_t i = presents_ % 2;
+    D3D12_CPU_DESCRIPTOR_HANDLE out = Rtv(kHudlessRtv + i);
+    D3D12_CPU_DESCRIPTOR_HANDLE frame = out;
+    DXGI_FORMAT frame_format = kSwapFormat;
+    float black[4] = {0, 0, 0, 1};
+    Transition(hudless_.out[i].Get(), hudless_.out_state[i], D3D12_RESOURCE_STATE_RENDER_TARGET);
+    L().cl->ClearRenderTargetView(out, black, 0, nullptr);
+    if (hdr_out_ && EnsureOutTargets()) {
+        frame = Rtv(kOutRtv + kOutFrame);
+        frame_format = kOutFrameFormat;
+        Transition(out_[kOutFrame].Get(), out_state_[kOutFrame], D3D12_RESOURCE_STATE_RENDER_TARGET);
+        L().cl->ClearRenderTargetView(frame, black, 0, nullptr);
+    }
+    L().cl->OMSetRenderTargets(1, &frame, FALSE, nullptr);
+    if (kept) {
+        // the title's shaders wrote the target in rgba order, which the front buffer's resolve and fetch undo
+        const Resolved& r = front->second;
+        uint32_t w = uint32_t(std::ceil(r.width * r.scale));
+        uint32_t h = uint32_t(std::ceil(r.height * r.scale));
+        BlitToSwap(hudless_.frame.Get(), hudless_.frame_state, hudless_.frame_format, frame_format, frame,
+                   D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, w, h);
+    } else {
+        DrawFront(t, frame_format, frame);
+    }
+    if (frame.ptr != out.ptr) {
+        Transition(out_[kOutFrame].Get(), out_state_[kOutFrame], D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        ID3D12Resource* const src[3] = {out_[kOutFrame].Get(), nullptr, nullptr};
+        const DXGI_FORMAT fmt[3] = {kOutFrameFormat, kSwapFormat, kSwapFormat};
+        float p[8] = {paper_nits_, peak_nits_, 0, 0, 0, 0, 0, 0};
+        Pass(kHdrHlsl, "hdr10", kHdr10Format, out, swap_w_, swap_h_, src, fmt, p, -1);
+    }
+    Transition(hudless_.out[i].Get(), hudless_.out_state[i], D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+}
+
+// frame generation's swap chain made or dropped as the setting changes
+void D3D12Backend::RecreateSwapChain() {
+    Submit(true);
+    for (auto& b : bb_) b.Reset();
+    if (generation_swap_) fsr::DestroySwapChain(swap_.Get());
+    swap_.Reset();
+    if (!CreateSwapChain()) return;
+    // ResizeSwap makes the back buffers' views and colour space again
+    swap_w_ = 0;
+    hdr_want_ = false;
+    LOGR("FSR: frame generation's swap chain %s", generation_swap_ ? "in use" : "dropped");
 }
 
 bool D3D12Backend::EnsureUpscaled(uint32_t w, uint32_t h) {
@@ -5282,6 +5494,19 @@ bool D3D12Backend::EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples)
             return false;
         }
         dev_->CreateRenderTargetView(res[i]->Get(), nullptr, Rtv(kMotionRtv + i));
+    }
+    if (motion_.depth) Release(std::move(motion_.depth));
+    if (samples > 1) {
+        D3D12_RESOURCE_DESC dd = TextureDesc(DXGI_FORMAT_R32_FLOAT, w, h);
+        dd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        motion_.depth_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &dd, motion_.depth_state, nullptr,
+                                                   IID_PPV_ARGS(&motion_.depth));
+        if (FAILED(hr)) {
+            LOGE("D3D12: no %ux%u depth for frame generation", w, h);
+            return false;
+        }
+        dev_->CreateRenderTargetView(motion_.depth.Get(), nullptr, Rtv(kMotionDepthRtv));
     }
     motion_.w = w;
     motion_.h = h;
@@ -5374,7 +5599,9 @@ void D3D12Backend::TargetView(ID3D12Resource* res, DXGI_FORMAT fmt, uint32_t sam
 void D3D12Backend::CompleteMotion(Target& depth, const DrawConstants& d) {
     bool ms = motion_.samples > 1;
     ID3D12PipelineState* pso = EnsurePassPipeline(kMotionHlsl, ms ? "motion_ms" : "motion", kMotionFormat, -1);
-    if (!pso) return;
+    ID3D12PipelineState* resolve = nullptr;
+    if (ms) resolve = EnsurePassPipeline(kMotionHlsl, "depth_resolve", DXGI_FORMAT_R32_FLOAT, -1);
+    if (!pso || (ms && !resolve)) return;
     Transition(depth.res.Get(), depth.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     Transition(motion_.drawn.Get(), motion_.drawn_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     Transition(motion_.done.Get(), motion_.done_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -5403,6 +5630,13 @@ void D3D12Backend::CompleteMotion(Target& depth, const DrawConstants& d) {
     cl->SetGraphicsRootDescriptorTable(kRootPsViews, ViewGuest(views));
     cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cl->DrawInstanced(3, 1, 0, 0);
+    if (ms) {
+        Transition(motion_.depth.Get(), motion_.depth_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        D3D12_CPU_DESCRIPTOR_HANDLE dh = Rtv(kMotionDepthRtv);
+        cl->OMSetRenderTargets(1, &dh, FALSE, nullptr);
+        cl->SetPipelineState(resolve);
+        cl->DrawInstanced(3, 1, 0, 0);
+    }
     Unbind();
 }
 
@@ -6053,9 +6287,11 @@ void D3D12Backend::ShowFrame(const xenos::TextureFetch& t) {
     } else if (EnsureOutTargets()) {
         PresentHdr(t, rh);
     }
+    if (generation_swap_ && hudless_.used == presents_) DrawHudless(t);
     Transition(bb_[bi].Get(), bs, D3D12_RESOURCE_STATE_PRESENT);
     Submit(false);
     bool vsync = app::Get().vsync;
+    if (generation_swap_ && upscale_.configured != presents_) ConfigureGeneration(false);
     swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
 }
 
@@ -6069,8 +6305,11 @@ void D3D12Backend::Present(const uint32_t front[6]) {
         StartCapture();
     }
     UpdateHdrDisplay();
+    if (GenerationWanted() != generation_wanted_) RecreateSwapChain();
+    latency::Enable(generation_swap_);
     ResizeSwap();
     ShowFrame(t);
+    latency::Submitted(fence_.Get(), CurrentFrame().fence);
 
     for (const UploadChunk& c : LaneRing().list) g_perf.upload_bytes += c.used;
     presents_++;

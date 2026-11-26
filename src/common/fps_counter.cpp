@@ -1,11 +1,12 @@
-// FPS counter: "FPS: 60.0" averaged over half a second, in the menu font at the top left of every screen,
-// counted per game state frame and drawn once a frame after its popup screens
+// FPS counter: "FPS: 60.0", with frame generation "FPS: 60.0, FG 120.0", averaged over half a second, in the menu
+// font at the top left of every screen, counted per game state frame and drawn once a frame after its popup screens
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 
 #include "common/settings.h"
+#include "d3d/fsr.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -52,7 +53,8 @@ void DrawFps(PPCContext& ctx, double fps) {
     if (!g_block) g_block = mem::AllocSystem(kBlockText + (kMaxChars + 1) * 2);
     if (!g_block) return;
     char text[kMaxChars + 1];
-    std::snprintf(text, sizeof(text), "FPS: %.1f", fps);
+    if (uint32_t n = fsr::Generated()) std::snprintf(text, sizeof(text), "FPS: %.1f, FG %.1f", fps, fps * (n + 1));
+    else std::snprintf(text, sizeof(text), "FPS: %.1f", fps);
     uint32_t str = g_block + kBlockText;
     for (uint32_t i = 0; i < sizeof(text); i++) {
         W16(str + i * 2, uint8_t(text[i]));

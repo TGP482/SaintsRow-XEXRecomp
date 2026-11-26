@@ -14,6 +14,7 @@ struct Settings {
     bool smaa = false;
     bool taa = false;  // temporal anti aliasing in place of MSAA, sharpened by AMD CAS
     bool fsr = false;  // AMD FSR in place of MSAA, the render resolution its input
+    uint32_t frame_generation = 0;  // AMD FSR frames generated between each two rendered, 0 off to 3 (4X)
     uint32_t ambient_occlusion = 0;  // 0 off, 1 SSAO, 2 GTAO, 3 RTAO
     bool volumetric_clouds = false;  // cumulus over the sky, lit by the sun or the moon
     uint32_t shadow_filter = 0;  // the sun shadow map's edges, kFilterSharp as the game
@@ -38,7 +39,7 @@ enum : uint32_t { kFilterSharp, kFilterSoft, kFilterPcss };
 
 Settings& Get();
 // the scene's motion vectors are wanted
-inline bool Motion() { return Get().taa || Get().fsr; }
+inline bool Motion() { return Get().taa || Get().fsr || Get().frame_generation; }
 
 // the game window's display has Windows HDR on (d3d12.cpp); any thread
 bool HdrDisplay();

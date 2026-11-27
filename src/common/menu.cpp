@@ -56,6 +56,7 @@ const char* const kDumpFormatNames[] = {"PNG", "DDS"};
 const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
 const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO", "RTAO"};
 const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
+constexpr uint32_t kDistances[] = {1, 2, 4, 6, 8};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
 const char* LanguageName(uint32_t language) {
@@ -136,6 +137,7 @@ enum RowId {
     kSmaa,
     kAniso,
     kShadowFilter,
+    kDrawDistance,
     kSkipIntros,
     kPauseOnFocusLoss,
     kLanguage,
@@ -185,6 +187,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Value, kShadowFilter, "SHADOW FILTERING"},
+    {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
@@ -555,6 +558,11 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kShadowFilter:
             StepName(Get().shadow_filter, kShadowFilterNames, step, text);
             break;
+        case kDrawDistance: {
+            uint32_t v = kDistances[StepTable(kDistances, Get().draw_distance, step)];
+            std::snprintf(text, sizeof(text), v == 1 ? "GAME DEFAULT" : "%ux", v);
+            break;
+        }
         case kAntiAliasing:
             StepAntiAliasing(s, step, text);
             break;
@@ -716,6 +724,7 @@ void RestoreDefaults(int page) {
     Get().ambient_occlusion = Settings{}.ambient_occlusion;
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
     Get().shadow_filter = Settings{}.shadow_filter;
+    Get().draw_distance = Settings{}.draw_distance;
     s.fps_cap = def.fps_cap;
     Get().fps_counter = Settings{}.fps_counter;
     s.msaa = def.msaa;

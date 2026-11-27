@@ -277,6 +277,22 @@ call = "ShadowMaskDrawn"
 at = 0x82192998
 call = "ShadowMaskDrawn"
 
+[[hook]]  # 82129550 before a streamed chunk object's distance compare (src/game/draw_distance.cpp)
+at = 0x82129954
+call = "ObjectDrawDistance"
+regs = ["f2"]
+
+[[hook]]  # 82233E70, the render item LOD pick, once f0 holds the view depth
+at = 0x82233F14
+call = "ItemLodDepth"
+regs = ["f0"]
+
+[[hook]]  # 8251A260 loaded Tree_lod_scale (827AC480)
+at = 0x8251A32C
+call = "TreeLodScale"
+after = true
+regs = ["f13"]
+
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)
 [[switch]]
 at = 0x821E5298  # halfword copy tail, the table after the bctr; index 0 to 4 as the bctr at 821E5260

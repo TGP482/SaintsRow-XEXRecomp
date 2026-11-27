@@ -45,6 +45,7 @@ void LoadSettings(const void* table) {
     s.ambient_occlusion = std::min(t["ambient_occlusion"].value_or(s.ambient_occlusion), 3u);
     s.volumetric_clouds = t["volumetric_clouds"].value_or(s.volumetric_clouds);
     s.shadow_filter = std::min(t["shadow_filter"].value_or(s.shadow_filter), uint32_t(kFilterPcss));
+    s.draw_distance = std::clamp(t["draw_distance"].value_or(s.draw_distance), 1u, 8u);
     s.mouse_sensitivity_x = LoadSensitivity(t, "mouse_sensitivity_x", s.mouse_sensitivity_x);
     s.mouse_sensitivity_y = LoadSensitivity(t, "mouse_sensitivity_y", s.mouse_sensitivity_y);
     s.aim_sensitivity_x = LoadSensitivity(t, "aim_sensitivity_x", s.aim_sensitivity_x);
@@ -83,6 +84,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("ambient_occlusion", int64_t(s.ambient_occlusion));
     t.insert_or_assign("volumetric_clouds", s.volumetric_clouds);
     t.insert_or_assign("shadow_filter", int64_t(s.shadow_filter));
+    t.insert_or_assign("draw_distance", int64_t(s.draw_distance));
     t.insert_or_assign("mouse_sensitivity_x", Rounded(s.mouse_sensitivity_x));
     t.insert_or_assign("mouse_sensitivity_y", Rounded(s.mouse_sensitivity_y));
     t.insert_or_assign("aim_sensitivity_x", Rounded(s.aim_sensitivity_x));

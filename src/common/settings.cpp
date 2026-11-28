@@ -64,6 +64,8 @@ void LoadSettings(const void* table) {
     s.gyro.button_mode = std::min(t["gyro_button_mode"].value_or(s.gyro.button_mode), uint32_t(gyro::kToggle));
     s.gyro.recenter_button = std::min(t["gyro_recenter_button"].value_or(s.gyro.recenter_button), last_button);
     s.invincible = t["invincibility"].value_or(s.invincible);
+    s.infinite_ammo = t["infinite_ammo"].value_or(s.infinite_ammo);
+    s.loadout = t["loadout"].value_or(s.loadout);
     s.noclip = t["noclip"].value_or(s.noclip);
     keys::Load(table);
 }
@@ -102,6 +104,8 @@ void SaveSettings(void* table) {
     t.insert_or_assign("gyro_button_mode", int64_t(s.gyro.button_mode));
     t.insert_or_assign("gyro_recenter_button", int64_t(s.gyro.recenter_button));
     t.insert_or_assign("invincibility", s.invincible);
+    t.insert_or_assign("infinite_ammo", s.infinite_ammo);
+    t.insert_or_assign("loadout", s.loadout);
     t.insert_or_assign("noclip", s.noclip);
     keys::Save(table);
 }

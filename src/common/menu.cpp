@@ -164,6 +164,8 @@ enum RowId {
     kGyroRecenter,
     kGyroCalibrate,
     kInvincible,
+    kInfiniteAmmo,
+    kLoadout,
     kNoclip,
 };
 
@@ -253,6 +255,8 @@ const std::vector<Row>& DebugRows() {
     rows = {
         {Kind::Heading, -1, "CHEATS"},
         {Kind::Value, kInvincible, "INVINCIBILITY"},
+        {Kind::Value, kInfiniteAmmo, "INFINITE AMMO"},
+        {Kind::Value, kLoadout, "LOADOUT"},
         {Kind::Value, kNoclip, "NOCLIP"},
         {Kind::Bind, keys::kNoclip, keys::Label(keys::kNoclip)},
         {Kind::Heading, -1, "MISSIONS"},
@@ -658,6 +662,14 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().invincible, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().invincible));
             break;
+        case kInfiniteAmmo:
+            Flip(Get().infinite_ammo, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().infinite_ammo));
+            break;
+        case kLoadout:
+            Flip(Get().loadout, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().loadout));
+            break;
         case kNoclip:
             Flip(Get().noclip, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().noclip));
@@ -693,6 +705,8 @@ void RestoreDefaults(int page) {
     }
     if (page == kDebugPage) {
         Get().invincible = defaults.invincible;
+        Get().infinite_ammo = defaults.infinite_ammo;
+        Get().loadout = defaults.loadout;
         Get().noclip = defaults.noclip;
         Changed(false);
         return;

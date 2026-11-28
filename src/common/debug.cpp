@@ -1,5 +1,6 @@
 // The F10 DEBUG page. A story mission starts as the script's mission_start does, on the game's
 // next frame. Invincibility runs each hit on the player through the game's own invulnerable path.
+// Infinite ammo holds the script's ammo_infinite on, the loadout gives weapons as inv_item_add does.
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -28,7 +29,27 @@ constexpr uint32_t kInvulnerable = 0x1;
 constexpr uint32_t kHumanFlags2 = 0xD8;
 constexpr uint32_t kHurtByPlayer = 0x100000;
 
+// weapon info 0x4C and weapon type 0x208 apart, both +0 name
+constexpr uint32_t kWeaponInfoBytes = 0x4C;
+constexpr uint32_t kWeaponInfoMaxRounds = 0x3C;
+constexpr uint32_t kWeaponTypeBytes = 0x208;
+constexpr size_t kMaxWeaponName = 32;
+
+// inventory item: +8 weapon info, +0x10 weapon object, whose +0x14 holds its rounds
+constexpr uint32_t kItemInfo = 0x08;
+constexpr uint32_t kItemWeapon = 0x10;
+constexpr uint32_t kWeaponRounds = 0x14;
+
+// human +0x910 cash in cents, which cash_add (824C8B00) keeps within 2,000,000,000
+constexpr uint32_t kHumanCash = 0x910;
+constexpr uint32_t kMostCash = 2000000000;
+
+// one per inventory slot: melee, pistol, SMG, shotgun, rifle, launcher, thrown
+constexpr const char* kLoadout[] = {"nightstick", "desert_eagle_gold", "tec9b", "spas12b", "m16", "rpg_laser", "grenade"};
+
 std::atomic<uint32_t> g_queued{0};  // a mission's name hash, 0 for none
+std::atomic<bool> g_script_ammo{false};  // what the scripts last set ammo_infinite to
+uint32_t g_loadout_for = 0;  // the player the loadout went to, 0 to give it again
 
 std::string Utf8(uint32_t text) {
     std::string out;
@@ -57,6 +78,44 @@ std::string Upper(std::string s) {
 // in a game, not paused
 bool InPlay() { return R32(SYM_Player) && int32_t(R32(SYM_PauseDepth)) < 1; }
 
+uint32_t FindNamed(uint32_t table, uint32_t count, uint32_t stride, const char* name) {
+    for (uint32_t i = 0; table && i < count; i++) {
+        uint32_t entry = table + i * stride;
+        uint32_t text = R32(entry);
+        if (text && ReadCString(text, kMaxWeaponName) == name) return entry;
+    }
+    return 0;
+}
+
+// the player's path of inv_item_add (824CF900): the slot's other weapon goes, the rounds go on the weapon
+void GiveWeapon(PPCContext& ctx, uint32_t player, const char* name) {
+    uint32_t info = FindNamed(SYM_WeaponInfos, R32(SYM_WeaponInfoCount), kWeaponInfoBytes, name);
+    uint32_t type = FindNamed(R32(SYM_WeaponTypes), R32(SYM_WeaponTypeCount), kWeaponTypeBytes, name);
+    if (!info || !type) return;
+    uint32_t slot = uint32_t(CallGuest(ctx, SYM_Weapon_Slot, {type}));
+    uint32_t item = uint32_t(CallGuest(ctx, SYM_Inventory_InSlot, {player, slot}));
+    if (item && R32(item + kItemInfo) != info) {
+        CallGuest(ctx, SYM_Inventory_Remove, {player, item, 0});
+        item = 0;
+    }
+    if (!item) item = uint32_t(CallGuest(ctx, SYM_Inventory_Add, {player, info, 1}));
+    uint32_t weapon = item ? R32(item + kItemWeapon) : 0;
+    if (weapon) W32(weapon + kWeaponRounds, R32(info + kWeaponInfoMaxRounds));
+}
+
+// once per player in play, again each time LOADOUT is turned on
+void UpdateLoadout(PPCContext& ctx) {
+    uint32_t player = R32(SYM_Player);
+    if (!sr::Get().loadout || !player) {
+        g_loadout_for = 0;
+        return;
+    }
+    if (player == g_loadout_for || !InPlay()) return;
+    g_loadout_for = player;
+    W32(player + kHumanCash, kMostCash);
+    for (const char* name : kLoadout) GiveWeapon(ctx, player, name);
+}
+
 }  // namespace
 
 namespace sr {
@@ -84,11 +143,14 @@ void StartMission(uint32_t hash) { g_queued = hash; }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Game_Frame));
 PPC_EXTERN_FUNC(GUEST_ORIG(Human_TakeDamage));
+PPC_EXTERN_FUNC(GUEST_ORIG(Script_AmmoInfinite));
 
 // the main loop's frame, where anti latency starts it; a queued mission waits out a pause and is dropped once
 // another one runs
 PPC_FUNC(GUEST(Game_Frame)) {
     gpu::latency::SimulationStart();
+    W8(SYM_AmmoInfinite, sr::Get().infinite_ammo || g_script_ammo);
+    UpdateLoadout(ctx);
     if (g_queued && InPlay()) {
         uint32_t hash = g_queued.exchange(0);
         // a locked mission never starts (822157C8 progress bit 0x80)
@@ -114,4 +176,10 @@ PPC_FUNC(GUEST(Human_TakeDamage)) {
     GUEST_ORIG(Human_TakeDamage)(ctx, base);
     W32(human + kHumanFlags, flags);
     W32(human + kHumanFlags2, flags2);
+}
+
+// the script's own setting, kept for when INFINITE AMMO is off
+PPC_FUNC(GUEST(Script_AmmoInfinite)) {
+    GUEST_ORIG(Script_AmmoInfinite)(ctx, base);
+    g_script_ammo = R8(SYM_AmmoInfinite) != 0;
 }

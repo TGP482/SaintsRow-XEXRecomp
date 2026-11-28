@@ -123,6 +123,9 @@ Draw_SetColour                       = 0x8263E7D8  # (r, g, b, a) for the 2D dra
 Screen_Size                          = 0x8263D818  # the 2D target's {width, height}
 Screen_SafeX                         = 0x8263DEB8  # the side margin in pixels
 Screen_SafeY                         = 0x8263DFB0  # the top and bottom margin in pixels
+# loading screens hold while recorded pipelines compile (src/common/loading_shaders.cpp), with Text_Draw and Text_Measure
+Loading_Frame                        = 0x82282498  # game state 7's frame: its screen until LoadResult is set, then the fade out and the next state
+Screen_SafeBottom                    = 0x8263E028  # the last line above the bottom margin, where the GAME_LOADING label ends (821FF568)
 # the mouse in the game's menus (src/common/menu_mouse.cpp), with Text_Draw, Input_Held and Input_Confirm
 MenuItemText_return                  = 0x8228A728  # 82289F50 drew a list item's label
 Menu_Highlight                       = 0x8228B6E0  # (old item, new item) fades the highlight from one to the other
@@ -204,6 +207,7 @@ CameraPosition = 0x827D97A4  # float x, y, z, the camera Frame_Build copies (827
 CameraRows = 0x827D97C8  # float 3x3, its right, up and forward rows
 Objects = 0x830866D4  # object pointer per handle's low 16 bits, 0x10 apart, 0x1000 of them (8244A650)
 AnimPlayers = 0x8283E7D0  # 77 anim players 0x1F5C apart, by handle % 77 (826F0BC0)
+LoadResult = 0x827B0954  # s32, 0 while state 7 loads, then 1 for the game, -1 for the front end (82282498)
 LegalBitmap = 0x827D5EE0  # s32, the legal screen the startup draw (821FF2A0) fades over the first load, -1 for none
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
 PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)

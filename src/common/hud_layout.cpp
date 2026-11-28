@@ -5,7 +5,8 @@
 // centre (menus, the map, the main menu, loading screens). Fades and bars across the whole frame stay whole, but bars
 // over the menu background movie keep its shape; a whole image across it is narrowed. A tagged line's runs (a
 // coloured word) anchor by the line. Off the render frame the game records 2D as commands drawn later, so the fit
-// state goes into that list with them.
+// state goes into that list with them. The mission start, complete and failed screens are clamped: all of them
+// about the centre, black at the sides.
 #include "common/hud_layout.h"
 
 #include <algorithm>
@@ -32,12 +33,16 @@ constexpr uint32_t kMenuBackground = 1;  // MovieMode's menu loop
 constexpr uint32_t kScreenInfoSize = 0xB0;  // the render thread's screen info follows Screen
 constexpr uint32_t kScreenTextWidth = 0x24;  // the width Text_DrawTagged centres a line in (8251D54C)
 constexpr uint32_t kCentredX = 0x8000;  // Text_DrawTagged's x for a centred line
+constexpr uint32_t kScreenHeight = 4;  // Screen_Size returns {s32 width, s32 height}
+constexpr uint32_t kRenderState = 0x82839AA0;  // what every 2D draw passes
 
 // a Draw2D_Record clip rect whose left edge is kPinMagic carries Pinned instead: flags, line x, line y
 constexpr uint32_t kClipCommand = 1;
 constexpr uint32_t kPinMagic = 0x7F50494E;
 constexpr uint32_t kPinCentred = 1;
 constexpr uint32_t kPinLine = 2;
+constexpr uint32_t kPinHeld = 4;
+constexpr uint32_t kPinClamped = 8;
 constexpr uint32_t kReplaySkip = 2;  // Draw2D_ReplayClip's mode that reads a record and does nothing
 
 // the s32 offsets from the 2D centre a cluster is drawn at, as user_interface.xtbl's ClusterOffset for the mode gave
@@ -81,6 +86,8 @@ thread_local uint32_t g_measure = 0;  // Text_MeasureTagged's {width, height}
 // the fit state a 2D draw keeps from where it was recorded to where it is drawn
 struct Pinned {
     int centred = 0;  // our own 2D: fitted about the frame's centre, in play too
+    int held = 0;  // not fitted, to the frame's edges
+    int clamped = 0;  // inside a clamped screen's draw
     bool line = false;  // inside a tagged line: its runs anchor by the line's centre
     float line_x = 0.0f;
     float line_y = 0.0f;
@@ -158,6 +165,7 @@ Span DrawSpan() {
 // across the whole frame in play, or out of play as a fade (black) or a sliver of its texture stretched (bars, lines)
 // unless the menu background movie is showing
 bool StaysWhole(const Span& s) {
+    if (g_pin.clamped) return false;
     if (s.lo_x > 0.0f || s.hi_x < g_fit.width - 1.0f) return false;
     if (!g_fit.centred) return true;
     bool black = (R32(g_draw[0].vertices + kVertexColour) & 0xFFFFFF) == 0;
@@ -230,6 +238,7 @@ void SendPin(PPCContext& ctx) {
     double f1 = ctx.f[1];
     if (CallGuest(ctx, SYM_Draw2D_Recording, {}) & 0xFF) {
         uint32_t flags = (g_pin.centred ? kPinCentred : 0) | (g_pin.line ? kPinLine : 0);
+        flags |= (g_pin.held ? kPinHeld : 0) | (g_pin.clamped ? kPinClamped : 0);
         uint32_t x = std::bit_cast<uint32_t>(g_pin.line_x);
         uint32_t y = std::bit_cast<uint32_t>(g_pin.line_y);
         CallGuest(ctx, SYM_Draw2D_Record, {kClipCommand, kPinMagic, flags, x, y});
@@ -259,6 +268,33 @@ bool LatchLine(PPCContext& ctx) {
     g_pin.line_x = float(left) + float(width) * 0.5f;
     g_pin.line_y = float(y) + float(height) * 0.5f;
     return true;
+}
+
+// the sides a clamped screen leaves, black to the frame's edges
+void DrawSideBars(PPCContext& ctx) {
+    float k;
+    float width;
+    if (!FitShape(k, width) || k >= 1.0f) return;
+    uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
+    uint32_t height = R32(screen + kScreenHeight);
+    int bar = int(std::ceil(0.5f * (1.0f - k) * width));
+    uint32_t right = uint32_t(int(width) - bar);
+    CallGuest(ctx, SYM_Draw_SetColour, {0, 0, 0, 0xFF});
+    g_pin.held++;
+    SendPin(ctx);
+    CallGuest(ctx, SYM_Draw_Rect, {0, 0, uint32_t(bar), height, kRenderState});
+    CallGuest(ctx, SYM_Draw_Rect, {right, 0, uint32_t(bar), height, kRenderState});
+    g_pin.held--;
+    SendPin(ctx);
+}
+
+void DrawClamped(PPCContext& ctx, uint8_t* base, PPCFunc* draw) {
+    g_pin.clamped++;
+    SendPin(ctx);
+    draw(ctx, base);
+    g_pin.clamped--;
+    SendPin(ctx);
+    DrawSideBars(ctx);
 }
 
 }  // namespace
@@ -298,6 +334,9 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_Clip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayClip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayVertices));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawTagged));
+PPC_EXTERN_FUNC(GUEST_ORIG(MissionTitle_Draw));
+PPC_EXTERN_FUNC(GUEST_ORIG(MissionComplete_Draw));
+PPC_EXTERN_FUNC(GUEST_ORIG(MissionFailed_Draw));
 
 // the HUD layout loader (822DC7F0) reads every cluster's XOffset then YOffset from its mode's ClusterOffset node
 PPC_FUNC(GUEST(Xtbl_ReadInt)) {
@@ -324,8 +363,8 @@ PPC_FUNC(GUEST(Xtbl_ReadInt)) {
 // r3 the vertex count; drawn at once, the guest draws the batch before at the next Begin
 PPC_FUNC(GUEST(Draw2D_Begin)) {
     uint32_t count = uint32_t(ctx.r[3]);
-    if (!g_fit.on && !g_replaying) {
-        BeginFit(ctx, g_pin.centred || !sr::InPlay(), true);
+    if (!g_fit.on && !g_pin.held && !g_replaying) {
+        BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::InPlay(), true);
         g_own_fit = g_fit.on;
     }
     if (g_fit.on && !g_fit.recorded) PlaceDraw();
@@ -347,9 +386,9 @@ PPC_FUNC(GUEST(Draw2D_Clip)) {
     int32_t right = int32_t(ctx.r[5]);
     int32_t bottom = int32_t(ctx.r[6]);
     // a clip outside Hud_Draw is set between draws, so outside any fit
-    bool own = !g_fit.on && !g_replaying;
+    bool own = !g_fit.on && !g_pin.held && !g_replaying;
     if (own) {
-        BeginFit(ctx, g_pin.centred || !sr::InPlay(), true);
+        BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::InPlay(), true);
         own = g_fit.on;
         g_fit.on = false;
     }
@@ -372,6 +411,8 @@ PPC_FUNC(GUEST(Draw2D_ReplayClip)) {
     if (record && R32(record) == kPinMagic) {
         uint32_t flags = R32(record + 4);
         g_pin.centred = (flags & kPinCentred) ? 1 : 0;
+        g_pin.held = (flags & kPinHeld) ? 1 : 0;
+        g_pin.clamped = (flags & kPinClamped) ? 1 : 0;
         g_pin.line = (flags & kPinLine) != 0;
         g_pin.line_x = GF(record + 8);
         g_pin.line_y = GF(record + 12);
@@ -405,3 +446,9 @@ PPC_FUNC(GUEST(Text_DrawTagged)) {
     g_pin.line = false;
     SendPin(ctx);
 }
+
+PPC_FUNC(GUEST(MissionTitle_Draw)) { DrawClamped(ctx, base, GUEST_ORIG(MissionTitle_Draw)); }
+
+PPC_FUNC(GUEST(MissionComplete_Draw)) { DrawClamped(ctx, base, GUEST_ORIG(MissionComplete_Draw)); }
+
+PPC_FUNC(GUEST(MissionFailed_Draw)) { DrawClamped(ctx, base, GUEST_ORIG(MissionFailed_Draw)); }

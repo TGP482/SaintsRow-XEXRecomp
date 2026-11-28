@@ -1,8 +1,10 @@
 // The mouse in the game's menus: the item a moving cursor is over becomes the selection, the last move onto it a press
-// of up or down on the keyboard's pad so every menu updates as it would for a controller; a left click presses A.
+// of up or down on the keyboard's pad so every menu updates as it would for a controller; a left click presses A. A
+// click on a tab beside the current one pulls the trigger toward it.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -48,6 +50,8 @@ std::atomic<uint64_t> g_click_ms{0};
 std::atomic<uint32_t> g_hover{0};  // the label under the cursor
 std::atomic<uint64_t> g_hover_ms{0};
 std::atomic<uint32_t> g_target{0};  // the label the selection steps to
+std::atomic<int> g_tab_hover{0};  // the tab under the cursor: -1 left of the current one, 1 right
+std::atomic<uint64_t> g_tab_hover_ms{0};
 uint32_t g_measure = 0;  // Text_Measure's {width, height}
 float g_hover_top = 0;  // draw thread: the hovered label's rows
 float g_hover_bottom = 0;
@@ -56,6 +60,8 @@ int g_stepped_from = -1;
 uint16_t g_pressed = 0;
 uint64_t g_press_ms = 0;
 uint64_t g_release_ms = 0;
+int g_tab_pull = 0;  // pad thread: the trigger a tab click holds, -1 left
+uint64_t g_tab_pull_ms = 0;
 
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
@@ -143,6 +149,53 @@ void NoteItem(PPCContext& ctx) {
     ctx.f[1] = scale;
 }
 
+// a tab's label about to be drawn: (text, font), f1 and f2 its centre, f3 its scale; the current tab sits at the
+// screen's centre
+void NoteTab(PPCContext& ctx) {
+    if (sr::MenuOpen()) return;
+    if (!g_measure) g_measure = mem::AllocSystem(8);
+    if (!g_measure) return;
+    double cx = ctx.f[1];
+    double cy = ctx.f[2];
+    double scale = ctx.f[3];
+    CallGuest(ctx, SYM_Text_Measure, {g_measure, g_measure + 4, uint32_t(ctx.r[5]), 0xFFFFFFFFu, uint32_t(ctx.r[6])});
+    uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
+    ctx.f[1] = cx;
+    ctx.f[2] = cy;
+    ctx.f[3] = scale;
+    int screen_w = int32_t(R32(screen));
+    double half_w = int32_t(R32(g_measure)) * scale / 2;
+    double half_h = int32_t(R32(g_measure + 4)) * scale / 2;
+    float x = 0;
+    float y = 0;
+    bool on = CursorOnScreen(screen_w, int32_t(R32(screen + kScreenHeight)), x, y);
+    if (!on || std::abs(x - cx) >= half_w || std::abs(y - cy) >= half_h) return;
+    double centre = screen_w / 2.0;
+    bool left = cx + half_w < centre;
+    bool right = cx - half_w > centre;
+    if (!left && !right) return;
+    g_tab_hover = left ? -1 : 1;
+    g_tab_hover_ms = NowMs();
+}
+
+// a click on a tab beside the current one holds its trigger for kHoldMs
+bool PullTab(input::Pad& pad, uint64_t now) {
+    if (!g_tab_pull) {
+        if (!g_click_ms.load() || !g_tab_hover.load() || !Recent(g_tab_hover_ms)) return false;
+        g_click_ms = 0;
+        g_tab_pull = g_tab_hover;
+        g_tab_pull_ms = now;
+    }
+    if (now - g_tab_pull_ms >= kHoldMs) {
+        g_tab_pull = 0;
+        g_release_ms = now;
+        return false;
+    }
+    if (g_tab_pull < 0) pad.left_trigger = 255;
+    else pad.right_trigger = 255;
+    return true;
+}
+
 void DropTarget() {
     g_target = 0;
     g_stepped_from = -1;
@@ -197,6 +250,7 @@ void sr::NoteMenuMouse(uint32_t msg) {
 // then a release of kReleaseMs, so the menu sees each one
 void sr::MenuMousePad(input::Pad& pad) {
     uint64_t now = NowMs();
+    if (PullTab(pad, now)) return;
     if (g_pressed) {
         uint32_t list = R32(SYM_MenuList);
         bool moved = list && R16(list + kListSelected) != g_stepped_from;
@@ -215,9 +269,15 @@ void sr::MenuMousePad(input::Pad& pad) {
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_Draw));
+PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawCentred));
 
 PPC_FUNC(GUEST(Text_Draw)) {
     if (uint32_t(ctx.lr) == SYM_MenuItemText_return) NoteItem(ctx);
     if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
     GUEST_ORIG(Text_Draw)(ctx, base);
+}
+
+PPC_FUNC(GUEST(Text_DrawCentred)) {
+    if (uint32_t(ctx.lr) == SYM_TabLabel_return) NoteTab(ctx);
+    GUEST_ORIG(Text_DrawCentred)(ctx, base);
 }

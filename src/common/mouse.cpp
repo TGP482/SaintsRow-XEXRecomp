@@ -38,6 +38,7 @@ constexpr uint32_t kVehicleControls = 4;
 constexpr UINT_PTR kCursorTimer = 0x53524D53;  // "SRMS", no other timer on the window
 constexpr UINT kCursorPollMs = 16;
 constexpr uint64_t kPlayTimeoutMs = 250;  // the camera stops running in menus and on loading screens
+constexpr uint32_t kPlayTimeoutFrames = 4;  // and that many game frames ran, so a stutter keeps the state it had
 constexpr double kRadiansPerCount = 0.05 * std::numbers::pi / 180.0;  // at sensitivity 1
 // Customize_Zoom keeps CustomizeDistance within these parts of the item's distance, never under kNearestDistance
 constexpr float kNearestDistance = 0.3f;
@@ -45,9 +46,32 @@ constexpr double kNearestOfItem = 0.5;
 constexpr double kFarthestOfItem = 1.5;
 constexpr double kZoomPerCount = 0.002;  // of the item's distance, at sensitivity 1
 
-std::atomic<uint64_t> g_play_ms{0};
-std::atomic<uint64_t> g_menu_ms{0};
-std::atomic<uint64_t> g_customize_ms{0};
+uint64_t NowMs() {
+    auto since = std::chrono::steady_clock::now().time_since_epoch();
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
+}
+
+// when the game last ran something, by the clock and by its frame count
+struct Seen {
+    std::atomic<uint64_t> ms{0};
+    std::atomic<uint32_t> frame{0};
+
+    void Note() {
+        frame.store(kernel::R32(SYM_FrameCount), std::memory_order_relaxed);
+        ms.store(NowMs(), std::memory_order_relaxed);
+    }
+
+    bool Recent() const {
+        uint64_t at = ms.load(std::memory_order_relaxed);
+        if (!at) return false;
+        uint32_t frames = kernel::R32(SYM_FrameCount) - frame.load(std::memory_order_relaxed);
+        return NowMs() - at < kPlayTimeoutMs || frames < kPlayTimeoutFrames;
+    }
+};
+
+Seen g_play;
+Seen g_menu;
+Seen g_customize;
 std::atomic<bool> g_in_vehicle{false};
 std::atomic<int64_t> g_dx{0};
 std::atomic<int64_t> g_dy{0};
@@ -57,11 +81,6 @@ std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
 sr::GyroLook g_gyro;  // guest thread, taken by Camera_Yaw for Camera_Pitch after it
 bool g_captured = false;  // window thread
 std::atomic<bool> g_turning{false};  // a right drag turns a customize view's player
-
-uint64_t NowMs() {
-    auto since = std::chrono::steady_clock::now().time_since_epoch();
-    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
-}
 
 HWND Hwnd() { return static_cast<HWND>(app::Window()); }
 
@@ -153,14 +172,12 @@ namespace sr {
 
 bool InPlay() {
     bool paused = int32_t(kernel::R32(SYM_PauseDepth)) > 0;
-    uint64_t now = NowMs();
-    bool menu = now - g_menu_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs;
-    return !paused && !menu && now - g_play_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs;
+    return !paused && !g_menu.Recent() && g_play.Recent();
 }
 
-void NoteMenuShown() { g_menu_ms.store(NowMs(), std::memory_order_relaxed); }
+void NoteMenuShown() { g_menu.Note(); }
 
-bool CustomizeShown() { return NowMs() - g_customize_ms.load(std::memory_order_relaxed) < kPlayTimeoutMs; }
+bool CustomizeShown() { return g_customize.Recent(); }
 
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 
@@ -220,7 +237,7 @@ PPC_FUNC(GUEST(PlayerControls_Update)) {
 
 // the frame's yaw turns on by the mouse's, the camera keeps it as its own
 PPC_FUNC(GUEST(Camera_Yaw)) {
-    g_play_ms.store(NowMs(), std::memory_order_relaxed);
+    g_play.Note();
     GUEST_ORIG(Camera_Yaw)(ctx, base);
     g_gyro = sr::TakeGyroLook();
     ctx.f[1] += TakeYaw() + g_gyro.yaw;
@@ -270,7 +287,7 @@ void UpdateZoom(double item) {
 
 PPC_FUNC(GUEST(Customize_Zoom)) {
     double item = ctx.f[1];
-    g_customize_ms.store(NowMs(), std::memory_order_relaxed);
+    g_customize.Note();
     GUEST_ORIG(Customize_Zoom)(ctx, base);
     UpdateTurn(ctx);
     UpdateZoom(item);

@@ -8,8 +8,8 @@ struct Pad;
 
 namespace sr {
 
-// the follow camera ran in the last 250 ms, the game is not paused and no menu list polled, else a menu, a loading
-// screen or a film has the screen; any thread
+// the follow camera ran in the last 250 ms or 4 game frames, the game is not paused and no menu list polled, else a
+// menu, a loading screen or a film has the screen; any thread
 bool InPlay();
 // a menu's list or tabs polled their actions, as in the character creator, which runs over the world unpaused
 void NoteMenuShown();
@@ -17,7 +17,8 @@ void NoteMenuShown();
 bool OnFoot();
 // the follow camera is zoomed in to aim; any thread
 bool Zoomed();
-// the character creator or a shop showed its turnable view of the player in the last 250 ms; any thread
+// the character creator or a shop showed its turnable view of the player in the last 250 ms or 4 game frames; any
+// thread
 bool CustomizeShown();
 // wheel notches since the last take, up positive; any thread
 int TakeWheel();

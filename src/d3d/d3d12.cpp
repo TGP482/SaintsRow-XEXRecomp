@@ -4082,8 +4082,9 @@ void D3D12Backend::FillDrawConstants(const State& s, const Bound& b, DrawConstan
     c.alpha_ref = s.RegF(kRbAlphaRef);
     c.vpos_scale = 1 / b.scale;
     c.vtx_fmt = Bits(vte, 8, 3);
-    // TAA's jitter over the scene's draws
-    if (motion_.open && b.w == motion_.width) {
+    // TAA's jitter over the scene's draws; a draw without depth copies or filters the screen and stays put
+    bool screen = b.rt && !b.ds;
+    if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
         c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
     }

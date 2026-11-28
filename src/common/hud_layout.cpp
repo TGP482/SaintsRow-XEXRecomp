@@ -2,10 +2,10 @@
 // that, or widened by as much as it is narrower, about the frame side its nearest cluster sits against, so every part
 // keeps its shape and its offset from the screen edge. Clusters are the layout's groups, placed from the 2D centre.
 // Every other 2D draw to the screen fits itself: in play as the HUD does (the cash, messages), else about the frame's
-// centre (menus, the map, the main menu, loading screens). Fades and bars across the whole frame stay whole; a whole
-// image across it (loading screens, splashes) is narrowed with the rest. A tagged line's runs (a coloured word)
-// anchor by the line. Off the render frame the game records 2D as commands drawn later, so the fit state goes into
-// that list with them.
+// centre (menus, the map, the main menu, loading screens). Fades and bars across the whole frame stay whole, but bars
+// over the menu background movie keep its shape; a whole image across it is narrowed. A tagged line's runs (a
+// coloured word) anchor by the line. Off the render frame the game records 2D as commands drawn later, so the fit
+// state goes into that list with them.
 #include "common/hud_layout.h"
 
 #include <algorithm>
@@ -28,6 +28,7 @@ constexpr uint32_t kVertexStride = 0x1C;  // x, y, z, w, colour, u, v
 constexpr uint32_t kVertexColour = 0x10;  // ARGB
 constexpr uint32_t kVertexU = 0x14;
 constexpr float kSliver = 0.25f;  // of a texture's width: a bar or line stretched across the frame, not an image
+constexpr uint32_t kMenuBackground = 1;  // MovieMode's menu loop
 constexpr uint32_t kScreenInfoSize = 0xB0;  // the render thread's screen info follows Screen
 constexpr uint32_t kScreenTextWidth = 0x24;  // the width Text_DrawTagged centres a line in (8251D54C)
 constexpr uint32_t kCentredX = 0x8000;  // Text_DrawTagged's x for a centred line
@@ -155,11 +156,13 @@ Span DrawSpan() {
 }
 
 // across the whole frame in play, or out of play as a fade (black) or a sliver of its texture stretched (bars, lines)
+// unless the menu background movie is showing
 bool StaysWhole(const Span& s) {
     if (s.lo_x > 0.0f || s.hi_x < g_fit.width - 1.0f) return false;
     if (!g_fit.centred) return true;
     bool black = (R32(g_draw[0].vertices + kVertexColour) & 0xFFFFFF) == 0;
-    return black || s.hi_u - s.lo_u < kSliver;
+    bool menu_movie = R32(SYM_MovieHandle) && R32(SYM_MovieMode) == kMenuBackground;
+    return black || (!menu_movie && s.hi_u - s.lo_u < kSliver);
 }
 
 void PlaceDraw() {

@@ -89,8 +89,13 @@ int IndexOf(uint32_t list, uint32_t text) {
     return -1;
 }
 
+// the character creator and shops run over the world unpaused and keep their own index beside the list's (8231C7B0),
+// so only presses may move theirs
+bool CanJump() { return !R32(SYM_Player) || int32_t(R32(SYM_PauseDepth)) > 0; }
+
 // the selection jumps to the target's neighbour, so the one press left makes the menu's own move onto it
 void JumpNextTo(PPCContext& ctx, uint32_t text) {
+    if (!CanJump()) return;
     uint32_t list = R32(SYM_MenuList);
     int index = list ? IndexOf(list, text) : -1;
     int selected = list ? R16(list + kListSelected) : -1;
@@ -102,6 +107,8 @@ void JumpNextTo(PPCContext& ctx, uint32_t text) {
 
 // an item's label about to be drawn: (x, y, text, unused, font) and f1 its scale
 void NoteItem(PPCContext& ctx) {
+    // a list on screen is a menu, also where the screen polls no list actions
+    sr::NoteMenuShown();
     if (sr::InPlay() || sr::MenuOpen()) return;
     if (!g_measure) g_measure = mem::AllocSystem(8);
     if (!g_measure) return;

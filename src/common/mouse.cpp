@@ -101,11 +101,18 @@ POINT Centre() {
     return centre;
 }
 
+// the menus' cursor, else the arrow: the window's class has none, so nothing else shows it again after a capture
+HCURSOR Pointer() {
+    HCURSOR menu = static_cast<HCURSOR>(sr::MenuCursor());
+    return menu ? menu : LoadCursorW(nullptr, IDC_ARROW);
+}
+
 void Release() {
     g_turning = false;
     if (!g_captured) return;
     g_captured = false;
     ClipCursor(nullptr);
+    SetCursor(Pointer());
     g_dx = 0;
     g_dy = 0;
 }
@@ -211,9 +218,7 @@ bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
             return false;
         case WM_SETCURSOR: {
             if (LOWORD(lp) != HTCLIENT || sr::MenuOpen()) return false;
-            HCURSOR menu = g_captured ? nullptr : static_cast<HCURSOR>(sr::MenuCursor());
-            if (!g_captured && !menu) return false;
-            SetCursor(menu);
+            SetCursor(g_captured ? nullptr : Pointer());
             *result = TRUE;
             return true;
         }

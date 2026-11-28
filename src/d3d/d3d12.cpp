@@ -935,6 +935,8 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 float3 View(float2 px) {
     int2 p = clamp(int2(px), int2(vp.xy), int2(vp.xy + vp.zw) - 1);
     float z = zp.x / (Raw(p) - zp.y);
+    // infinite far plane: cleared depth would be inf, which turns the blur NaN
+    if (abs(z) > 1e6) z = 1e6;
     float2 n = (p + 0.5) * ndc.xy + ndc.zw;
     return float3((n - proj.zw) * proj.xy * z, z);
 }

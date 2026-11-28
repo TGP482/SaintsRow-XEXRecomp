@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "common/hud_layout.h"
 #include "common/settings.h"
 #include "d3d/fsr.h"
 #include "kernel/memory.h"
@@ -90,5 +91,7 @@ PPC_FUNC(GUEST(Screens_Draw)) {
     GUEST_ORIG(Screens_Draw)(ctx, base);
     if (!sr::Get().fps_counter || g_drawn == g_frame) return;
     g_drawn = g_frame;
+    sr::HoldFit(true);
     DrawFps(ctx, g_fps);
+    sr::HoldFit(false);
 }

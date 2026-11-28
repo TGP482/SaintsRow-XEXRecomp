@@ -2,6 +2,7 @@
 // into attract mode fades in at the same place
 #include <algorithm>
 
+#include "common/hud_layout.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -51,5 +52,7 @@ PPC_FUNC(GUEST(MainMenu_Draw)) {
     ctx.f[1] = scale;
     uint32_t x = uint32_t(margin_x);
     uint32_t y = uint32_t(height - margin_y - text_h);
+    sr::HoldFit(true);
     CallGuest(ctx, SYM_Text_Draw, {x, y, text, 0, font, kRenderState});
+    sr::HoldFit(false);
 }

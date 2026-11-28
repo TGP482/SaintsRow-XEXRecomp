@@ -17,6 +17,7 @@
 
 #include "app/app.h"
 #include "common/aspect.h"
+#include "common/hud_layout.h"
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/mouse.h"
@@ -78,7 +79,7 @@ bool CursorOnScreen(int screen_w, int screen_h, float& x, float& y) {
     if (!hwnd || GetForegroundWindow() != hwnd || !GetCursorPos(&p) || !ScreenToClient(hwnd, &p)) return false;
     if (!GetClientRect(hwnd, &r) || r.right <= 0 || r.bottom <= 0) return false;
     sr::Box frame = sr::FrameBox(float(r.right), float(r.bottom));
-    x = (p.x - frame.x) * screen_w / frame.w;
+    x = sr::UnfitMenuX((p.x - frame.x) * screen_w / frame.w);
     y = (p.y - frame.y) * screen_h / frame.h;
     return true;
 }

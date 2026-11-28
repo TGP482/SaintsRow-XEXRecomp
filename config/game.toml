@@ -317,6 +317,11 @@ call = "ShadowMaskDrawn"
 at = 0x82192998
 call = "ShadowMaskDrawn"
 
+[[hook]]  # Movie_Draw (82107768) before DrawVerticesUP, r6 the quad (src/common/aspect.cpp)
+at = 0x82107A14
+call = "MovieQuad"
+regs = ["r6"]
+
 [[hook]]  # 82129550 before a streamed chunk object's distance compare (src/game/draw_distance.cpp)
 at = 0x82129954
 call = "ObjectDrawDistance"

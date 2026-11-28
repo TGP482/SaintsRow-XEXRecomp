@@ -1,5 +1,6 @@
 // The frame is shown at the output's shape. The game's view projects at that shape, so its stretch over the window
 // shows the world true; its vertical angle comes from the screen info's pixel aspect, set before each view is made.
+// The menus' background movie keeps its shape inside the frame.
 #include "common/aspect.h"
 
 #include <algorithm>
@@ -19,6 +20,14 @@ constexpr uint32_t kScreenPixelAspect = 0x10;
 constexpr uint32_t kScreenSize = 0xB0;
 constexpr uint32_t kCopyStride = 0xC0;
 constexpr uint32_t kCopies = 6;
+
+// the quad Movie_Draw (82107768) passes DrawVerticesUP: 4 vertices of x, y, z, u, v; 0 top left, 1 top right,
+// 2 bottom left
+constexpr uint32_t kQuadVertices = 4;
+constexpr uint32_t kQuadStride = 0x14;
+constexpr uint32_t kQuadX = 0x00;
+constexpr uint32_t kQuadY = 0x04;
+constexpr uint32_t kMenuBackground = 1;  // MovieMode's menu loop
 
 void UpdatePixelAspect(uint32_t screen, float aspect) {
     uint32_t w = R32(screen + kScreenWidth);
@@ -56,4 +65,20 @@ PPC_FUNC(GUEST(View_Setup)) {
     UpdatePixelAspect(SYM_Screen + kScreenSize, aspect);
     for (uint32_t i = 0; i < kCopies; i++) UpdatePixelAspect(SYM_ScreenCopies + i * kCopyStride, aspect);
     GUEST_ORIG(View_Setup)(ctx, base);
+}
+
+// r6 the movie's quad, before it is drawn: the menu loop narrows to undo the frame's stretch (shortens on a narrower
+// frame), about its centre
+void MovieQuad(PPCContext& ctx, uint8_t*) {
+    if (R32(SYM_MovieMode) != kMenuBackground) return;
+    float k = sr::GameAspect() / sr::DisplayAspect();
+    uint32_t quad = uint32_t(ctx.r[6]);
+    uint32_t field = k < 1.0f ? kQuadX : kQuadY;
+    uint32_t far_corner = k < 1.0f ? 1 : 2;
+    float scale = k < 1.0f ? k : 1.0f / k;
+    float centre = (GF(quad + field) + GF(quad + far_corner * kQuadStride + field)) * 0.5f;
+    for (uint32_t i = 0; i < kQuadVertices; i++) {
+        uint32_t at = quad + i * kQuadStride + field;
+        W32(at, std::bit_cast<uint32_t>(centre + (GF(at) - centre) * scale));
+    }
 }

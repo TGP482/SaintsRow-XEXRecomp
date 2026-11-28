@@ -91,7 +91,7 @@ PPC_FUNC(GUEST(Screens_Draw)) {
     GUEST_ORIG(Screens_Draw)(ctx, base);
     if (!sr::Get().fps_counter || g_drawn == g_frame) return;
     g_drawn = g_frame;
-    sr::HoldFit(true);
+    sr::HoldFit(ctx, true);
     DrawFps(ctx, g_fps);
-    sr::HoldFit(false);
+    sr::HoldFit(ctx, false);
 }

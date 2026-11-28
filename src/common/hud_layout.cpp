@@ -3,7 +3,9 @@
 // keeps its shape and its offset from the screen edge. Clusters are the layout's groups, placed from the 2D centre.
 // Every other 2D draw to the screen fits itself: in play as the HUD does (the cash, messages), else about the frame's
 // centre (menus, the map, the main menu, loading screens). Fades and bars across the whole frame stay whole; a whole
-// image across it (loading screens, splashes) is narrowed with the rest.
+// image across it (loading screens, splashes) is narrowed with the rest. A tagged line's runs (a coloured word)
+// anchor by the line. Off the render frame the game records 2D as commands drawn later, so the fit state goes into
+// that list with them.
 #include "common/hud_layout.h"
 
 #include <algorithm>
@@ -15,6 +17,7 @@
 
 #include "common/aspect.h"
 #include "common/mouse.h"
+#include "kernel/memory.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -26,6 +29,15 @@ constexpr uint32_t kVertexColour = 0x10;  // ARGB
 constexpr uint32_t kVertexU = 0x14;
 constexpr float kSliver = 0.25f;  // of a texture's width: a bar or line stretched across the frame, not an image
 constexpr uint32_t kScreenInfoSize = 0xB0;  // the render thread's screen info follows Screen
+constexpr uint32_t kScreenTextWidth = 0x24;  // the width Text_DrawTagged centres a line in (8251D54C)
+constexpr uint32_t kCentredX = 0x8000;  // Text_DrawTagged's x for a centred line
+
+// a Draw2D_Record clip rect whose left edge is kPinMagic carries Pinned instead: flags, line x, line y
+constexpr uint32_t kClipCommand = 1;
+constexpr uint32_t kPinMagic = 0x7F50494E;
+constexpr uint32_t kPinHeld = 1;
+constexpr uint32_t kPinLine = 2;
+constexpr uint32_t kReplaySkip = 2;  // Draw2D_ReplayClip's mode that reads a record and does nothing
 
 // the s32 offsets from the 2D centre a cluster is drawn at, as user_interface.xtbl's ClusterOffset for the mode gave
 struct Cluster {
@@ -62,8 +74,17 @@ thread_local size_t g_placed = 0;
 thread_local float g_anchor = -1.0f;
 thread_local float g_k = 1.0f;  // the fit's, 1 for a draw across the whole frame
 thread_local bool g_own_fit = false;  // a fit begun by a 2D draw outside Hud_Draw, ended with it
-thread_local int g_held = 0;
 thread_local int g_replaying = 0;  // recorded 2D going to the device, placed when it was recorded
+thread_local uint32_t g_measure = 0;  // Text_MeasureTagged's {width, height}
+
+// the fit state a 2D draw keeps from where it was recorded to where it is drawn
+struct Pinned {
+    int held = 0;
+    bool line = false;  // inside a tagged line: its runs anchor by the line's centre
+    float line_x = 0.0f;
+    float line_y = 0.0f;
+};
+thread_local Pinned g_pin;
 
 // the 2D centre's shape over the frame's: k narrows x about the centre of a 2D width; false at the game's own shape
 bool FitShape(float& k, float& width) {
@@ -145,7 +166,9 @@ void PlaceDraw() {
     if (g_placed == g_draw.size()) return;
     if (g_anchor < 0.0f) {
         Span s = DrawSpan();
-        g_anchor = AnchorNear((s.lo_x + s.hi_x) * 0.5f, (s.lo_y + s.hi_y) * 0.5f);
+        float x = g_pin.line ? g_pin.line_x : (s.lo_x + s.hi_x) * 0.5f;
+        float y = g_pin.line ? g_pin.line_y : (s.lo_y + s.hi_y) * 0.5f;
+        g_anchor = AnchorNear(x, y);
         bool whole = StaysWhole(s);
         g_k = whole ? 1.0f : g_fit.k;
     }
@@ -199,6 +222,42 @@ void BeginFit(PPCContext& ctx, bool centred, bool own) {
     g_fit.on = true;
 }
 
+// recorded 2D carries the state as a command before it
+void SendPin(PPCContext& ctx) {
+    double f1 = ctx.f[1];
+    if (CallGuest(ctx, SYM_Draw2D_Recording, {}) & 0xFF) {
+        uint32_t flags = (g_pin.held ? kPinHeld : 0) | (g_pin.line ? kPinLine : 0);
+        uint32_t x = std::bit_cast<uint32_t>(g_pin.line_x);
+        uint32_t y = std::bit_cast<uint32_t>(g_pin.line_y);
+        CallGuest(ctx, SYM_Draw2D_Record, {kClipCommand, kPinMagic, flags, x, y});
+    }
+    ctx.f[1] = f1;
+}
+
+// Text_DrawTagged's line centre, measured as it lays the line out
+bool LatchLine(PPCContext& ctx) {
+    if (!g_measure) g_measure = mem::AllocSystem(8);
+    if (!g_measure) return false;
+    uint32_t x = uint32_t(ctx.r[3]);
+    int32_t y = int32_t(ctx.r[4]);
+    double scale = ctx.f[1];
+    uint32_t text = uint32_t(ctx.r[5]);
+    uint32_t wrap = uint32_t(ctx.r[6]);
+    uint32_t font = uint32_t(ctx.r[8]);
+    CallGuest(ctx, SYM_Text_MeasureTagged, {g_measure, g_measure + 4, text, wrap, 0, font});
+    int32_t width = int32_t(R32(g_measure));
+    int32_t height = int32_t(R32(g_measure + 4));
+    int32_t left = int32_t(x);
+    if (x == kCentredX) {
+        uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
+        left = (int32_t(R32(screen + kScreenTextWidth)) - width) / 2;
+    }
+    ctx.f[1] = scale;
+    g_pin.line_x = float(left) + float(width) * 0.5f;
+    g_pin.line_y = float(y) + float(height) * 0.5f;
+    return true;
+}
+
 }  // namespace
 
 namespace sr {
@@ -214,7 +273,10 @@ void EndHudFit() {
     g_fit.on = false;
 }
 
-void HoldFit(bool held) { g_held += held ? 1 : -1; }
+void HoldFit(PPCContext& ctx, bool held) {
+    g_pin.held += held ? 1 : -1;
+    SendPin(ctx);
+}
 
 float UnfitMenuX(float x) {
     float k;
@@ -232,6 +294,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_End));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_Clip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayClip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayVertices));
+PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawTagged));
 
 // the HUD layout loader (822DC7F0) reads every cluster's XOffset then YOffset from its mode's ClusterOffset node
 PPC_FUNC(GUEST(Xtbl_ReadInt)) {
@@ -258,7 +321,7 @@ PPC_FUNC(GUEST(Xtbl_ReadInt)) {
 // r3 the vertex count; drawn at once, the guest draws the batch before at the next Begin
 PPC_FUNC(GUEST(Draw2D_Begin)) {
     uint32_t count = uint32_t(ctx.r[3]);
-    if (!g_fit.on && !g_held && !g_replaying) {
+    if (!g_fit.on && !g_pin.held && !g_replaying) {
         BeginFit(ctx, !sr::InPlay(), true);
         g_own_fit = g_fit.on;
     }
@@ -281,7 +344,7 @@ PPC_FUNC(GUEST(Draw2D_Clip)) {
     int32_t right = int32_t(ctx.r[5]);
     int32_t bottom = int32_t(ctx.r[6]);
     // a clip outside Hud_Draw is set between draws, so outside any fit
-    bool own = !g_fit.on && !g_held && !g_replaying;
+    bool own = !g_fit.on && !g_pin.held && !g_replaying;
     if (own) {
         BeginFit(ctx, !sr::InPlay(), true);
         own = g_fit.on;
@@ -298,9 +361,21 @@ PPC_FUNC(GUEST(Draw2D_Clip)) {
     GUEST_ORIG(Draw2D_Clip)(ctx, base);
 }
 
-// the render frame replaying recorded 2D: mode 1, else recording
+// the render frame replaying recorded 2D: mode 1, else recording; a pin record sets the state the draws after it take
 PPC_FUNC(GUEST(Draw2D_ReplayClip)) {
     bool replay = uint32_t(ctx.r[3]) == 1;
+    uint32_t list = uint32_t(ctx.r[4]);
+    uint32_t record = replay ? R32(list) + R32(list + 4) : 0;
+    if (record && R32(record) == kPinMagic) {
+        uint32_t flags = R32(record + 4);
+        g_pin.held = (flags & kPinHeld) ? 1 : 0;
+        g_pin.line = (flags & kPinLine) != 0;
+        g_pin.line_x = GF(record + 8);
+        g_pin.line_y = GF(record + 12);
+        ctx.r[3] = kReplaySkip;
+        GUEST_ORIG(Draw2D_ReplayClip)(ctx, base);
+        return;
+    }
     g_replaying += replay;
     GUEST_ORIG(Draw2D_ReplayClip)(ctx, base);
     g_replaying -= replay;
@@ -311,4 +386,19 @@ PPC_FUNC(GUEST(Draw2D_ReplayVertices)) {
     g_replaying += replay;
     GUEST_ORIG(Draw2D_ReplayVertices)(ctx, base);
     g_replaying -= replay;
+}
+
+// each run between tags is its own Text_Draw, so each fitted alone pulled the line apart
+PPC_FUNC(GUEST(Text_DrawTagged)) {
+    float k;
+    float width;
+    if (g_pin.line || !FitShape(k, width) || !LatchLine(ctx)) {
+        GUEST_ORIG(Text_DrawTagged)(ctx, base);
+        return;
+    }
+    g_pin.line = true;
+    SendPin(ctx);
+    GUEST_ORIG(Text_DrawTagged)(ctx, base);
+    g_pin.line = false;
+    SendPin(ctx);
 }

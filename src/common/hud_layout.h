@@ -9,7 +9,7 @@ namespace sr {
 void BeginHudFit(PPCContext& ctx);
 void EndHudFit();
 // the 2D draws we add keep the frame's edges
-void HoldFit(bool held);
+void HoldFit(PPCContext& ctx, bool held);
 // a 2D x a menu was drawn at, as the menu placed it
 float UnfitMenuX(float x);
 

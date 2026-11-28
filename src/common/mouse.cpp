@@ -26,6 +26,10 @@ namespace {
 // Camera
 constexpr uint32_t kCameraAimSlow = 0x134;  // float, the look's scale under aim assist, 1 for none
 constexpr uint32_t kCameraPitch = 0x160;  // float radians, clamped by Camera_Pitch
+constexpr uint32_t kCameraLevelAtOnce = 0x1B4;  // u8, the pitch levels at once when LookTimer runs out, else eases
+constexpr uint32_t kCameraFlags = 0x1C4;  // u8
+constexpr uint8_t kEasingBehind = 0x80;
+constexpr uint8_t kEasedBehind = 0x40;
 constexpr uint32_t kCameraMode = 0x9E4;  // s32, 12 zoomed in (8210F648)
 constexpr int32_t kZoomMode = 12;
 
@@ -240,12 +244,38 @@ PPC_FUNC(GUEST(PlayerControls_Update)) {
     g_in_vehicle.store(vehicle, std::memory_order_relaxed);
 }
 
-// the frame's yaw turns on by the mouse's, the camera keeps it as its own
+namespace {
+
+// look input as the camera update (8210D518) marks the stick's, which it only sees by the turn rates: an easing back
+// behind ends, and a driven vehicle's camera waits before following again
+void MarkLook(PPCContext& ctx, uint32_t velocity) {
+    uint8_t flags = kernel::R8(SYM_Camera + kCameraFlags);
+    if (flags & kEasingBehind) kernel::W8(SYM_Camera + kCameraFlags, uint8_t((flags & ~kEasingBehind) | kEasedBehind));
+    kernel::W8(SYM_Camera + kCameraLevelAtOnce, 0);
+    double dt = ctx.f[1];
+    bool driving = uint8_t(kernel::CallGuest(ctx, SYM_Camera_FollowsVehicle, {})) != 0;
+    if (driving) {
+        float x = GF(velocity);
+        float y = GF(velocity + 4);
+        float z = GF(velocity + 8);
+        bool slow = x * x + y * y + z * z < GF(SYM_LookSlowSpeed);
+        float delay = slow ? GF(SYM_LookDelaySlow) : GF(SYM_LookDelay);
+        kernel::CallGuest(ctx, SYM_Timer_Start, {SYM_LookTimer, uint32_t(int32_t(delay * 1000.0f))});
+    }
+    ctx.f[1] = dt;
+}
+
+}  // namespace
+
+// the frame's yaw turns on by the mouse's, the camera keeps it as its own; r4 the target's velocity
 PPC_FUNC(GUEST(Camera_Yaw)) {
     g_play.Note();
-    GUEST_ORIG(Camera_Yaw)(ctx, base);
     g_gyro = sr::TakeGyroLook();
-    ctx.f[1] += TakeYaw() + g_gyro.yaw;
+    double yaw = TakeYaw() + g_gyro.yaw;
+    bool pitched = g_dy.load(std::memory_order_relaxed) != 0 || g_gyro.pitch != 0;
+    if (yaw != 0 || pitched) MarkLook(ctx, uint32_t(ctx.r[4]));
+    GUEST_ORIG(Camera_Yaw)(ctx, base);
+    ctx.f[1] += yaw;
 }
 
 // before the pitch limits apply; the gyro's recenter levels the view

@@ -8,8 +8,8 @@ namespace sr {
 // around Hud_Draw, on the thread drawing it; every other 2D draw to the screen is fitted as a menu
 void BeginHudFit(PPCContext& ctx);
 void EndHudFit();
-// the 2D draws we add keep the frame's edges
-void HoldFit(PPCContext& ctx, bool held);
+// the 2D draws we add sit in the game's shape at the frame's centre
+void CentreFit(PPCContext& ctx, bool on);
 // a 2D x a menu was drawn at, as the menu placed it
 float UnfitMenuX(float x);
 

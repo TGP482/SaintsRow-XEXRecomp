@@ -35,7 +35,7 @@ constexpr uint32_t kCentredX = 0x8000;  // Text_DrawTagged's x for a centred lin
 // a Draw2D_Record clip rect whose left edge is kPinMagic carries Pinned instead: flags, line x, line y
 constexpr uint32_t kClipCommand = 1;
 constexpr uint32_t kPinMagic = 0x7F50494E;
-constexpr uint32_t kPinHeld = 1;
+constexpr uint32_t kPinCentred = 1;
 constexpr uint32_t kPinLine = 2;
 constexpr uint32_t kReplaySkip = 2;  // Draw2D_ReplayClip's mode that reads a record and does nothing
 
@@ -79,7 +79,7 @@ thread_local uint32_t g_measure = 0;  // Text_MeasureTagged's {width, height}
 
 // the fit state a 2D draw keeps from where it was recorded to where it is drawn
 struct Pinned {
-    int held = 0;
+    int centred = 0;  // our own 2D: fitted about the frame's centre, in play too
     bool line = false;  // inside a tagged line: its runs anchor by the line's centre
     float line_x = 0.0f;
     float line_y = 0.0f;
@@ -226,7 +226,7 @@ void BeginFit(PPCContext& ctx, bool centred, bool own) {
 void SendPin(PPCContext& ctx) {
     double f1 = ctx.f[1];
     if (CallGuest(ctx, SYM_Draw2D_Recording, {}) & 0xFF) {
-        uint32_t flags = (g_pin.held ? kPinHeld : 0) | (g_pin.line ? kPinLine : 0);
+        uint32_t flags = (g_pin.centred ? kPinCentred : 0) | (g_pin.line ? kPinLine : 0);
         uint32_t x = std::bit_cast<uint32_t>(g_pin.line_x);
         uint32_t y = std::bit_cast<uint32_t>(g_pin.line_y);
         CallGuest(ctx, SYM_Draw2D_Record, {kClipCommand, kPinMagic, flags, x, y});
@@ -273,8 +273,8 @@ void EndHudFit() {
     g_fit.on = false;
 }
 
-void HoldFit(PPCContext& ctx, bool held) {
-    g_pin.held += held ? 1 : -1;
+void CentreFit(PPCContext& ctx, bool on) {
+    g_pin.centred += on ? 1 : -1;
     SendPin(ctx);
 }
 
@@ -321,8 +321,8 @@ PPC_FUNC(GUEST(Xtbl_ReadInt)) {
 // r3 the vertex count; drawn at once, the guest draws the batch before at the next Begin
 PPC_FUNC(GUEST(Draw2D_Begin)) {
     uint32_t count = uint32_t(ctx.r[3]);
-    if (!g_fit.on && !g_pin.held && !g_replaying) {
-        BeginFit(ctx, !sr::InPlay(), true);
+    if (!g_fit.on && !g_replaying) {
+        BeginFit(ctx, g_pin.centred || !sr::InPlay(), true);
         g_own_fit = g_fit.on;
     }
     if (g_fit.on && !g_fit.recorded) PlaceDraw();
@@ -344,9 +344,9 @@ PPC_FUNC(GUEST(Draw2D_Clip)) {
     int32_t right = int32_t(ctx.r[5]);
     int32_t bottom = int32_t(ctx.r[6]);
     // a clip outside Hud_Draw is set between draws, so outside any fit
-    bool own = !g_fit.on && !g_pin.held && !g_replaying;
+    bool own = !g_fit.on && !g_replaying;
     if (own) {
-        BeginFit(ctx, !sr::InPlay(), true);
+        BeginFit(ctx, g_pin.centred || !sr::InPlay(), true);
         own = g_fit.on;
         g_fit.on = false;
     }
@@ -368,7 +368,7 @@ PPC_FUNC(GUEST(Draw2D_ReplayClip)) {
     uint32_t record = replay ? R32(list) + R32(list + 4) : 0;
     if (record && R32(record) == kPinMagic) {
         uint32_t flags = R32(record + 4);
-        g_pin.held = (flags & kPinHeld) ? 1 : 0;
+        g_pin.centred = (flags & kPinCentred) ? 1 : 0;
         g_pin.line = (flags & kPinLine) != 0;
         g_pin.line_x = GF(record + 8);
         g_pin.line_y = GF(record + 12);

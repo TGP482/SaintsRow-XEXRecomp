@@ -52,7 +52,7 @@ PPC_FUNC(GUEST(MainMenu_Draw)) {
     ctx.f[1] = scale;
     uint32_t x = uint32_t(margin_x);
     uint32_t y = uint32_t(height - margin_y - text_h);
-    sr::HoldFit(ctx, true);
+    sr::CentreFit(ctx, true);
     CallGuest(ctx, SYM_Text_Draw, {x, y, text, 0, font, kRenderState});
-    sr::HoldFit(ctx, false);
+    sr::CentreFit(ctx, false);
 }

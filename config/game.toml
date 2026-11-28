@@ -150,6 +150,8 @@ PlayerControls_Update                = 0x8216A038  # control scheme 1's update, 
 AimAssist_Apply                      = 0x824878D0  # slows the look (Camera +0x134) and steers it onto the target, per its switches
 # ambient occlusion (src/game/ambient_occlusion.cpp)
 RenderState                          = 0x826306A8  # the calling render thread's or render job's view state
+# keyframed movers (src/game/movers.cpp)
+Havok_FrameTime                      = 0x82255FD0  # f1 the whole fixed steps of time Havok takes this frame
 # the volumetric clouds (src/game/volumetric_clouds.cpp)
 Sky_Colours                          = 0x82153760  # (three float3 out) the time of day's sky colours, r4 the sun's
 # the field of view (src/common/fov.cpp)
@@ -306,6 +308,17 @@ at = 0x8251A32C
 call = "TreeLodScale"
 after = true
 regs = ["f13"]
+
+[[hook]]  # 82497F00 once r27 holds the whole animation ticks of f31 the frame time
+at = 0x82497FB0
+call = "MoverTicks"
+after = true
+regs = ["f31", "r27"]
+
+[[hook]]  # 82497F00, a keyframed mover's velocity call with f1 one over its frame time; false skips it
+at = 0x824982D8
+call = "MoverVelocity"
+on_false = 0x824982DC
 
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)
 [[switch]]

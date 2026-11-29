@@ -180,7 +180,6 @@ constexpr uint32_t kCasterBytes = 16;     // RayDraw::caster, as kAoHlsl's Caste
 constexpr uint32_t kStreamPosition = 1;  // PipelineKey::stream_out, then kStreamPosition + 1 + n with interpolator n
 constexpr int kResolveConsts = 20;  // kResolveHlsl's cbuffer, zero past what a caller sets
 
-std::atomic<bool> g_hdr_display{false};
 std::atomic<bool> g_ray_tracing{false};
 
 enum : uint32_t {
@@ -6053,5 +6052,4 @@ void StartListedPipelines() {
 
 }  // namespace gpu
 
-bool sr::HdrDisplay() { return gpu::g_hdr_display; }
 bool sr::RayTracing() { return gpu::g_ray_tracing; }

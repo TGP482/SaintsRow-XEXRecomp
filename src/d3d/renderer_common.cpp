@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "common/settings.h"
 #include "d3d/pass_hlsl.h"
 
 namespace gpu {
@@ -150,3 +151,5 @@ float Halton(uint32_t i, uint32_t b) {
 }
 
 }  // namespace gpu
+
+bool sr::HdrDisplay() { return gpu::g_hdr_display; }

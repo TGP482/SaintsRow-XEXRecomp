@@ -10,6 +10,7 @@
 #include <dxgi1_6.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 
 #include "d3d/occlusion.h"
@@ -22,6 +23,8 @@ constexpr float kDefaultPaperNits = 200.0f;
 constexpr float kDefaultPeakNits = 1000.0f;
 constexpr float kMaxPeakNits = 4000.0f;  // brighter is a display without calibration reporting PQ's 10000
 
+// the window's display shows HDR10, as the live renderer last found
+inline std::atomic<bool> g_hdr_display{false};
 // the DXGI output on monitor mon
 bool FindOutput(IDXGIFactory4* factory, HMONITOR mon, DXGI_OUTPUT_DESC1& desc);
 // Windows' SDR content brightness on monitor mon, in nits

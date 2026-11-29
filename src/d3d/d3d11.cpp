@@ -37,8 +37,13 @@
 #include "backends/imgui_impl_dx11.h"
 #include "backends/imgui_impl_win32.h"
 #include "common/aspect.h"
+#include "common/settings.h"
 #include "core/diag.h"
 #include "core/log.h"
+#include "d3d/pass_hlsl.h"
+#include "d3d/renderer_common.h"
+#include "d3d/smaa_shader.h"
+#include "d3d/smaa_textures.h"
 #include "imgui.h"
 #include "kernel/memory.h"
 
@@ -63,6 +68,10 @@ constexpr DXGI_FORMAT kSwapFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
 constexpr DXGI_FORMAT kDepthFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
 constexpr uint32_t kIdentitySwizzle = 0 | 1 << 3 | 2 << 6 | 3 << 9;
 constexpr uint32_t kRedBlueSwizzle = 2 | 1 << 3 | 0 << 6 | 3 << 9;
+constexpr DXGI_FORMAT kHdr10Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+constexpr DXGI_FORMAT kOutFrameFormat = DXGI_FORMAT_R16G16B16A16_UNORM;  // the frame before PQ
+constexpr DXGI_FORMAT kSmaaEdgeFormat = DXGI_FORMAT_R8G8_UNORM;
+constexpr DXGI_FORMAT kSmaaWeightFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 
 // constant buffer slots as the translated shaders read them: b0 the stage's floats, b1 flow, b2 draw, b3 vertex
 // fetch, b6 texture swizzles past the motion draws' b4 and b5
@@ -291,10 +300,10 @@ size_t KeptSlot(const void* data, uint64_t a, uint64_t b) {
 }
 
 // the passes: a strip of four over the viewport, p in b0, t0 and s0. resolve copies a target's rect, by sample when
-// multisampled, a depth reversed back; blit samples with taps per axis, gamma encoding when asked; clear_depth writes
-// p.colour.x as depth
+// multisampled, a depth reversed back, then a colour matrix in blind with swz.y; blit samples with taps per axis,
+// gamma encoding when asked; clear_depth writes p.colour.x as depth
 const char* kPassHlsl = R"(
-cbuffer P : register(b0) { float4 rect; float4 opts; uint4 swz; float4 colour; };
+cbuffer P : register(b0) { float4 rect; float4 opts; uint4 swz; float4 colour; float4 blind[3]; };
 struct O { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 O vs(uint id : SV_VertexID) {
     O o;
@@ -331,7 +340,13 @@ float4 resolve(O i) : SV_Target {
     c = opts.y != 0 ? 1 - c.xxxx : c;
     c.rgb *= opts.z != 0 ? opts.z : 1;
     c *= opts.w != 0 ? opts.w : 1;
-    return Swizzle(c);
+    c = Swizzle(c);
+    // the matrix applies to linear colour
+    if (swz.y != 0) {
+        float3x3 m = float3x3(blind[0].xyz, blind[1].xyz, blind[2].xyz);
+        c.rgb = pow(saturate(mul(m, pow(saturate(c.rgb), 2.2))), 1 / 2.2);
+    }
+    return c;
 }
 #if !MS
 float4 blit(O i) : SV_Target {
@@ -356,6 +371,31 @@ struct PassConstants {
     float opts[4] = {};
     uint32_t swizzle[4] = {kIdentitySwizzle};
     float colour[4] = {};
+    float blind[3][4] = {};
+};
+
+// a texture one pass draws and a later one reads
+struct PassTarget {
+    ComPtr<ID3D11Texture2D> tex;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    uint32_t w = 0;
+    uint32_t h = 0;
+    DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+};
+
+constexpr size_t kFullViews = 4;
+
+// one triangle over a target: pass_hlsl.h's HLSL and entries, p in b1, src from t0
+struct FullDraw {
+    const char* hlsl = nullptr;
+    const char* vs = "vs";
+    const char* ps = nullptr;
+    ID3D11RenderTargetView* rtv = nullptr;
+    uint32_t w = 0;
+    uint32_t h = 0;
+    ID3D11ShaderResourceView* src[kFullViews] = {};
+    const float* p = nullptr;  // 8 floats
 };
 
 enum class Pass : uint32_t { Resolve, ResolveMs, ResolveFilter, Blit, ClearDepth, Count };
@@ -495,10 +535,21 @@ private:
     void RunPass(Pass p, ID3D11RenderTargetView* rtv, ID3D11ShaderResourceView* src, const PassConstants& c,
                  const D3D11_VIEWPORT& vp, const RECT& scissor);
     void ResizeSwap();
-    void BlitToSwap(ID3D11ShaderResourceView* src, uint32_t swizzle, uint32_t w, uint32_t h);
-    void RenderUi();
+    bool ResizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space);
+    void UpdateHdrDisplay();
+    void BlitToSwap(ID3D11ShaderResourceView* src, uint32_t swizzle, uint32_t w, uint32_t h,
+                    ID3D11RenderTargetView* rtv);
+    void DrawFront(const xenos::TextureFetch& t, ID3D11RenderTargetView* rtv);
+    void RenderUi(ID3D11RenderTargetView* rtv);
+    void PresentHdr(const xenos::TextureFetch& t);
     void ShowFrame(const xenos::TextureFetch& t);
     void ApplySettings();
+
+    // the Direct3D 12 renderer's passes, pass_hlsl.h's
+    bool EnsurePassTarget(PassTarget& t, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
+    bool FullPass(const FullDraw& d);
+    bool EnsureSmaaLookups();
+    ID3D11ShaderResourceView* Smaa(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h);
 
     // F3 capture under XEX_CAPTURE_DIR, else captures beside the exe: the next frame's draws listed, each target
     // saved as the frame leaves it
@@ -574,10 +625,29 @@ private:
     ComPtr<ID3D11VertexShader> pass_vs_;
     ComPtr<ID3D11PixelShader> pass_ps_[size_t(Pass::Count)];
     ComPtr<ID3D11SamplerState> linear_;
+    ComPtr<ID3D11SamplerState> point_;
     ComPtr<ID3D11RasterizerState> pass_raster_;
     ComPtr<ID3D11DepthStencilState> pass_depth_[2];  // none, then clear_depth's: written always
     std::vector<ComPtr<ID3D11Query>> queries_ = std::vector<ComPtr<ID3D11Query>>(kQuerySlots);
     std::vector<uint8_t> open_ = std::vector<uint8_t>(kQuerySlots);
+
+    // the Direct3D 12 renderer's passes, by where their HLSL and entry names live
+    struct FullShaders {
+        ComPtr<ID3D11VertexShader> vs;
+        ComPtr<ID3D11PixelShader> ps;
+        bool failed = false;
+    };
+    std::unordered_map<uint64_t, FullShaders> full_passes_;
+    PassTarget out_[2];   // HDR10: the frame, then the panel
+    PassTarget smaa_[3];  // edges, blend weights, the blended frame
+    ComPtr<ID3D11ShaderResourceView> smaa_area_;
+    ComPtr<ID3D11ShaderResourceView> smaa_search_;
+    HMONITOR hdr_mon_ = nullptr;
+    bool hdr_display_ = false;
+    bool hdr_want_ = false;
+    bool hdr_out_ = false;
+    float peak_nits_ = kDefaultPeakNits;
+    float paper_nits_ = kDefaultPaperNits;
 
     // each stage's last variant, found again without a hash, vertex then pixel
     struct LastVariant {
@@ -778,6 +848,8 @@ void D3D11Backend::CreateFrames() {
     ls.AddressU = ls.AddressV = ls.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     ls.MaxLOD = D3D11_FLOAT32_MAX;
     dev_->CreateSamplerState(&ls, &linear_);
+    ls.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    dev_->CreateSamplerState(&ls, &point_);
     D3D11_RASTERIZER_DESC rd{};
     rd.FillMode = D3D11_FILL_SOLID;
     rd.CullMode = D3D11_CULL_NONE;
@@ -2160,11 +2232,15 @@ void D3D11Backend::ResizeSwap() {
     GetClientRect(hwnd, &rc);
     uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
     uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
-    if (w == swap_w_ && h == swap_h_) return;
+    bool hdr = hdr_display_ && sr::Get().hdr_output;
+    if (w == swap_w_ && h == swap_h_ && hdr == hdr_want_) return;
     ctx_->OMSetRenderTargets(0, nullptr, nullptr);
     bb_rtv_.Reset();
     ctx_->Flush();
-    swap_->ResizeBuffers(kFrames, w, h, kSwapFormat, tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
+    hdr_want_ = hdr;
+    hdr_out_ = hdr && ResizeBackBuffers(w, h, kHdr10Format, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+    if (!hdr_out_) ResizeBackBuffers(w, h, kSwapFormat, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    if (hdr && !hdr_out_) LOGR("Display HDR: the swap chain can't show HDR10, SDR it is");
     ComPtr<ID3D11Texture2D> bb;
     swap_->GetBuffer(0, IID_PPV_ARGS(&bb));
     dev_->CreateRenderTargetView(bb.Get(), nullptr, &bb_rtv_);
@@ -2173,41 +2249,66 @@ void D3D11Backend::ResizeSwap() {
     Unbind();
 }
 
-// the frame over its box in the window (FrameBox), bars around it
-void D3D11Backend::BlitToSwap(ID3D11ShaderResourceView* src, uint32_t swizzle, uint32_t w, uint32_t h) {
+// false when the swap chain can't present in that colour space
+bool D3D11Backend::ResizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space) {
+    ComPtr<IDXGISwapChain3> swap3;
+    UINT flags = tearing_ ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+    if (FAILED(swap_->ResizeBuffers(kFrames, w, h, fmt, flags)) || FAILED(swap_.As(&swap3))) return false;
+    UINT support = 0;
+    swap3->CheckColorSpaceSupport(space, &support);
+    if (!(support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) return false;
+    return SUCCEEDED(swap3->SetColorSpace1(space));
+}
+
+// the output the window's display has: a factory made before Windows HDR was switched no longer tells
+void D3D11Backend::UpdateHdrDisplay() {
+    HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
+    if (mon == hdr_mon_ && factory_->IsCurrent()) return;
+    hdr_mon_ = mon;
+    ComPtr<IDXGIFactory2> fresh;
+    if (!factory_->IsCurrent() && SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&fresh)))) factory_ = fresh;
+    ComPtr<IDXGIFactory4> f4;
+    DXGI_OUTPUT_DESC1 desc{};
+    bool found = SUCCEEDED(factory_.As(&f4)) && FindOutput(f4.Get(), mon, desc);
+    hdr_display_ = found && desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    g_hdr_display = hdr_display_;
+    bool known_peak = found && desc.MaxLuminance > 0 && desc.MaxLuminance <= kMaxPeakNits;
+    peak_nits_ = known_peak ? desc.MaxLuminance : kDefaultPeakNits;
+    paper_nits_ = SdrWhiteNits(mon);
+    LOGR("Display HDR: %s, peak %.0f nits, SDR white %.0f nits", hdr_display_ ? "on" : "off", peak_nits_,
+         paper_nits_);
+}
+
+// the frame over its box in the window (FrameBox), bars around it; SMAA first, the colour blind mode with it
+void D3D11Backend::BlitToSwap(ID3D11ShaderResourceView* src, uint32_t swizzle, uint32_t w, uint32_t h,
+                              ID3D11RenderTargetView* rtv) {
+    if (sr::Get().smaa) {
+        if (ID3D11ShaderResourceView* aa = Smaa(src, w, h)) src = aa;
+    }
     sr::Box box = sr::FrameBox(float(swap_w_), float(swap_h_));
     PassConstants c;
     c.rect[2] = float(w);
     c.rect[3] = float(h);
     c.opts[0] = 1;
     c.swizzle[0] = swizzle;
+    if (uint32_t mode = std::min(sr::Get().colour_blind, 3u)) {
+        c.swizzle[1] = 1;
+        std::array<float, 9> m = ColourBlindMatrix(mode);
+        for (int row = 0; row < 3; row++) std::copy_n(m.data() + row * 3, 3, c.blind[row]);
+    }
     D3D11_VIEWPORT vp{box.x, box.y, box.w, box.h, 0, 1};
     RECT sc{0, 0, LONG(swap_w_), LONG(swap_h_)};
-    RunPass(Pass::ResolveFilter, bb_rtv_.Get(), src, c, vp, sc);
+    RunPass(Pass::ResolveFilter, rtv, src, c, vp, sc);
 }
 
-void D3D11Backend::RenderUi() {
-    std::lock_guard lock(app::UiLock());
-    ImGui_ImplDX11_NewFrame();
-    ImGui_ImplWin32_NewFrame();
-    ImGui::NewFrame();
-    if (app::kGame.ui) app::kGame.ui(fps_);
-    ImGui::Render();
-    ctx_->OMSetRenderTargets(1, bb_rtv_.GetAddressOf(), nullptr);
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    Unbind();
-}
-
-// the frame and the UI into the back buffer, then shown
-void D3D11Backend::ShowFrame(const xenos::TextureFetch& t) {
-    float black[4] = {0, 0, 0, 1};
-    ctx_->ClearRenderTargetView(bb_rtv_.Get(), black);
+// the front buffer, a resolve or a texture, into rtv
+void D3D11Backend::DrawFront(const xenos::TextureFetch& t, ID3D11RenderTargetView* rtv) {
     auto resolved = resolved_.find(ResolvedKey(t.base, 0));
     if (resolved != resolved_.end() && resolved->second.srv) {
         Resolved& r = resolved->second;
         uint32_t w = uint32_t(std::ceil(r.width * r.scale));
         uint32_t h = uint32_t(std::ceil(r.height * r.scale));
-        BlitToSwap(r.srv.Get(), Swizzle(t), w, h);
+        BlitToSwap(r.srv.Get(), Swizzle(t), w, h, rtv);
     } else if (Texture* tex = EnsureTexture(t)) {
         if (!tex->views[0]) {
             D3D11_SHADER_RESOURCE_VIEW_DESC v{};
@@ -2216,9 +2317,49 @@ void D3D11Backend::ShowFrame(const xenos::TextureFetch& t) {
             v.Texture2D.MipLevels = tex->levels;
             dev_->CreateShaderResourceView(tex->res.Get(), &v, &tex->views[0]);
         }
-        BlitToSwap(tex->views[0].Get(), Swizzle(t), t.width, t.height);
+        BlitToSwap(tex->views[0].Get(), Swizzle(t), t.width, t.height, rtv);
     }
-    RenderUi();
+}
+
+void D3D11Backend::RenderUi(ID3D11RenderTargetView* rtv) {
+    std::lock_guard lock(app::UiLock());
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+    if (app::kGame.ui) app::kGame.ui(fps_);
+    ImGui::Render();
+    ctx_->OMSetRenderTargets(1, &rtv, nullptr);
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    Unbind();
+}
+
+// HDR10: the frame and the panel into their own targets, then both into the back buffer, the panel at SDR white
+void D3D11Backend::PresentHdr(const xenos::TextureFetch& t) {
+    if (!EnsurePassTarget(out_[0], kOutFrameFormat, swap_w_, swap_h_) ||
+        !EnsurePassTarget(out_[1], kSwapFormat, swap_w_, swap_h_)) {
+        return;
+    }
+    float black[4] = {0, 0, 0, 1};
+    float clear[4] = {};
+    ctx_->ClearRenderTargetView(out_[0].rtv.Get(), black);
+    ctx_->ClearRenderTargetView(out_[1].rtv.Get(), clear);
+    DrawFront(t, out_[0].rtv.Get());
+    RenderUi(out_[1].rtv.Get());
+    const float p[8] = {paper_nits_, peak_nits_};
+    FullPass({.hlsl = kHdrHlsl, .ps = "hdr10", .rtv = bb_rtv_.Get(), .w = swap_w_, .h = swap_h_,
+              .src = {out_[0].srv.Get(), out_[1].srv.Get()}, .p = p});
+}
+
+// the frame and the UI into the back buffer, then shown
+void D3D11Backend::ShowFrame(const xenos::TextureFetch& t) {
+    float black[4] = {0, 0, 0, 1};
+    ctx_->ClearRenderTargetView(bb_rtv_.Get(), black);
+    if (hdr_out_) {
+        PresentHdr(t);
+    } else {
+        DrawFront(t, bb_rtv_.Get());
+        RenderUi(bb_rtv_.Get());
+    }
     bool vsync = app::Get().vsync;
     HRESULT hr = swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
     if (FAILED(hr) && !std::exchange(present_failed_, true)) {
@@ -2237,6 +2378,7 @@ void D3D11Backend::Present(const uint32_t front[6]) {
     } else if (g_capture.exchange(false)) {
         StartCapture();
     }
+    UpdateHdrDisplay();
     ResizeSwap();
     Unmap();
     ShowFrame(t);
@@ -2281,6 +2423,125 @@ void D3D11Backend::ApplySettings() {
         msaa_set_ = app::Get().msaa;
         msaa_ = Samples(msaa_set_);
     }
+}
+
+// The Direct3D 12 renderer's passes
+
+bool D3D11Backend::EnsurePassTarget(PassTarget& t, DXGI_FORMAT fmt, uint32_t w, uint32_t h) {
+    if (t.srv && t.w == w && t.h == h && t.fmt == fmt) return true;
+    t = {};
+    D3D11_TEXTURE2D_DESC d{w, h, 1, 1, fmt, {1, 0}, D3D11_USAGE_DEFAULT,
+                           D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    if (FAILED(dev_->CreateTexture2D(&d, nullptr, &t.tex)) ||
+        FAILED(dev_->CreateRenderTargetView(t.tex.Get(), nullptr, &t.rtv)) ||
+        FAILED(dev_->CreateShaderResourceView(t.tex.Get(), nullptr, &t.srv))) {
+        LOGE("D3D11: no %ux%u pass target of format %u", w, h, uint32_t(fmt));
+        t = {};
+        return false;
+    }
+    t.w = w;
+    t.h = h;
+    t.fmt = fmt;
+    return true;
+}
+
+// s0 linear and s1 point, both clamped
+bool D3D11Backend::FullPass(const FullDraw& d) {
+    const void* names[3] = {d.hlsl, d.vs, d.ps};
+    FullShaders& s = full_passes_[Hash64(names, sizeof(names))];
+    if (s.failed) return false;
+    if (!s.ps) {
+        std::vector<uint8_t> vc;
+        std::vector<uint8_t> pc;
+        std::string vs = std::string("#define ") + d.vs + " main\n" + d.hlsl;
+        std::string ps = std::string("#define ") + d.ps + " main\n" + d.hlsl;
+        s.failed = !CompileHlsl(vs, L"vs_5_0", vc, ShaderTarget::Dxbc) ||
+                   !CompileHlsl(ps, L"ps_5_0", pc, ShaderTarget::Dxbc) ||
+                   FAILED(dev_->CreateVertexShader(vc.data(), vc.size(), nullptr, &s.vs)) ||
+                   FAILED(dev_->CreatePixelShader(pc.data(), pc.size(), nullptr, &s.ps));
+        if (s.failed) return false;
+    }
+    // the target first: a source still bound as one would be dropped from the shader
+    ctx_->OMSetRenderTargets(1, &d.rtv, nullptr);
+    Reserve(consts_, kDrawConsts);
+    Alloc a = Upload(consts_, kCbAlign, kCbAlign);
+    if (a.cpu) std::memcpy(a.cpu, d.p, 8 * sizeof(float));
+    Unmap();
+    UINT first = a.offset / 16;
+    UINT count = kCbAlign / 16;
+    ctx_->VSSetConstantBuffers1(1, 1, consts_.buffer.GetAddressOf(), &first, &count);
+    ctx_->PSSetConstantBuffers1(1, 1, consts_.buffer.GetAddressOf(), &first, &count);
+    ctx_->VSSetShader(s.vs.Get(), nullptr, 0);
+    ctx_->PSSetShader(s.ps.Get(), nullptr, 0);
+    ctx_->PSSetShaderResources(0, kFullViews, d.src);
+    ID3D11SamplerState* samplers[2] = {linear_.Get(), point_.Get()};
+    ctx_->PSSetSamplers(0, 2, samplers);
+    ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx_->RSSetState(pass_raster_.Get());
+    D3D11_VIEWPORT vp{0, 0, float(d.w), float(d.h), 0, 1};
+    RECT sc{0, 0, LONG(d.w), LONG(d.h)};
+    ctx_->RSSetViewports(1, &vp);
+    ctx_->RSSetScissorRects(1, &sc);
+    ctx_->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    ctx_->OMSetDepthStencilState(pass_depth_[0].Get(), 0);
+    ctx_->Draw(3, 0);
+    ID3D11ShaderResourceView* none[kFullViews] = {};
+    ctx_->PSSetShaderResources(0, kFullViews, none);
+    Unbind();
+    return true;
+}
+
+// smaa_textures.h: area 160 x 560 in two channels, search 64 x 16 in one
+bool D3D11Backend::EnsureSmaaLookups() {
+    static_assert(sizeof(kSmaaArea) == 160 * 560 * 2 && sizeof(kSmaaSearch) == 64 * 16);
+    if (smaa_search_) return true;
+    auto make = [&](DXGI_FORMAT fmt, uint32_t w, uint32_t h, uint32_t bpp, const uint8_t* data,
+                    ComPtr<ID3D11ShaderResourceView>& srv) {
+        D3D11_TEXTURE2D_DESC d{w, h, 1, 1, fmt, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        D3D11_SUBRESOURCE_DATA init{data, w * bpp, 0};
+        ComPtr<ID3D11Texture2D> tex;
+        return SUCCEEDED(dev_->CreateTexture2D(&d, &init, &tex)) &&
+               SUCCEEDED(dev_->CreateShaderResourceView(tex.Get(), nullptr, &srv));
+    };
+    if (make(DXGI_FORMAT_R8G8_UNORM, 160, 560, 2, kSmaaArea, smaa_area_) &&
+        make(DXGI_FORMAT_R8_UNORM, 64, 16, 1, kSmaaSearch, smaa_search_)) {
+        return true;
+    }
+    smaa_area_.Reset();
+    smaa_search_.Reset();
+    return false;
+}
+
+// src, w x h: edges, blend weights, then its blend, null when SMAA can't run
+ID3D11ShaderResourceView* D3D11Backend::Smaa(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h) {
+    static const std::string hlsl = std::string(kSmaaConfig) + kSmaaHlsl + kSmaaPasses;
+    D3D11_SHADER_RESOURCE_VIEW_DESC v{};
+    src->GetDesc(&v);
+    if (!EnsureSmaaLookups() || !EnsurePassTarget(smaa_[0], kSmaaEdgeFormat, w, h) ||
+        !EnsurePassTarget(smaa_[1], kSmaaWeightFormat, w, h) || !EnsurePassTarget(smaa_[2], v.Format, w, h)) {
+        return nullptr;
+    }
+    // edge detection discards where there is no edge, so the edges start clear each frame
+    const float clear[4] = {};
+    ctx_->ClearRenderTargetView(smaa_[0].rtv.Get(), clear);
+    ctx_->ClearRenderTargetView(smaa_[1].rtv.Get(), clear);
+    const float p[8] = {1.0f / float(w), 1.0f / float(h), float(w), float(h)};
+    FullDraw edges{.hlsl = hlsl.c_str(), .vs = "vs_edges", .ps = "smaa_edges", .rtv = smaa_[0].rtv.Get(), .w = w,
+                   .h = h, .src = {src}, .p = p};
+    FullDraw weights = edges;
+    weights.vs = "vs_weights";
+    weights.ps = "smaa_weights";
+    weights.rtv = smaa_[1].rtv.Get();
+    weights.src[0] = smaa_[0].srv.Get();
+    weights.src[1] = smaa_area_.Get();
+    weights.src[2] = smaa_search_.Get();
+    FullDraw blend = edges;
+    blend.vs = "vs_blend";
+    blend.ps = "smaa_blend";
+    blend.rtv = smaa_[2].rtv.Get();
+    blend.src[1] = smaa_[1].srv.Get();
+    bool ok = FullPass(edges) && FullPass(weights) && FullPass(blend);
+    return ok ? smaa_[2].srv.Get() : nullptr;
 }
 
 // Capture

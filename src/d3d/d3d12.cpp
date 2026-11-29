@@ -21,6 +21,7 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -2359,9 +2360,20 @@ private:
 
 };
 
-void QueueListed(D3D12Backend& backend, const Shader& s);
+void QueueListed(const Shader& s);
 
+// the renderer build threads make listed pipelines and store the cache with, held shared while one does
+std::shared_mutex g_d3d12_lock;
+D3D12Backend* g_d3d12 = nullptr;
+
+// ray tracing and the build threads' jobs go with the renderer
 D3D12Backend::~D3D12Backend() {
+    g_ray_tracing = false;
+    {
+        // a job using this renderer is finished first
+        std::unique_lock lock(g_d3d12_lock);
+        if (g_d3d12 == this) g_d3d12 = nullptr;
+    }
     if (started_) {
         Submit(true);
         if (generation_swap_) fsr::DestroySwapChain(swap_.Get());
@@ -2398,6 +2410,11 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     Begin();
     LOGR("D3D12: %ux%u title, %ux%u window, render scale %.3f", width, height, swap_w_, swap_h_, scale_);
     started_ = true;
+    {
+        // listed pipelines from here, with the cache's keys and the MSAA set above
+        std::unique_lock lock(g_d3d12_lock);
+        g_d3d12 = this;
+    }
     return true;
 }
 
@@ -3055,7 +3072,7 @@ void D3D12Backend::Adopt(Shader& s, const std::string&) {
     auto dxil = std::make_unique<DxilShader>();
     if (s.stage == ShaderStage::Pixel) dxil->first_fetch = FindFirstFetch(s.code.data(), s.code.size());
     host = std::move(dxil);
-    QueueListed(*this, s);
+    QueueListed(s);
 }
 
 Variant* D3D12Backend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
@@ -3285,8 +3302,12 @@ std::vector<uint8_t> ListedDxil(uint64_t hash, const ListedCode& s, const Shader
     return dxil;
 }
 
-void BuildListed(D3D12Backend& backend, const ListedPipeline& e, const ListedCode& vs_code,
-                 const ListedCode* ps_code) {
+// made with the live renderer, while it is Direct3D 12
+void BuildListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code) {
+    {
+        std::shared_lock lock(g_d3d12_lock);
+        if (!g_d3d12) return;
+    }
     std::vector<uint8_t> vs = ListedDxil(e.vs_shader, vs_code, e.vs_opt);
     std::vector<uint8_t> ps;
     if (ps_code) ps = ListedDxil(e.ps_shader, *ps_code, e.ps_opt);
@@ -3296,7 +3317,8 @@ void BuildListed(D3D12Backend& backend, const ListedPipeline& e, const ListedCod
     k.ps = ps_code ? Hash64(ps.data(), ps.size()) : 0;
     D3D12_SHADER_BYTECODE ps_bytes{};
     if (ps_code) ps_bytes = {ps.data(), ps.size()};
-    backend.MakeListed(k, {vs.data(), vs.size()}, ps_bytes);
+    std::shared_lock lock(g_d3d12_lock);
+    if (g_d3d12) g_d3d12->MakeListed(k, {vs.data(), vs.size()}, ps_bytes);
 }
 
 // on a build thread; false when the cache made it at Init or another entry did
@@ -3324,7 +3346,6 @@ struct ListedShaders {
     std::unordered_map<uint64_t, ListedCode> code;  // by Shader::hash
     std::unordered_map<uint64_t, std::vector<size_t>> uses;
     std::vector<bool> queued;
-    D3D12Backend* backend = nullptr;
     bool started = false;
 };
 std::mutex g_listed_lock;
@@ -3358,17 +3379,16 @@ void QueueEntry(ListedShaders& l, size_t i) {
     if (l.queued[i] || !vs || (e.ps_shader && !ps)) return;
     l.queued[i] = true;
     g_listed_queued++;
-    Post([backend = l.backend, &e, vs, ps] {
-        BuildListed(*backend, e, *vs, ps);
+    Post([&e, vs, ps] {
+        BuildListed(e, *vs, ps);
         g_listed_done++;
     });
 }
 
 // the title's shader, for the recorded pipelines the disc's packfile lacks
-void QueueListed(D3D12Backend& backend, const Shader& s) {
+void QueueListed(const Shader& s) {
     ListedShaders& l = Listed();
     std::lock_guard lock(g_listed_lock);
-    l.backend = &backend;
     if (!l.code.try_emplace(s.hash, ListedCode{s.stage, s.code.data(), s.code.size()}).second || !l.started) return;
     auto uses = l.uses.find(s.hash);
     if (uses == l.uses.end()) return;
@@ -3393,7 +3413,13 @@ ID3D12PipelineState* D3D12Backend::FindPipeline(const PipelineKey& k, const Vari
     if (ps) b.ps = {ps->dxil.data(), ps->dxil.size()};
     g_perf.pipelines++;
     b.pso = MakePipeline(b);
-    if (b.pso) Post([this, b] { StorePipeline(b.key, b.vs, b.ps, b.pso.Get()); });
+    if (b.pso) {
+        Post([this, b] {
+            // the cache file goes with the renderer
+            std::shared_lock lock(g_d3d12_lock);
+            if (g_d3d12 == this) StorePipeline(b.key, b.vs, b.ps, b.pso.Get());
+        });
+    }
     pipelines_[key] = b.pso;
     return b.pso.Get();
 }
@@ -7025,7 +7051,10 @@ ListedProgress ListedPipelines() { return {g_listed_done.load(), g_listed_queued
 void StartListedPipelines() {
     ListedShaders& l = Listed();
     std::lock_guard lock(g_listed_lock);
-    if (l.started || !l.backend) return;
+    {
+        std::shared_lock live(g_d3d12_lock);
+        if (l.started || !g_d3d12) return;
+    }
     l.started = true;
     for (const d3d::ArchiveShader& a : d3d::ArchiveShaders()) {
         l.code.try_emplace(a.hash, ListedCode{a.stage, a.code.data(), a.code.size()});

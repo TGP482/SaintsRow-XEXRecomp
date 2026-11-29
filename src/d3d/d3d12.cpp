@@ -165,7 +165,6 @@ constexpr uint32_t kTaaRtv = kMotionRtv + 2;  // TAA's two histories, this frame
 constexpr uint32_t kHudlessRtv = kTaaRtv + 2;  // frame generation's two back buffers without the HUD
 constexpr uint32_t kMotionDepthRtv = kHudlessRtv + 2;  // frame generation's depth: a multisampled scene's sample 0
 constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
-constexpr uint32_t kJitterPhases = 8;  // Halton 2 and 3, per output pixel a scene pixel covers
 constexpr uint64_t kSceneTarget = 1ull << 62;  // targets_ key bit of a target at the scene's scale, before FSR
 constexpr DXGI_FORMAT kUpscaledFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr uint32_t kStencilDsv = kDsvCount;  // past the targets' views: a read only view of a depth target

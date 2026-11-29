@@ -59,6 +59,7 @@ constexpr double kPcssMax = 12.0 / 960;
 const ShaderHooks& ShadowFilterHooks();
 
 constexpr float kNoMotion = 32768;  // the drawn motion's clear, and an unmatched draw's: the depth is reprojected there
+constexpr uint32_t kJitterPhases = 8;  // Halton 2 and 3, per output pixel a scene pixel covers
 
 // the radical inverse of i in base b, 0 to 1
 float Halton(uint32_t i, uint32_t b);

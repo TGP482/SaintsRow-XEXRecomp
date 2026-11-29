@@ -40,6 +40,8 @@
 #include "common/settings.h"
 #include "core/diag.h"
 #include "core/log.h"
+#include "d3d/cas_shader.h"
+#include "d3d/motion.h"
 #include "d3d/pass_hlsl.h"
 #include "d3d/renderer_common.h"
 #include "d3d/smaa_shader.h"
@@ -72,10 +74,12 @@ constexpr DXGI_FORMAT kHdr10Format = DXGI_FORMAT_R10G10B10A2_UNORM;
 constexpr DXGI_FORMAT kOutFrameFormat = DXGI_FORMAT_R16G16B16A16_UNORM;  // the frame before PQ
 constexpr DXGI_FORMAT kSmaaEdgeFormat = DXGI_FORMAT_R8G8_UNORM;
 constexpr DXGI_FORMAT kSmaaWeightFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
+constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
 // constant buffer slots as the translated shaders read them: b0 the stage's floats, b1 flow, b2 draw, b3 vertex
-// fetch, b6 texture swizzles past the motion draws' b4 and b5
-enum : uint32_t { kCbFloats, kCbFlow, kCbDraw, kCbFetch, kCbSwizzles = 6, kCbCount };
+// fetch, b4 a motion draw's floats last frame, b5 its MotionConstants, b6 texture swizzles
+enum : uint32_t { kCbFloats, kCbFlow, kCbDraw, kCbFetch, kCbPrevFloats, kCbMotion, kCbSwizzles, kCbCount };
 
 // a renderer's frame fence for anti latency, where the driver has Direct3D 11.3 fences
 class FenceWaiter final : public latency::FrameFence {
@@ -173,6 +177,7 @@ struct Target {
     uint32_t h = 0;
     float scale = 1;
     DXGI_FORMAT fmt = DXGI_FORMAT_R8G8B8A8_UNORM;  // a colour target's view format
+    uint64_t key = 0;  // in targets_, which motion and TAA name the scene's target by
 };
 
 // what a texture fetch constant points at, uploaded once per change of its guest bytes
@@ -256,6 +261,7 @@ struct StateKey {
     uint32_t stencil = 0;  // read and write masks
     uint32_t su_mode = 0;
     float poly_offset[2] = {};
+    bool motion = false;  // kMotionTarget written
 };
 
 // a ring of dynamic memory written ahead of the GPU: no overwrite while it fits, a discard and a new epoch when not
@@ -381,6 +387,7 @@ struct PassTarget {
     ComPtr<ID3D11ShaderResourceView> srv;
     uint32_t w = 0;
     uint32_t h = 0;
+    uint32_t samples = 1;
     DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
 };
 
@@ -395,7 +402,8 @@ struct FullDraw {
     uint32_t w = 0;
     uint32_t h = 0;
     ID3D11ShaderResourceView* src[kFullViews] = {};
-    const float* p = nullptr;  // 8 floats
+    const float* p = nullptr;
+    uint32_t floats = 8;  // of p
 };
 
 enum class Pass : uint32_t { Resolve, ResolveMs, ResolveFilter, Blit, ClearDepth, Count };
@@ -507,8 +515,10 @@ private:
         float scale = 1;
         Target* rt = nullptr;  // the first colour target
         Target* ds = nullptr;
+        bool motion = false;  // the motion target bound at kMotionTarget
     };
-    bool BindTargets(const State& s, const ShaderInfo& ps, StateKey& k, Bound& b);
+    bool BindTargets(const State& s, const ShaderInfo& ps, StateKey& k, Bound& b, bool motion = false);
+    void TitleDrawConstants(const State& s, const Bound& b, DrawConstants& c) const;
     void FillKeyStates(const State& s, float scale, StateKey& k) const;
     bool UploadIndices(const DrawArgs& a, D3D_PRIMITIVE_TOPOLOGY& topo, uint32_t& count, uint32_t& min,
                        uint32_t& max);
@@ -546,10 +556,25 @@ private:
     void ApplySettings();
 
     // the Direct3D 12 renderer's passes, pass_hlsl.h's
-    bool EnsurePassTarget(PassTarget& t, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
+    bool EnsurePassTarget(PassTarget& t, DXGI_FORMAT fmt, uint32_t w, uint32_t h, uint32_t samples = 1);
     bool FullPass(const FullDraw& d);
     bool EnsureSmaaLookups();
     ID3D11ShaderResourceView* Smaa(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h);
+
+    // motion vectors of the scene's draws, then TAA over the scene where they end
+    static bool Taa() { return sr::Get().taa; }
+    void BeginMotion(const State& s, const MotionCamera& camera);
+    void EndMotion(const State& s);
+    void EndScene(const State& s);
+    bool EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples);
+    bool MotionWanted(const State& s, const ShaderInfo& ps) const;
+    bool MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs, Variant*& ps);
+    void BindMotion(const State& s, const DrawArgs& a, const ShaderInfo& vs);
+    void CompleteMotion(Target& depth, const DrawConstants& d);
+    void ResolveTemporal(Target& scene);
+    void DrawStretched(ID3D11ShaderResourceView* src, Target& out);
+    bool DrawSharpened(ID3D11ShaderResourceView* src, ID3D11ShaderResourceView* alpha, const float shift[2],
+                       Target& out);
 
     // F3 capture under XEX_CAPTURE_DIR, else captures beside the exe: the next frame's draws listed, each target
     // saved as the frame leaves it
@@ -649,6 +674,36 @@ private:
     float peak_nits_ = kDefaultPeakNits;
     float paper_nits_ = kDefaultPaperNits;
 
+    // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
+    struct Motion {
+        bool open = false;
+        bool completed = false;  // EndMotion completed the open one's
+        uint64_t rt_key = 0;     // the scene's colour target
+        uint32_t width = 0;      // its title pixels, the width TAA jitters
+        PassTarget drawn;        // at the scene's samples
+        PassTarget done;
+        uint32_t w = 0;
+        uint32_t h = 0;
+        uint32_t samples = 1;
+        float inverse[16] = {};  // this frame's title clip space back to the world
+        float last_clip[16] = {};
+        bool has_last = false;
+        float reproject[16] = {};
+        MotionConstants consts[2] = {};  // b5 by MotionConstants::prev
+        uint32_t draws = 0;
+        uint32_t matched = 0;
+    } motion_;
+    MotionHistory motion_history_;
+    // TAA: this frame's history and the last, at the scene's host size
+    struct Taa {
+        PassTarget history[2];
+        uint32_t now = 0;
+        uint64_t last = 0;  // the present the history was made for
+        uint32_t jitters = 0;
+        bool reset = true;  // nothing carries over from the last frame
+    } taa_;
+    float jitter_[2] = {};  // host pixels the scene's draws are offset by
+
     // each stage's last variant, found again without a hash, vertex then pixel
     struct LastVariant {
         Shader* shader = nullptr;
@@ -658,7 +713,7 @@ private:
 
     // what the last draw set on the context, set again only where a draw differs; Unbind forgets it
     struct Binds {
-        ID3D11RenderTargetView* rtv[4] = {};
+        ID3D11RenderTargetView* rtv[kMotionTarget + 1] = {};
         ID3D11DepthStencilView* dsv = nullptr;
         D3D11_VIEWPORT viewport{};
         RECT scissor{};
@@ -930,6 +985,7 @@ Target* D3D11Backend::EnsureTarget(const Edram& sf, bool depth, uint32_t width, 
     t.height = std::max(height, old.height);
     t.scale = EdgeScale(scale_, t.width, t.height);
     t.fmt = depth ? kDepthFormat : ColorFormat(sf.format);
+    t.key = map_key;
     t.w = uint32_t(std::ceil(t.width * t.scale));
     t.h = uint32_t(std::ceil(t.height * t.scale));
     D3D11_TEXTURE2D_DESC d{};
@@ -1152,7 +1208,8 @@ ID3D11PixelShader* D3D11Backend::PixelShader(const Variant& v) {
 }
 
 ID3D11BlendState* D3D11Backend::BlendState(const StateKey& k) {
-    uint64_t key = Hash64(k.blend, sizeof(k.blend), uint64_t(k.color_mask) << 32 | k.color_control);
+    uint64_t seed = uint64_t(k.color_mask) << 32 | k.color_control | uint64_t(k.motion) << 31;
+    uint64_t key = Hash64(k.blend, sizeof(k.blend), seed);
     auto& state = blend_states_[key];
     if (state) return state.Get();
     D3D11_BLEND_DESC d{};
@@ -1175,6 +1232,15 @@ ID3D11BlendState* D3D11Backend::BlendState(const StateKey& k) {
         // one, zero, add on both is no blending
         rt.BlendEnable = (b & 0x1FFF1FFF) != 0x00010001;
         rt.RenderTargetWriteMask = UINT8(Bits(k.color_mask, 4 * i, 4));
+    }
+    if (k.motion) {
+        D3D11_RENDER_TARGET_BLEND_DESC& m = d.RenderTarget[kMotionTarget];
+        m.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        // a blended draw's motion replaces what is behind only where its alpha covers (0 or 1 from the shader)
+        if (d.RenderTarget[0].BlendEnable) {
+            m = {TRUE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE,
+                 D3D11_BLEND_ZERO, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+        }
     }
     dev_->CreateBlendState(&d, &state);
     return state.Get();
@@ -1612,9 +1678,9 @@ void D3D11Backend::FillKeyStates(const State& s, float scale, StateKey& k) const
 }
 
 // the colour targets the pixel shader writes and the mask lets through, and the depth target when tested
-bool D3D11Backend::BindTargets(const State& s, const ShaderInfo& ps, StateKey& k, Bound& b) {
+bool D3D11Backend::BindTargets(const State& s, const ShaderInfo& ps, StateKey& k, Bound& b, bool motion) {
     uint32_t height = TargetHeight(s);
-    ID3D11RenderTargetView* rtv[4] = {};
+    ID3D11RenderTargetView* rtv[kMotionTarget + 1] = {};
     uint32_t count = 0;
     b = {TargetWidth(s), height, scale_};
     for (uint32_t i = 0; i < 4; i++) {
@@ -1634,10 +1700,27 @@ bool D3D11Backend::BindTargets(const State& s, const ShaderInfo& ps, StateKey& k
     if (!count && !ds) return false;
     b.ds = ds;
     b.scale = b.rt ? b.rt->scale : ds->scale;
+    if (motion && ds && b.rt && b.rt->key == motion_.rt_key && b.rt->samples == motion_.samples) {
+        rtv[kMotionTarget] = motion_.drawn.rtv.Get();
+        k.motion = true;
+        b.motion = true;
+    }
     ID3D11DepthStencilView* dsv = ds ? ds->dsv.Get() : nullptr;
     bool views = Latch(binds_.rtv, rtv);
-    if (Latch(binds_.dsv, dsv) || views) ctx_->OMSetRenderTargets(4, rtv, dsv);
+    if (Latch(binds_.dsv, dsv) || views) ctx_->OMSetRenderTargets(kMotionTarget + 1, rtv, dsv);
     return true;
+}
+
+// half a title pixel to the centres and the inputs unshifted, as the Direct3D 12 renderer draws, and TAA's jitter
+// over the scene's draws; a draw without depth copies or filters the screen and stays put
+void D3D11Backend::TitleDrawConstants(const State& s, const Bound& b, DrawConstants& c) const {
+    FillDrawConstants(s, b.w, b.h, 1, c);
+    c.vpos_scale = 1 / b.scale;
+    bool screen = b.rt && !b.ds;
+    if (motion_.open && b.w == motion_.width && !screen) {
+        c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
+        c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
+    }
 }
 
 // the title's indices straight into the data ring, byte order fixed
@@ -1874,17 +1957,23 @@ void D3D11Backend::Draw(const State& s, const DrawArgs& a) {
     // no pixel shader: a depth only draw
     Variant* ps = s.ps ? EnsureVariant(s.ps, ps_opt) : nullptr;
     if (!vs || (s.ps && !ps) || (!vs->info.fetches.empty() && !a.streams)) return;
-    ID3D11VertexShader* vso = VertexShader(*vs);
-    ID3D11PixelShader* pso = ps ? PixelShader(*ps) : nullptr;
-    if (!vso || (ps && !pso)) return;
     static const ShaderInfo kNoPixelShader;
     const ShaderInfo& ps_info = ps ? ps->info : kNoPixelShader;
 
     StateKey k;
     Bound bound;
-    if (!BindTargets(s, ps_info, k, bound)) return;
+    bool motion = MotionWanted(s, ps_info);
+    if (!BindTargets(s, ps_info, k, bound, motion)) return;
     // saving the last target drew passes over what this draw set
-    if (cap_ && bound.rt && CapStep(bound.rt)) BindTargets(s, ps_info, k, bound);
+    if (cap_ && bound.rt && CapStep(bound.rt)) BindTargets(s, ps_info, k, bound, motion);
+    // without its motion variants the draw's motion is left to the depth's reprojection
+    if (bound.motion && !MotionVariants(s, vs_opt, ps_opt, vs, ps)) {
+        k = {};
+        if (!BindTargets(s, ps_info, k, bound)) return;
+    }
+    ID3D11VertexShader* vso = VertexShader(*vs);
+    ID3D11PixelShader* pso = ps ? PixelShader(*ps) : nullptr;
+    if (!vso || (ps && !pso)) return;
     FillKeyStates(s, bound.scale, k);
     if (!bound.ds) k.depth_control = 0;
     // the draw's uploads fit before either ring starts over
@@ -1903,11 +1992,10 @@ void D3D11Backend::Draw(const State& s, const DrawArgs& a) {
     BindTextures(s, vs->info, ShaderStage::Vertex, kVsTextures);
     BindTextures(s, ps_info, ShaderStage::Pixel, kPsTextures);
     DrawConstants c{};
-    // half a title pixel to the centres and the inputs unshifted, as the Direct3D 12 renderer draws
-    FillDrawConstants(s, bound.w, bound.h, 1, c);
-    c.vpos_scale = 1 / bound.scale;
+    TitleDrawConstants(s, bound, c);
     c.base_vertex = a.base_vertex;
     BindConstants(s, c);
+    if (bound.motion) BindMotion(s, a, vs->info);
     g_perf.draws++;
 
     float factor[4];
@@ -1937,8 +2025,13 @@ void D3D11Backend::Draw(const State& s, const DrawArgs& a) {
         std::fprintf(cap_, "%04u draw prim %u count %u into %ux%u rt %u ds %u vs %p ps %p\n", cap_i_++, a.prim,
                      count, bound.w, bound.h, rt, ds, static_cast<const void*>(vs), static_cast<const void*>(ps));
         CapState(cap_, s);
-        CapShader(s.vs, vs_opt, vs);
-        if (s.ps) CapShader(s.ps, ps_opt, ps);
+        // the variants drawn with, motion's included
+        ShaderOptions cap_vs = vs_opt;
+        ShaderOptions cap_ps = ps_opt;
+        cap_vs.motion = bound.motion;
+        cap_ps.motion = bound.motion;
+        CapShader(s.vs, cap_vs, vs);
+        if (s.ps) CapShader(s.ps, cap_ps, ps);
         CapConstants(cap_, "vs", s.consts, vs->info);
         CapConstants(cap_, "ps", s.consts + kConstBytes, ps_info);
         CapStreams(cap_, a, vs->info, min, max);
@@ -1957,7 +2050,15 @@ void D3D11Backend::Draw(const State& s, const DrawArgs& a) {
 // D3D Clear, within the scissor: a whole target clear also clears the targets its EDRAM range holds
 void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], float z, uint32_t stencil,
                          const Rect* rect) {
-    // the Direct3D 12 renderer's passes ride in marker clears, which this renderer leaves out
+    if (flags & kClearMotionBegin) {
+        if (rect) BeginMotion(s, MotionCameraAt(UnpackOcclusion(color, z, stencil, *rect).method));
+        return;
+    }
+    if (flags & kClearSceneEnd) {
+        EndScene(s);
+        return;
+    }
+    // the Direct3D 12 renderer's other passes ride in marker clears, which this renderer leaves out
     if (flags & ~(kClearColors | kClearZ | kClearStencil)) return;
     g_perf.clears++;
     uint32_t height = TargetHeight(s);
@@ -2416,6 +2517,7 @@ void D3D11Backend::ApplySettings() {
     if (scale != scale_) {
         DropTargets();
         scale_ = scale;
+        taa_.reset = true;
         LOGR("D3D11: render scale %.3f", scale_);
     }
     if (app::Get().msaa != msaa_set_) {
@@ -2427,10 +2529,10 @@ void D3D11Backend::ApplySettings() {
 
 // The Direct3D 12 renderer's passes
 
-bool D3D11Backend::EnsurePassTarget(PassTarget& t, DXGI_FORMAT fmt, uint32_t w, uint32_t h) {
-    if (t.srv && t.w == w && t.h == h && t.fmt == fmt) return true;
+bool D3D11Backend::EnsurePassTarget(PassTarget& t, DXGI_FORMAT fmt, uint32_t w, uint32_t h, uint32_t samples) {
+    if (t.srv && t.w == w && t.h == h && t.samples == samples && t.fmt == fmt) return true;
     t = {};
-    D3D11_TEXTURE2D_DESC d{w, h, 1, 1, fmt, {1, 0}, D3D11_USAGE_DEFAULT,
+    D3D11_TEXTURE2D_DESC d{w, h, 1, 1, fmt, {samples, 0}, D3D11_USAGE_DEFAULT,
                            D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
     if (FAILED(dev_->CreateTexture2D(&d, nullptr, &t.tex)) ||
         FAILED(dev_->CreateRenderTargetView(t.tex.Get(), nullptr, &t.rtv)) ||
@@ -2441,6 +2543,7 @@ bool D3D11Backend::EnsurePassTarget(PassTarget& t, DXGI_FORMAT fmt, uint32_t w, 
     }
     t.w = w;
     t.h = h;
+    t.samples = samples;
     t.fmt = fmt;
     return true;
 }
@@ -2463,12 +2566,13 @@ bool D3D11Backend::FullPass(const FullDraw& d) {
     }
     // the target first: a source still bound as one would be dropped from the shader
     ctx_->OMSetRenderTargets(1, &d.rtv, nullptr);
+    uint32_t bytes = (d.floats * 4 + kCbAlign - 1) / kCbAlign * kCbAlign;
     Reserve(consts_, kDrawConsts);
-    Alloc a = Upload(consts_, kCbAlign, kCbAlign);
-    if (a.cpu) std::memcpy(a.cpu, d.p, 8 * sizeof(float));
+    Alloc a = Upload(consts_, bytes, kCbAlign);
+    if (a.cpu) std::memcpy(a.cpu, d.p, d.floats * sizeof(float));
     Unmap();
     UINT first = a.offset / 16;
-    UINT count = kCbAlign / 16;
+    UINT count = bytes / 16;
     ctx_->VSSetConstantBuffers1(1, 1, consts_.buffer.GetAddressOf(), &first, &count);
     ctx_->PSSetConstantBuffers1(1, 1, consts_.buffer.GetAddressOf(), &first, &count);
     ctx_->VSSetShader(s.vs.Get(), nullptr, 0);
@@ -2542,6 +2646,254 @@ ID3D11ShaderResourceView* D3D11Backend::Smaa(ID3D11ShaderResourceView* src, uint
     blend.src[1] = smaa_[1].srv.Get();
     bool ok = FullPass(edges) && FullPass(weights) && FullPass(blend);
     return ok ? smaa_[2].srv.Get() : nullptr;
+}
+
+// Motion vectors
+
+// the scene's colour target: its draws write motion beside it until the scene's end, for TAA alone here
+void D3D11Backend::BeginMotion(const State& s, const MotionCamera& camera) {
+    motion_.open = false;
+    motion_.completed = false;
+    Target* rt = Taa() ? ColorTarget(s, 0, TargetHeight(s)) : nullptr;
+    if (!rt || !EnsureMotionTargets(rt->w, rt->h, rt->samples)) {
+        motion_.has_last = false;
+        return;
+    }
+    float clip[16];
+    ClipMatrix(camera, clip);
+    if (!InvertMatrix(clip, motion_.inverse)) {
+        motion_.has_last = false;
+        return;
+    }
+    float* reproject = motion_.reproject;
+    if (!motion_.has_last || !Reprojection(clip, motion_.last_clip, reproject)) {
+        std::fill(reproject, reproject + 16, 0.0f);
+        for (int i = 0; i < 4; i++) reproject[i * 5] = 1;
+        taa_.reset = true;
+    }
+    if (cap_) {
+        const float* p = camera.proj;
+        const float* v = camera.view;
+        const char* last = motion_.has_last ? "with" : "no";
+        std::fprintf(cap_, "%04u motion begin: proj %g %g %g %g, view at %g %g %g, %s last\n", cap_i_++, p[0], p[5],
+                     p[10], p[14], v[12], v[13], v[14], last);
+    }
+    std::memcpy(motion_.last_clip, clip, sizeof(clip));
+    motion_.has_last = true;
+    for (uint32_t prev = 0; prev < 2; prev++) {
+        MotionConstants& c = motion_.consts[prev];
+        c = {};
+        std::memcpy(c.reproject, reproject, sizeof(c.reproject));
+        c.prev = prev;
+    }
+    motion_history_.Begin();
+    const float none[4] = {kNoMotion, kNoMotion, 0, 0};
+    ctx_->ClearRenderTargetView(motion_.drawn.rtv.Get(), none);
+    motion_.rt_key = rt->key;
+    motion_.width = rt->width;
+    motion_.draws = 0;
+    motion_.matched = 0;
+    uint32_t i = taa_.jitters++ % kJitterPhases + 1;
+    jitter_[0] = Halton(i, 2) - 0.5f;
+    jitter_[1] = Halton(i, 3) - 0.5f;
+    motion_.open = true;
+}
+
+void D3D11Backend::EndMotion(const State& s) {
+    if (!std::exchange(motion_.open, false)) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    bool same = rt && ds && rt->key == motion_.rt_key && ds->samples == motion_.samples;
+    if (!same || ds->w != motion_.w || ds->h != motion_.h) {
+        if (cap_) std::fprintf(cap_, "%04u motion: the scene's targets are no longer bound\n", cap_i_++);
+        return;
+    }
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    TitleDrawConstants(s, b, d);
+    CompleteMotion(*ds, d);
+    motion_.completed = true;
+    if (cap_) {
+        std::fprintf(cap_, "%04u motion: %u draws, %u matched to last frame\n", cap_i_++, motion_.draws,
+                     motion_.matched);
+    }
+}
+
+// the scene's end: its motion completed, then TAA over its colour target; once a frame
+void D3D11Backend::EndScene(const State& s) {
+    if (!motion_.open) return;
+    EndMotion(s);
+    Target* rt = ColorTarget(s, 0, TargetHeight(s));
+    if (Taa() && motion_.completed && rt && rt->key == motion_.rt_key) ResolveTemporal(*rt);
+    jitter_[0] = 0;
+    jitter_[1] = 0;
+}
+
+bool D3D11Backend::EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples) {
+    if (motion_.done.srv && motion_.w == w && motion_.h == h && motion_.samples == samples) return true;
+    motion_.w = 0;
+    motion_.h = 0;
+    if (!EnsurePassTarget(motion_.drawn, kMotionFormat, w, h, samples) ||
+        !EnsurePassTarget(motion_.done, kMotionFormat, w, h)) {
+        return false;
+    }
+    motion_.w = w;
+    motion_.h = h;
+    motion_.samples = samples;
+    return true;
+}
+
+// a draw that writes depth and its colour unblended, or a depth tested one blended by its alpha (foliage, glass)
+bool D3D11Backend::MotionWanted(const State& s, const ShaderInfo& ps) const {
+    constexpr uint32_t kOpaque = 0x00010001;
+    constexpr uint32_t kAlphaBlend = 0x07060706;  // src alpha, one minus src alpha
+    if (!motion_.open || !(ps.exports & 1) || !Bits(s.Reg(kRbColorMask), 0, 4)) return false;
+    uint32_t depth = s.Reg(kRbDepthControl);
+    bool tested = Bits(depth, 1, 1);
+    bool writes_depth = tested && Bits(depth, 2, 1);
+    uint32_t blend = s.Reg(kRbBlendControl0) & 0x1FFF1FFF;
+    if (blend == kAlphaBlend) return tested;
+    return writes_depth && blend == kOpaque;
+}
+
+// the draw's variants with motion, false when either failed to build
+bool D3D11Backend::MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs,
+                                  Variant*& ps) {
+    vs_opt.motion = true;
+    ps_opt.motion = true;
+    Variant* moving_vs = EnsureVariant(s.vs, vs_opt);
+    Variant* moving_ps = EnsureVariant(s.ps, ps_opt);
+    if (!moving_vs || !moving_ps) return false;
+    vs = moving_vs;
+    ps = moving_ps;
+    return true;
+}
+
+// the draw's vertex constants last frame when a draw of the same signature and object matches, else none
+void D3D11Backend::BindMotion(const State& s, const DrawArgs& a, const ShaderInfo& vs) {
+    // c4 to c7: the world view projection's rows, whose translation column is the object's origin in clip space
+    constexpr uint32_t kWorldViewProj = 4;
+    constexpr float kPlaceSteps = 16;  // a position's grid, so a still object's comes back the same each frame
+    uint64_t stream = 0;
+    uint64_t first = 0;
+    if (!vs.fetches.empty() && a.streams) {
+        stream = uint64_t(uintptr_t(a.streams[0].data));
+        first = a.streams[0].first;
+    }
+    const uint64_t parts[6] = {uint64_t(uintptr_t(s.vs)), uint64_t(uintptr_t(a.indices)),
+                               uint64_t(a.count) << 32 | a.start, uint64_t(uint32_t(a.base_vertex)), stream, first};
+    uint64_t signature = Hash64(parts, sizeof(parts));
+    auto reads = [&](uint32_t constant) { return vs.constants[constant / 128] >> (constant / 2 % 64) & 1; };
+    bool placed = reads(kWorldViewProj) && reads(kWorldViewProj + 2);
+    float origin[4] = {};
+    for (uint32_t r = 0; r < 4 && placed; r++) {
+        float t = std::bit_cast<float>(Be32(s.consts + (kWorldViewProj + r) * 16 + 12));
+        for (uint32_t c = 0; c < 4; c++) origin[c] += t * motion_.inverse[r * 4 + c];
+    }
+    placed = placed && std::isfinite(origin[3]) && origin[3] != 0;
+    float pos[3];
+    for (uint32_t i = 0; i < 3 && placed; i++) {
+        pos[i] = std::round(origin[i] / origin[3] * kPlaceSteps) / kPlaceSteps;
+        placed = std::isfinite(pos[i]);
+    }
+    MotionHistory::Draw& now = motion_history_.Record(signature, placed ? pos : nullptr, vs.constants, s.consts);
+    const MotionHistory::Draw* last = motion_history_.Match(now);
+    if (last) {
+        Alloc up = Upload(consts_, kConstBytes, kCbAlign);
+        if (up.cpu) motion_history_.Copy(*last, up.cpu);
+        SetConstantBuffer(ShaderStage::Vertex, kCbPrevFloats, up.offset, kConstBytes);
+        motion_.matched++;
+    } else {
+        // the draw's own floats, which MotionConstants::prev 0 leaves unread
+        SetConstantBuffer(ShaderStage::Vertex, kCbPrevFloats, const_offset_[0], const_size_[0]);
+        if (cap_) {
+            const char* how = placed ? "placed" : "unplaced";
+            std::fprintf(cap_, "     motion %s: no match, left to the depth's reprojection\n", how);
+        }
+    }
+    motion_.draws++;
+    BindBuffer(1, kCbMotion, &motion_.consts[last ? 1 : 0], sizeof(MotionConstants));
+}
+
+// kMotionHlsl into the completed target; d maps the title's ndc over the depth target as its draws did
+void D3D11Backend::CompleteMotion(Target& depth, const DrawConstants& d) {
+    float c[24];
+    std::memcpy(c, motion_.reproject, sizeof(motion_.reproject));
+    // a pixel centre's host ndc back through the viewport to the title's; the host holds depth reversed,
+    // 1 - (ndc depth * zs + zo)
+    const float rest[8] = {2.0f / float(motion_.w) / d.ndc_scale[0], -2.0f / float(motion_.h) / d.ndc_scale[1],
+                           (-1 - d.ndc_offset[0]) / d.ndc_scale[0], (1 - d.ndc_offset[1]) / d.ndc_scale[1],
+                           -d.ndc_scale[2], 1 - d.ndc_offset[2], d.ndc_scale[0] * 0.5f, d.ndc_scale[1] * -0.5f};
+    std::memcpy(c + 16, rest, sizeof(rest));
+    ID3D11RenderTargetView* done = motion_.done.rtv.Get();
+    ID3D11ShaderResourceView* drawn = motion_.drawn.srv.Get();
+    FullDraw pass{.hlsl = kMotionHlsl, .ps = "motion", .rtv = done, .w = motion_.w, .h = motion_.h,
+                  .src = {depth.srv.Get(), drawn}, .p = c, .floats = 24};
+    // a multisampled scene's at t2 and t3
+    if (motion_.samples > 1) {
+        pass.ps = "motion_ms";
+        pass.src[0] = nullptr;
+        pass.src[1] = nullptr;
+        pass.src[2] = depth.srv.Get();
+        pass.src[3] = drawn;
+    }
+    FullPass(pass);
+}
+
+// TAA
+
+// the scene into this frame's history over last frame's, then sharpened back into the scene's target
+void D3D11Backend::ResolveTemporal(Target& scene) {
+    // multisampled with MSAA picked over TAA: the scene stays as drawn
+    if (scene.samples > 1) return;
+    // made again, the histories hold nothing yet
+    if (taa_.history[0].w != scene.w || taa_.history[0].h != scene.h) taa_.reset = true;
+    if (!EnsurePassTarget(taa_.history[0], kTaaFormat, scene.w, scene.h) ||
+        !EnsurePassTarget(taa_.history[1], kTaaFormat, scene.w, scene.h)) {
+        return;
+    }
+    // a history older than the last present shows another view
+    bool reset = taa_.reset || presents_ - taa_.last > 1;
+    uint32_t prev = taa_.now;
+    uint32_t now = prev ^ 1;
+    const float p[8] = {jitter_[0] / scene.w, jitter_[1] / scene.h, reset ? 1.0f : 0.0f};
+    taa_.reset = !FullPass({.hlsl = kTaaHlsl, .ps = "taa", .rtv = taa_.history[now].rtv.Get(), .w = scene.w,
+                            .h = scene.h,
+                            .src = {scene.srv.Get(), taa_.history[prev].srv.Get(), motion_.done.srv.Get()},
+                            .p = p});
+    if (taa_.reset) return;
+    taa_.now = now;
+    taa_.last = presents_;
+    // the history keeps the scene's alpha, unjittered
+    ID3D11ShaderResourceView* history = taa_.history[now].srv.Get();
+    const float none[2] = {};
+    if (!DrawSharpened(history, history, none, scene)) DrawStretched(history, scene);
+}
+
+// src over the whole of out
+void D3D11Backend::DrawStretched(ID3D11ShaderResourceView* src, Target& out) {
+    PassConstants c;
+    c.rect[2] = 1;
+    c.rect[3] = 1;
+    c.opts[1] = 1;  // alpha kept
+    c.opts[2] = 1;  // one tap
+    c.opts[3] = 1;
+    D3D11_VIEWPORT vp{0, 0, float(out.w), float(out.h), 0, 1};
+    RECT sc{0, 0, LONG(out.w), LONG(out.h)};
+    RunPass(Pass::Blit, out.rtv.Get(), src, c, vp, sc);
+}
+
+// TAA's frame into out through AMD CAS, alpha from alpha shift uv over; false when its pass can't be made
+bool D3D11Backend::DrawSharpened(ID3D11ShaderResourceView* src, ID3D11ShaderResourceView* alpha, const float shift[2],
+                                 Target& out) {
+    static const std::string hlsl = std::string(kCasDefines) + kFfxA + kCasLoad + kFfxCas + kCasPass;
+    // CasSetup (ffx_cas.h) without scaling, at sharpness 0, AMD's default with the least ringing
+    constexpr float kSharpness = 0.0f;
+    float sharp = -1.0f / std::lerp(8.0f, 5.0f, kSharpness);
+    const float p[8] = {sharp, 0, 8, 0, shift[0], shift[1], 0, 0};
+    return FullPass({.hlsl = hlsl.c_str(), .ps = "cas", .rtv = out.rtv.Get(), .w = out.w, .h = out.h,
+                     .src = {src, alpha}, .p = p});
 }
 
 // Capture

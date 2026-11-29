@@ -35,6 +35,7 @@
 #include "core/input.h"
 #include "d3d/fsr.h"
 #include "d3d/occlusion.h"
+#include "gpu/backend.h"
 
 namespace sr {
 
@@ -56,6 +57,8 @@ const char* const kDumpFormatNames[] = {"PNG", "DDS"};
 const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
 const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO", "RTAO"};
 const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
+constexpr app::Renderer kRenderers[] = {app::Renderer::D3D12, app::Renderer::D3D11};
+const char* const kRendererNames[] = {"DIRECT3D 12", "DIRECT3D 11"};
 constexpr uint32_t kDistances[] = {1, 2, 4, 6, 8};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
@@ -167,6 +170,7 @@ enum RowId {
     kInfiniteAmmo,
     kLoadout,
     kNoclip,
+    kRenderer,
 };
 
 constexpr Row kSettingsRows[] = {
@@ -182,6 +186,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kFpsCounter, "FPS COUNTER"},
     {Kind::Value, kColourBlind, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
+    {Kind::Value, kRenderer, "RENDERER"},
     {Kind::Value, kAmbientOcclusion, "AMBIENT OCCLUSION"},
     {Kind::Value, kVolumetricClouds, "VOLUMETRIC CLOUDS"},
     {Kind::Value, kAntiAliasing, "ANTI ALIASING"},
@@ -494,6 +499,19 @@ void StepRenderResolution(app::Settings& s, int step, char (&text)[64]) {
     std::snprintf(text, sizeof(text), "%u%% (%ux%u)", percent, out.width * percent / 100, out.height * percent / 100);
 }
 
+// one the PC can't start reads (NOT SUPPORTED); the next frame draws with the one picked
+void StepRenderer(app::Settings& s, int step, char (&text)[64]) {
+    int count = int(std::size(kRenderers));
+    int i = int(std::find(std::begin(kRenderers), std::end(kRenderers), s.renderer) - std::begin(kRenderers));
+    i = std::min(i, count - 1);
+    if (step) {
+        i = StepIndex(i, step, count);
+        s.renderer = kRenderers[i];
+    }
+    const char* note = gpu::Supported(kRenderers[i]) ? "" : " (NOT SUPPORTED)";
+    std::snprintf(text, sizeof(text), "%s%s", kRendererNames[i], note);
+}
+
 void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
     switch (id) {
         case kMonitor:
@@ -549,6 +567,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             std::snprintf(text, sizeof(text), "%s", kColourBlindNames[std::min(mode, 3u)]);
             break;
         }
+        case kRenderer:
+            StepRenderer(s, step, text);
+            break;
         case kAmbientOcclusion:
             StepName(Get().ambient_occlusion, kAmbientOcclusionNames, step, text);
             if (Get().ambient_occlusion == gpu::kAoRtao && !RayTracing()) {
@@ -735,6 +756,7 @@ void RestoreDefaults(int page) {
     Get().taa = Settings{}.taa;
     Get().fsr = Settings{}.fsr;
     Get().frame_generation = Settings{}.frame_generation;
+    s.renderer = def.renderer;
     Get().ambient_occlusion = Settings{}.ambient_occlusion;
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
     Get().shadow_filter = Settings{}.shadow_filter;

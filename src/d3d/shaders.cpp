@@ -340,10 +340,10 @@ float3 CubeDir(float3 c) {
 }
 )";
 
-// FXC lacks HLSL 2021's select and or; its ?: and || run per component
+// FXC lacks HLSL 2021's select and or; its ?: and || run per component. Swizzles take b6, past motion's b4 and b5
 const char* kDxbcPrelude = R"(#define select(c, a, b) ((c) ? (a) : (b))
 #define or(a, b) ((a) || (b))
-cbuffer Swizzles : register(b4) { uint4 g_swizzles[8]; };
+cbuffer Swizzles : register(b6) { uint4 g_swizzles[8]; };
 float4 Swizzled(float4 v, uint t) {
     uint m = g_swizzles[t >> 2][t & 3];
     float c[6] = {v.x, v.y, v.z, v.w, 0, 1};

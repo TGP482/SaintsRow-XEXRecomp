@@ -77,6 +77,8 @@ constexpr DXGI_FORMAT kSmaaWeightFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
 constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT kAoFormat = DXGI_FORMAT_R16G16_FLOAT;  // occlusion, view distance
+constexpr DXGI_FORMAT kCloudFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // in scatter, transmittance in a
+constexpr DXGI_FORMAT kSkyMaskFormat = DXGI_FORMAT_R8_UNORM;
 
 // kViewHlsl's passes over hlsl, as FullPass takes them: [1] reads a multisampled depth
 std::array<std::string, 2> ViewPasses(const char* hlsl) {
@@ -174,6 +176,7 @@ struct Target {
     ComPtr<ID3D11Texture2D> tex;
     ComPtr<ID3D11RenderTargetView> rtv;
     ComPtr<ID3D11DepthStencilView> dsv;
+    ComPtr<ID3D11DepthStencilView> dsv_read;  // depth and stencil read only, beside srv
     ComPtr<ID3D11ShaderResourceView> srv;  // the whole target, by sample when multisampled; depth as its float
     bool depth = false;
     Edram surface;
@@ -413,6 +416,7 @@ struct FullDraw {
     uint32_t floats = 8;  // of p
     const RECT* scissor = nullptr;  // the whole target without
     ID3D11BlendState* blend = nullptr;
+    ID3D11DepthStencilView* stencil = nullptr;  // read only: drawn where its stencil is 0
 };
 
 enum class Pass : uint32_t { Resolve, ResolveMs, ResolveFilter, Blit, ClearDepth, Count };
@@ -575,6 +579,9 @@ private:
     void ShadowMask(const State& s, const OcclusionArgs& a);
     void ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]);
     ID3D11BlendState* OcclusionBlend();
+    // the volumetric clouds over the sky's pixels
+    void VolumetricClouds(const State& s, const OcclusionArgs& a);
+    static bool SkyDraw(const State& s);
 
     // motion vectors of the scene's draws, then TAA over the scene where they end
     static bool Taa() { return sr::Get().taa; }
@@ -668,6 +675,7 @@ private:
     ComPtr<ID3D11SamplerState> point_;
     ComPtr<ID3D11RasterizerState> pass_raster_;
     ComPtr<ID3D11DepthStencilState> pass_depth_[2];  // none, then clear_depth's: written always
+    ComPtr<ID3D11DepthStencilState> pass_stencil_;   // stencil EQUAL, nothing written
     std::vector<ComPtr<ID3D11Query>> queries_ = std::vector<ComPtr<ID3D11Query>>(kQuerySlots);
     std::vector<uint8_t> open_ = std::vector<uint8_t>(kQuerySlots);
 
@@ -692,6 +700,11 @@ private:
     PassTarget ao_[2];       // ambient occlusion's raw pass and first blur
     PassTarget shadow_mask_;  // the stencil volumes' mask and its casters' distance, never shrunk
     ComPtr<ID3D11BlendState> ao_blend_;
+    PassTarget clouds_;    // the march at half size, never shrunk
+    PassTarget sky_mask_;  // 1 where the sky draws, at the scene's samples
+    bool sky_drawn_ = false;       // since the last colour or stencil clear
+    bool clouds_pending_ = false;  // a marker came, the sky still to draw
+    OcclusionArgs clouds_args_;
 
     // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
     struct Motion {
@@ -942,6 +955,14 @@ void D3D11Backend::CreateFrames() {
                     D3D11_COMPARISON_ALWAYS};
     dd.BackFace = dd.FrontFace;
     dev_->CreateDepthStencilState(&dd, &pass_depth_[1]);
+    dd = {};
+    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    dd.DepthFunc = D3D11_COMPARISON_ALWAYS;
+    dd.StencilEnable = TRUE;
+    dd.StencilReadMask = 0xFF;
+    dd.FrontFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_EQUAL};
+    dd.BackFace = dd.FrontFace;
+    dev_->CreateDepthStencilState(&dd, &pass_stencil_);
 }
 
 // the GPU past the frame that last used slot f
@@ -1048,6 +1069,8 @@ void D3D11Backend::MakeTargetViews(Target& t) {
         dv.Format = kDepthFormat;
         dv.ViewDimension = ms ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
         dev_->CreateDepthStencilView(t.tex.Get(), &dv, &t.dsv);
+        dv.Flags = D3D11_DSV_READ_ONLY_DEPTH | D3D11_DSV_READ_ONLY_STENCIL;
+        dev_->CreateDepthStencilView(t.tex.Get(), &dv, &t.dsv_read);
         sv.Format = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
     } else {
         D3D11_RENDER_TARGET_VIEW_DESC rv{};
@@ -1964,6 +1987,7 @@ void D3D11Backend::Unbind() { binds_ = {}; }
 
 void D3D11Backend::Draw(const State& s, const DrawArgs& a) {
     if (!s.vs || !s.consts || !s.fetch || !a.count) return;
+    if (SkyDraw(s)) sky_drawn_ = true;
     // a cull of both faces draws nothing
     if (Bits(s.Reg(kPaSuScModeCntl), 0, 2) == 3) return;
     ShaderOptions vs_opt;
@@ -2087,6 +2111,12 @@ void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
+    // the sky draws after the clouds' marker: they go in before the scene's next resolve
+    if (flags & kClearClouds) {
+        clouds_pending_ = rect != nullptr;
+        if (rect) clouds_args_ = UnpackOcclusion(color, z, stencil, *rect);
+        return;
+    }
     // the Direct3D 12 renderer's other passes ride in marker clears, which this renderer leaves out
     if (flags & ~(kClearColors | kClearZ | kClearStencil)) return;
     g_perf.clears++;
@@ -2103,6 +2133,9 @@ void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], f
                      color[0], color[1], color[2], color[3], z, stencil, r.x1, r.y1, r.x2, r.y2);
         CapState(cap_, s);
     }
+    // interiors clear the stencil for their lights after the sky, which leaves no sky mask
+    if (flags & (kClearColors | kClearStencil)) sky_drawn_ = false;
+    if (flags & kClearColors) clouds_pending_ = false;
     auto clear = [&](Target* t, uint32_t which) {
         if (!t) return;
         if (cap_ && !t->depth) CapStep(t);
@@ -2118,6 +2151,10 @@ void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], f
 
 // D3D Resolve: the target's rect to the texture at dst_base, held on the host and read in place of guest memory
 void D3D11Backend::Resolve(const State& s, const ResolveArgs& r) {
+    if (clouds_pending_ && sky_drawn_) {
+        clouds_pending_ = false;
+        VolumetricClouds(s, clouds_args_);
+    }
     g_perf.resolves++;
     uint32_t height = std::max<uint32_t>(TargetHeight(s), uint32_t(r.rect.y2));
     Target* src = r.source < 4 ? ColorTarget(s, r.source, height) : DepthTarget(s, height);
@@ -2594,7 +2631,7 @@ bool D3D11Backend::FullPass(const FullDraw& d) {
         if (s.failed) return false;
     }
     // the target first: a source still bound as one would be dropped from the shader
-    ctx_->OMSetRenderTargets(1, &d.rtv, nullptr);
+    ctx_->OMSetRenderTargets(1, &d.rtv, d.stencil);
     uint32_t bytes = (d.floats * 4 + kCbAlign - 1) / kCbAlign * kCbAlign;
     Reserve(consts_, kDrawConsts);
     Alloc a = Upload(consts_, bytes, kCbAlign);
@@ -2616,7 +2653,7 @@ bool D3D11Backend::FullPass(const FullDraw& d) {
     ctx_->RSSetViewports(1, &vp);
     ctx_->RSSetScissorRects(1, &sc);
     ctx_->OMSetBlendState(d.blend, nullptr, 0xFFFFFFFF);
-    ctx_->OMSetDepthStencilState(pass_depth_[0].Get(), 0);
+    ctx_->OMSetDepthStencilState(d.stencil ? pass_stencil_.Get() : pass_depth_[0].Get(), 0);
     ctx_->Draw(3, 0);
     ID3D11ShaderResourceView* none[kFullViews] = {};
     ctx_->PSSetShaderResources(0, kFullViews, none);
@@ -2768,6 +2805,61 @@ void D3D11Backend::ShadowMask(const State& s, const OcclusionArgs& a) {
     soft.rtv = rt->rtv.Get();
     soft.src[1] = shadow_mask_.srv.Get();
     if (FullPass(caster)) FullPass(soft);
+}
+
+// Volumetric clouds
+
+// the sky's pixels masked by its stencil test, the clouds marched at half size there, then blended into them
+void D3D11Backend::VolumetricClouds(const State& s, const OcclusionArgs& a) {
+    if (cap_) std::fprintf(cap_, "%04u volumetric clouds%s\n", cap_i_++, sky_drawn_ ? "" : ", no sky drawn");
+    if (!sky_drawn_) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples) return;
+    uint32_t w = (rt->w + 1) / 2;
+    uint32_t h = (rt->h + 1) / 2;
+    uint32_t march_w = std::max(w, clouds_.w);
+    uint32_t march_h = std::max(h, clouds_.h);
+    ID3D11BlendState* blend = OcclusionBlend();
+    if (!blend || !EnsurePassTarget(clouds_, kCloudFormat, march_w, march_h) ||
+        !EnsurePassTarget(sky_mask_, kSkyMaskFormat, rt->w, rt->h, rt->samples)) {
+        return;
+    }
+    ApplySpanClear(*rt);
+    ApplySpanClear(*ds);
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    TitleDrawConstants(s, b, d);
+    // the whole target: s is the scene's first resolve, its scissor only the first tile
+    RECT rect{0, 0, LONG(rt->w), LONG(rt->h)};
+    float c[kAoConstants];
+    OcclusionConstants(a, d, rect, rt->w, rt->h, c);
+    // opt.xy: the march's size
+    c[16] = float(w);
+    c[17] = float(h);
+    CloudView view = CloudViewAt(a.method);
+    std::memcpy(c + kCloudConstantsAt, &view, sizeof(view));
+    static const std::array<std::string, 2> hlsl = ViewPasses(kCloudHlsl);
+    ID3D11ShaderResourceView* depth = ds->srv.Get();
+    FullDraw mask{.hlsl = hlsl[rt->samples > 1].c_str(), .ps = "sky_mask", .rtv = sky_mask_.rtv.Get(), .w = rt->w,
+                  .h = rt->h, .src = {depth}, .p = c, .floats = kAoConstants, .stencil = ds->dsv_read.Get()};
+    FullDraw march{.hlsl = mask.hlsl, .ps = "cloud_march", .rtv = clouds_.rtv.Get(), .w = w, .h = h,
+                   .src = {depth, nullptr, sky_mask_.srv.Get()}, .p = c, .floats = kAoConstants};
+    FullDraw apply{.hlsl = mask.hlsl, .ps = "cloud_apply", .rtv = rt->rtv.Get(), .w = rt->w, .h = rt->h,
+                   .src = {depth, clouds_.srv.Get(), sky_mask_.srv.Get()}, .p = c, .floats = kAoConstants,
+                   .blend = blend};
+    const float none[4] = {};
+    ctx_->ClearRenderTargetView(sky_mask_.rtv.Get(), none);
+    if (FullPass(mask) && FullPass(march)) FullPass(apply);
+}
+
+// the sky's draws: stencil EQUAL 0 with no depth test (RB_DEPTHCONTROL 1C700261, ref 0)
+bool D3D11Backend::SkyDraw(const State& s) {
+    uint32_t dc = s.Reg(kRbDepthControl);
+    bool stencil = Bits(dc, 0, 1) && !Bits(dc, 1, 1);
+    constexpr uint32_t kEqual = 2;
+    return stencil && Bits(dc, 8, 3) == kEqual && Bits(s.Reg(kRbStencilRefMask), 0, 8) == 0;
 }
 
 // SHADOW FILTERING's flag on each depth resolve the pixel shader samples

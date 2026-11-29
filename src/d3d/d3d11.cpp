@@ -76,6 +76,13 @@ constexpr DXGI_FORMAT kSmaaEdgeFormat = DXGI_FORMAT_R8G8_UNORM;
 constexpr DXGI_FORMAT kSmaaWeightFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
 constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+constexpr DXGI_FORMAT kAoFormat = DXGI_FORMAT_R16G16_FLOAT;  // occlusion, view distance
+
+// kViewHlsl's passes over hlsl, as FullPass takes them: [1] reads a multisampled depth
+std::array<std::string, 2> ViewPasses(const char* hlsl) {
+    std::string passes = std::string(kViewHlsl) + hlsl;
+    return {passes, "#define MS 1\n" + passes};
+}
 
 // constant buffer slots as the translated shaders read them: b0 the stage's floats, b1 flow, b2 draw, b3 vertex
 // fetch, b4 a motion draw's floats last frame, b5 its MotionConstants, b6 texture swizzles
@@ -404,6 +411,8 @@ struct FullDraw {
     ID3D11ShaderResourceView* src[kFullViews] = {};
     const float* p = nullptr;
     uint32_t floats = 8;  // of p
+    const RECT* scissor = nullptr;  // the whole target without
+    ID3D11BlendState* blend = nullptr;
 };
 
 enum class Pass : uint32_t { Resolve, ResolveMs, ResolveFilter, Blit, ClearDepth, Count };
@@ -561,6 +570,12 @@ private:
     bool EnsureSmaaLookups();
     ID3D11ShaderResourceView* Smaa(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h);
 
+    // ambient occlusion and SHADOW FILTERING; RTAO without ray tracing is GTAO
+    void Occlusion(const State& s, const OcclusionArgs& a);
+    void ShadowMask(const State& s, const OcclusionArgs& a);
+    void ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]);
+    ID3D11BlendState* OcclusionBlend();
+
     // motion vectors of the scene's draws, then TAA over the scene where they end
     static bool Taa() { return sr::Get().taa; }
     void BeginMotion(const State& s, const MotionCamera& camera);
@@ -674,6 +689,10 @@ private:
     float peak_nits_ = kDefaultPeakNits;
     float paper_nits_ = kDefaultPaperNits;
 
+    PassTarget ao_[2];       // ambient occlusion's raw pass and first blur
+    PassTarget shadow_mask_;  // the stencil volumes' mask and its casters' distance, never shrunk
+    ComPtr<ID3D11BlendState> ao_blend_;
+
     // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
     struct Motion {
         bool open = false;
@@ -781,6 +800,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
     if (!CreateDevice() || !CreateSwapChain() || !CreateRings()) return false;
     CreateFrames();
     if (!EnsurePass(Pass::Resolve)) return false;
+    if (!g_shader_hooks) g_shader_hooks = &ShadowFilterHooks();
     ImGui_ImplDX11_Init(dev_.Get(), ctx_.Get());
     scale_ = std::min(app::RenderScale(guest_h_), float(max_size_) / float(std::max(guest_w_, guest_h_)));
     msaa_set_ = app::Get().msaa;
@@ -1953,6 +1973,7 @@ void D3D11Backend::Draw(const State& s, const DrawArgs& a) {
     ps_opt.alpha_test = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
     FlatFetches(s, s.vs->info, vs_opt.flat);
     if (s.ps) FlatFetches(s, s.ps->info, ps_opt.flat);
+    if (s.ps && sr::Get().shadow_filter != sr::kFilterSharp) ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
     Variant* vs = EnsureVariant(s.vs, vs_opt);
     // no pixel shader: a depth only draw
     Variant* ps = s.ps ? EnsureVariant(s.ps, ps_opt) : nullptr;
@@ -2056,6 +2077,14 @@ void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], f
     }
     if (flags & kClearSceneEnd) {
         EndScene(s);
+        return;
+    }
+    if (flags & kClearOcclusion) {
+        if (rect) Occlusion(s, UnpackOcclusion(color, z, stencil, *rect));
+        return;
+    }
+    if (flags & kClearShadowMask) {
+        if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
     // the Direct3D 12 renderer's other passes ride in marker clears, which this renderer leaves out
@@ -2583,10 +2612,10 @@ bool D3D11Backend::FullPass(const FullDraw& d) {
     ctx_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx_->RSSetState(pass_raster_.Get());
     D3D11_VIEWPORT vp{0, 0, float(d.w), float(d.h), 0, 1};
-    RECT sc{0, 0, LONG(d.w), LONG(d.h)};
+    RECT sc = d.scissor ? *d.scissor : RECT{0, 0, LONG(d.w), LONG(d.h)};
     ctx_->RSSetViewports(1, &vp);
     ctx_->RSSetScissorRects(1, &sc);
-    ctx_->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    ctx_->OMSetBlendState(d.blend, nullptr, 0xFFFFFFFF);
     ctx_->OMSetDepthStencilState(pass_depth_[0].Get(), 0);
     ctx_->Draw(3, 0);
     ID3D11ShaderResourceView* none[kFullViews] = {};
@@ -2646,6 +2675,111 @@ ID3D11ShaderResourceView* D3D11Backend::Smaa(ID3D11ShaderResourceView* src, uint
     blend.src[1] = smaa_[1].srv.Get();
     bool ok = FullPass(edges) && FullPass(weights) && FullPass(blend);
     return ok ? smaa_[2].srv.Get() : nullptr;
+}
+
+// Ambient occlusion
+
+// multiplies occlusion from the bound depth into the bound colour target
+void D3D11Backend::Occlusion(const State& s, const OcclusionArgs& a) {
+    if (cap_) std::fprintf(cap_, "%04u occlusion method %u\n", cap_i_++, a.method);
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples) return;
+    if (!EnsurePassTarget(ao_[0], kAoFormat, rt->w, rt->h) || !EnsurePassTarget(ao_[1], kAoFormat, rt->w, rt->h)) {
+        return;
+    }
+    ID3D11BlendState* blend = OcclusionBlend();
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    TitleDrawConstants(s, b, d);
+    RECT rect = HostRect(GuestScissor(s, b.w, b.h), b.scale);
+    if (!blend || rect.right <= rect.left || rect.bottom <= rect.top) return;
+    ApplySpanClear(*rt);
+    ApplySpanClear(*ds);
+    float c[kAoConstants];
+    OcclusionConstants(a, d, rect, rt->w, rt->h, c);
+    static const std::array<std::string, 2> hlsl = ViewPasses(kAoHlsl);
+    ID3D11ShaderResourceView* depth = ds->srv.Get();
+    FullDraw raw{.hlsl = hlsl[ds->samples > 1].c_str(), .ps = a.method == kAoSsao ? "occlusion" : "gtao",
+                 .rtv = ao_[0].rtv.Get(), .w = rt->w, .h = rt->h, .src = {depth}, .p = c, .floats = kAoConstants,
+                 .scissor = &rect};
+    // c[18] and c[19]: the blur's step
+    FullDraw across = raw;
+    across.ps = "occlusion_blur";
+    across.rtv = ao_[1].rtv.Get();
+    across.src[1] = ao_[0].srv.Get();
+    FullDraw down = across;
+    down.ps = "occlusion_apply";
+    down.rtv = rt->rtv.Get();
+    down.src[1] = ao_[1].srv.Get();
+    down.blend = blend;
+    if (!FullPass(raw)) return;
+    c[18] = 1;
+    if (!FullPass(across)) return;
+    c[18] = 0;
+    c[19] = 1;
+    FullPass(down);
+}
+
+// dst = dst * src.a + src; the alpha the game's blends read stays
+ID3D11BlendState* D3D11Backend::OcclusionBlend() {
+    if (ao_blend_) return ao_blend_.Get();
+    D3D11_BLEND_DESC d{};
+    d.RenderTarget[0] = {TRUE, D3D11_BLEND_ONE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO,
+                         D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+    dev_->CreateBlendState(&d, &ao_blend_);
+    return ao_blend_.Get();
+}
+
+// Shadow filtering
+
+// the bound target holds the stencil volumes' mask, the depth the pass that drew it: filtered in place before the
+// game resolves it
+void D3D11Backend::ShadowMask(const State& s, const OcclusionArgs& a) {
+    uint32_t filter = sr::Get().shadow_filter;
+    if (cap_) std::fprintf(cap_, "%04u shadow mask filter %u\n", cap_i_++, filter);
+    if (filter == sr::kFilterSharp) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != 1) return;
+    uint32_t mask_w = std::max(rt->w, shadow_mask_.w);
+    uint32_t mask_h = std::max(rt->h, shadow_mask_.h);
+    if (!EnsurePassTarget(shadow_mask_, kAoFormat, mask_w, mask_h)) return;
+    ApplySpanClear(*rt);
+    ApplySpanClear(*ds);
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    TitleDrawConstants(s, b, d);
+    RECT rect{0, 0, LONG(rt->w), LONG(rt->h)};
+    float c[kAoConstants];
+    OcclusionConstants(a, d, rect, rt->w, rt->h, c);
+    // opt.xy
+    c[16] = kMaskSoftRadius;
+    c[17] = filter == sr::kFilterPcss ? 1.0f : 0.0f;
+    CloudView view = CloudViewAt(a.method);
+    std::memcpy(c + kCloudConstantsAt, &view, sizeof(view));
+    static const std::array<std::string, 2> hlsl = ViewPasses(kShadowMaskHlsl);
+    FullDraw caster{.hlsl = hlsl[ds->samples > 1].c_str(), .ps = "mask_caster", .rtv = shadow_mask_.rtv.Get(),
+                    .w = rt->w, .h = rt->h, .src = {ds->srv.Get(), rt->srv.Get()}, .p = c, .floats = kAoConstants};
+    FullDraw soft = caster;
+    soft.ps = "mask_soft";
+    soft.rtv = rt->rtv.Get();
+    soft.src[1] = shadow_mask_.srv.Get();
+    if (FullPass(caster)) FullPass(soft);
+}
+
+// SHADOW FILTERING's flag on each depth resolve the pixel shader samples
+void D3D11Backend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]) {
+    uint8_t mode = sr::Get().shadow_filter == sr::kFilterPcss ? kShadowPcss : kShadowSoft;
+    for (uint32_t i = 0; i < info.textures.size() && i < 32; i++) {
+        uint32_t fetch[6];
+        ReadFetch(s, info.textures[i].fetch, fetch);
+        xenos::TextureFetch t = xenos::DecodeTextureFetch(fetch);
+        bool depth = t.format == xenos::TexFormat::k_24_8 || t.format == xenos::TexFormat::k_24_8_FLOAT;
+        if (depth && FindResolved(t, info.textures[i])) flags[i] |= mode;
+    }
 }
 
 // Motion vectors

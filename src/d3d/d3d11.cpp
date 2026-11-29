@@ -43,6 +43,7 @@
 #include "d3d/cas_shader.h"
 #include "d3d/motion.h"
 #include "d3d/pass_hlsl.h"
+#include "d3d/pipeline_list.h"
 #include "d3d/renderer_common.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
@@ -825,6 +826,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
     latency::Enable(false);
     LOGR("D3D11: %ux%u title, %ux%u window, render scale %.3f", width, height, swap_w_, swap_h_, scale_);
     started_ = true;
+    ListPipelinesFor(ShaderTarget::Dxbc);
     return true;
 }
 
@@ -1209,6 +1211,7 @@ void D3D11Backend::ApplySpanClear(Target& t) {
 void D3D11Backend::Adopt(Shader& s, const std::string&) {
     auto& host = s.host[size_t(ShaderTarget::Dxbc)];
     if (!host) host = std::make_unique<DxbcShader>();
+    QueueListed(s);
 }
 
 Variant* D3D11Backend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
@@ -1227,7 +1230,7 @@ Variant* D3D11Backend::FindVariant(Shader* s, const ShaderOptions& opt) {
     if (v) return v.get();
     v = std::make_unique<Variant>();
     std::string hlsl = TranslateShader(s->stage, s->code.data(), s->code.size(), opt, v->info, ShaderTarget::Dxbc);
-    const wchar_t* profile = s->stage == ShaderStage::Vertex ? L"vs_5_0" : L"ps_5_0";
+    const wchar_t* profile = DxbcProfile(s->stage);
     g_perf.shaders++;
     if (FindHlsl(hlsl, profile, v->dxbc, ShaderTarget::Dxbc)) return v.get();
     BuildVariant(*v, hlsl, profile);

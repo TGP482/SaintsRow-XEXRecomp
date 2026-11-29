@@ -1347,8 +1347,6 @@ private:
 
 };
 
-void QueueListed(const Shader& s);
-
 // the renderer build threads make listed pipelines and store the cache with, held shared while one does
 std::shared_mutex g_d3d12_lock;
 D3D12Backend* g_d3d12 = nullptr;
@@ -1402,6 +1400,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
         std::unique_lock lock(g_d3d12_lock);
         g_d3d12 = this;
     }
+    ListPipelinesFor(ShaderTarget::Dxil);
     return true;
 }
 
@@ -2289,8 +2288,8 @@ std::vector<uint8_t> ListedDxil(uint64_t hash, const ListedCode& s, const Shader
     return dxil;
 }
 
-// made with the live renderer, while it is Direct3D 12
-void BuildListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code) {
+// Direct3D 12's: made with the live renderer, while it is this one
+void MakeListedDxil(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code) {
     {
         std::shared_lock lock(g_d3d12_lock);
         if (!g_d3d12) return;
@@ -2306,6 +2305,29 @@ void BuildListed(const ListedPipeline& e, const ListedCode& vs_code, const Liste
     if (ps_code) ps_bytes = {ps.data(), ps.size()};
     std::shared_lock lock(g_d3d12_lock);
     if (g_d3d12) g_d3d12->MakeListed(k, {vs.data(), vs.size()}, ps_bytes);
+}
+
+// Direct3D 11's: the entry's variants into its shader cache as its draws ask for them, its state objects left to a
+// first draw as they cost the driver little. RTAO's streamed out draws are Direct3D 12's alone, and motion is drawn
+// only with TAA
+void CompileListedDxbc(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code) {
+    if (e.key.stream_out) return;
+    bool taa = sr::Get().taa;
+    auto compile = [taa](const ListedCode& c, ShaderOptions opt) {
+        opt.sampler_heap = false;
+        opt.motion = opt.motion && taa;
+        ShaderInfo info;
+        std::string hlsl = TranslateShader(c.stage, c.code, c.dwords, opt, info, ShaderTarget::Dxbc);
+        std::vector<uint8_t> dxbc;
+        CompileHlsl(hlsl, DxbcProfile(c.stage), dxbc, ShaderTarget::Dxbc);
+    };
+    compile(vs_code, e.vs_opt);
+    if (ps_code) compile(*ps_code, e.ps_opt);
+}
+
+void BuildListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
+    if (target == ShaderTarget::Dxil) MakeListedDxil(e, vs_code, ps_code);
+    if (target == ShaderTarget::Dxbc) CompileListedDxbc(e, vs_code, ps_code);
 }
 
 // on a build thread; false when the cache made it at Init or another entry did
@@ -2334,10 +2356,13 @@ struct ListedShaders {
     std::unordered_map<uint64_t, std::vector<size_t>> uses;
     std::vector<bool> queued;
     bool started = false;
+    bool live = false;  // a renderer listed for
+    ShaderTarget target = ShaderTarget::Dxil;  // its compiler
 };
 std::mutex g_listed_lock;
 std::atomic<uint32_t> g_listed_queued{0};
 std::atomic<uint32_t> g_listed_done{0};
+std::atomic<uint32_t> g_listed_generation{0};  // a build queued for a renderer gone since is left out
 
 ListedShaders& Listed() {
     static ListedShaders l = [] {
@@ -2366,20 +2391,10 @@ void QueueEntry(ListedShaders& l, size_t i) {
     if (l.queued[i] || !vs || (e.ps_shader && !ps)) return;
     l.queued[i] = true;
     g_listed_queued++;
-    Post([&e, vs, ps] {
-        BuildListed(e, *vs, ps);
+    Post([&e, vs, ps, target = l.target, generation = g_listed_generation.load()] {
+        if (generation == g_listed_generation) BuildListed(e, *vs, ps, target);
         g_listed_done++;
     });
-}
-
-// the title's shader, for the recorded pipelines the disc's packfile lacks
-void QueueListed(const Shader& s) {
-    ListedShaders& l = Listed();
-    std::lock_guard lock(g_listed_lock);
-    if (!l.code.try_emplace(s.hash, ListedCode{s.stage, s.code.data(), s.code.size()}).second || !l.started) return;
-    auto uses = l.uses.find(s.hash);
-    if (uses == l.uses.end()) return;
-    for (size_t i : uses->second) QueueEntry(l, i);
 }
 
 ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PipelineKey& k, const Variant& vs, const Variant* ps) {
@@ -6038,14 +6053,32 @@ ListedProgress ListedPipelines() { return {g_listed_done.load(), g_listed_queued
 void StartListedPipelines() {
     ListedShaders& l = Listed();
     std::lock_guard lock(g_listed_lock);
-    {
-        std::shared_lock live(g_d3d12_lock);
-        if (l.started || !g_d3d12) return;
-    }
+    if (l.started || !l.live) return;
     l.started = true;
     for (const d3d::ArchiveShader& a : d3d::ArchiveShaders()) {
         l.code.try_emplace(a.hash, ListedCode{a.stage, a.code.data(), a.code.size()});
     }
+    for (size_t i = 0; i < BuiltInPipelines().size(); i++) QueueEntry(l, i);
+}
+
+void QueueListed(const Shader& s) {
+    ListedShaders& l = Listed();
+    std::lock_guard lock(g_listed_lock);
+    if (!l.code.try_emplace(s.hash, ListedCode{s.stage, s.code.data(), s.code.size()}).second || !l.started) return;
+    auto uses = l.uses.find(s.hash);
+    if (uses == l.uses.end()) return;
+    for (size_t i : uses->second) QueueEntry(l, i);
+}
+
+// the next loading screen holds for what the last renderer's builds left
+void ListPipelinesFor(ShaderTarget target) {
+    ListedShaders& l = Listed();
+    std::lock_guard lock(g_listed_lock);
+    l.target = target;
+    l.live = true;
+    g_listed_generation++;
+    if (!l.started) return;
+    std::fill(l.queued.begin(), l.queued.end(), false);
     for (size_t i = 0; i < BuiltInPipelines().size(); i++) QueueEntry(l, i);
 }
 

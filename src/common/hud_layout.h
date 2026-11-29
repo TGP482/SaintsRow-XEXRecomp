@@ -10,6 +10,8 @@ void BeginHudFit(PPCContext& ctx);
 void EndHudFit();
 // the 2D draws we add sit in the game's shape at the frame's centre
 void CentreFit(PPCContext& ctx, bool on);
+// and at the frame's left edge, as the HUD keeps its offsets in play
+void LeftFit(PPCContext& ctx, bool on);
 // a 2D x a menu was drawn at, as the menu placed it
 float UnfitMenuX(float x);
 

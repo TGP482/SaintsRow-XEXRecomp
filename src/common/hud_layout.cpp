@@ -43,6 +43,7 @@ constexpr uint32_t kPinCentred = 1;
 constexpr uint32_t kPinLine = 2;
 constexpr uint32_t kPinHeld = 4;
 constexpr uint32_t kPinClamped = 8;
+constexpr uint32_t kPinLeft = 16;
 constexpr uint32_t kReplaySkip = 2;  // Draw2D_ReplayClip's mode that reads a record and does nothing
 
 // the s32 offsets from the 2D centre a cluster is drawn at, as user_interface.xtbl's ClusterOffset for the mode gave
@@ -88,6 +89,7 @@ struct Pinned {
     int centred = 0;  // our own 2D: fitted about the frame's centre, in play too
     int held = 0;  // not fitted, to the frame's edges
     int clamped = 0;  // inside a clamped screen's draw
+    int left = 0;  // our own 2D: keeps its offset from the frame's left edge, as the HUD does
     bool line = false;  // inside a tagged line: its runs anchor by the line's centre
     float line_x = 0.0f;
     float line_y = 0.0f;
@@ -123,6 +125,7 @@ float SideOf(float x, float width) {
 }
 
 float AnchorNear(float x, float y) {
+    if (g_pin.left) return 0.0f;
     if (g_fit.centred) return 0.5f;
     float best = std::numeric_limits<float>::max();
     float anchor = SideOf(x, g_fit.width);
@@ -239,6 +242,7 @@ void SendPin(PPCContext& ctx) {
     if (CallGuest(ctx, SYM_Draw2D_Recording, {}) & 0xFF) {
         uint32_t flags = (g_pin.centred ? kPinCentred : 0) | (g_pin.line ? kPinLine : 0);
         flags |= (g_pin.held ? kPinHeld : 0) | (g_pin.clamped ? kPinClamped : 0);
+        flags |= g_pin.left ? kPinLeft : 0;
         uint32_t x = std::bit_cast<uint32_t>(g_pin.line_x);
         uint32_t y = std::bit_cast<uint32_t>(g_pin.line_y);
         CallGuest(ctx, SYM_Draw2D_Record, {kClipCommand, kPinMagic, flags, x, y});
@@ -314,6 +318,11 @@ void EndHudFit() {
 
 void CentreFit(PPCContext& ctx, bool on) {
     g_pin.centred += on ? 1 : -1;
+    SendPin(ctx);
+}
+
+void LeftFit(PPCContext& ctx, bool on) {
+    g_pin.left += on ? 1 : -1;
     SendPin(ctx);
 }
 
@@ -413,6 +422,7 @@ PPC_FUNC(GUEST(Draw2D_ReplayClip)) {
         g_pin.centred = (flags & kPinCentred) ? 1 : 0;
         g_pin.held = (flags & kPinHeld) ? 1 : 0;
         g_pin.clamped = (flags & kPinClamped) ? 1 : 0;
+        g_pin.left = (flags & kPinLeft) ? 1 : 0;
         g_pin.line = (flags & kPinLine) != 0;
         g_pin.line_x = GF(record + 8);
         g_pin.line_y = GF(record + 12);

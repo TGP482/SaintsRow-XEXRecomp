@@ -1,11 +1,13 @@
 // FPS counter: "FPS: 60.0", with frame generation "FPS: 60.0, FG 120.0", averaged over half a second, in the menu
-// font at the top left of every screen, counted per game state frame and drawn once a frame after its popup screens
+// font at the top left of every screen, counted per game state frame and drawn once a frame after its popup screens;
+// in play at the frame's corner with the HUD, else in the game's shape with the menus
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 
 #include "common/hud_layout.h"
+#include "common/mouse.h"
 #include "common/settings.h"
 #include "d3d/fsr.h"
 #include "kernel/memory.h"
@@ -91,7 +93,8 @@ PPC_FUNC(GUEST(Screens_Draw)) {
     GUEST_ORIG(Screens_Draw)(ctx, base);
     if (!sr::Get().fps_counter || g_drawn == g_frame) return;
     g_drawn = g_frame;
-    sr::CentreFit(ctx, true);
+    auto fit = sr::InPlay() ? sr::LeftFit : sr::CentreFit;
+    fit(ctx, true);
     DrawFps(ctx, g_fps);
-    sr::CentreFit(ctx, false);
+    fit(ctx, false);
 }

@@ -57,8 +57,8 @@ const char* const kDumpFormatNames[] = {"PNG", "DDS"};
 const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
 const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO", "RTAO"};
 const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
-constexpr app::Renderer kRenderers[] = {app::Renderer::D3D12, app::Renderer::D3D11};
-const char* const kRendererNames[] = {"DIRECT3D 12", "DIRECT3D 11"};
+constexpr app::Renderer kRenderers[] = {app::Renderer::D3D12, app::Renderer::D3D11, app::Renderer::Vulkan};
+const char* const kRendererNames[] = {"DIRECT3D 12", "DIRECT3D 11", "VULKAN"};
 constexpr uint32_t kDistances[] = {1, 2, 4, 6, 8};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 

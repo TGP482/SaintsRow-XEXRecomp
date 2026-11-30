@@ -35,18 +35,27 @@
 #include <utility>
 #include <vector>
 
+#include <wrl/client.h>
+
 #include "app/app.h"
 #include "backends/imgui_impl_vulkan.h"
 #include "backends/imgui_impl_win32.h"
 #include "common/aspect.h"
+#include "common/settings.h"
 #include "core/diag.h"
 #include "core/log.h"
+#include "d3d/pass_hlsl.h"
+#include "d3d/renderer_common.h"
+#include "d3d/smaa_shader.h"
+#include "d3d/smaa_textures.h"
 #include "imgui.h"
 #include "kernel/memory.h"
 
 namespace gpu {
 
 namespace {
+
+using Microsoft::WRL::ComPtr;
 
 constexpr int kFrames = 3;  // frames in flight, as the Direct3D renderers keep
 constexpr VkDeviceSize kDataChunk = 32ull << 20;   // indices and vertex bytes, a chunk at a time
@@ -69,6 +78,10 @@ constexpr uint32_t kPassSamplers = 2;  // s0 and s1
 constexpr uint32_t kQueries = 16384;  // per draw occlusion queries in flight, several frames of counted draws
 constexpr VkFormat kSwapFormat = VK_FORMAT_B8G8R8A8_UNORM;
 constexpr VkFormat kDepthFormat = kVulkanDepthFormat;
+constexpr VkFormat kHdr10Format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+constexpr VkFormat kOutFrameFormat = VK_FORMAT_R16G16B16A16_UNORM;  // the frame before PQ
+constexpr VkFormat kSmaaEdgeFormat = VK_FORMAT_R8G8_UNORM;
+constexpr VkFormat kSmaaWeightFormat = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkImageLayout kAttachment = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
 constexpr VkImageLayout kReadOnly = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout kCopySource = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -623,9 +636,10 @@ size_t KeptSlot(const void* data, uint64_t a, uint64_t b) {
 }
 
 // the passes: a strip of four over the viewport, p in b0, t0 and s0. resolve copies a target's rect, by sample when
-// multisampled, a depth reversed back; blit samples with taps per axis, gamma encoding when asked
+// multisampled, a depth reversed back, then a colour matrix in blind with swz.y; blit samples with taps per axis,
+// gamma encoding when asked
 const char* kPassHlsl = R"(
-cbuffer P : register(b0) { float4 rect; float4 opts; uint4 swz; float4 colour; };
+cbuffer P : register(b0) { float4 rect; float4 opts; uint4 swz; float4 colour; float4 blind[3]; };
 struct O { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 O vs(uint id : SV_VertexID) {
     O o;
@@ -662,7 +676,13 @@ float4 resolve(O i) : SV_Target {
     c = opts.y != 0 ? 1 - c.xxxx : c;
     c.rgb *= opts.z != 0 ? opts.z : 1;
     c *= opts.w != 0 ? opts.w : 1;
-    return Swizzle(c);
+    c = Swizzle(c);
+    // the matrix applies to linear colour
+    if (swz.y != 0) {
+        float3x3 m = float3x3(blind[0].xyz, blind[1].xyz, blind[2].xyz);
+        c.rgb = pow(saturate(mul(m, pow(saturate(c.rgb), 2.2))), 1 / 2.2);
+    }
+    return c;
 }
 #if !MS
 float4 blit(O i) : SV_Target {
@@ -686,7 +706,36 @@ struct PassConstants {
     float opts[4] = {};
     uint32_t swizzle[4] = {kIdentitySwizzle};
     float colour[4] = {};
+    float blind[3][4] = {};
 };
+
+// an image one pass draws and a later one reads
+struct PassTarget {
+    Image img;
+    uint32_t w = 0;
+    uint32_t h = 0;
+    VkFormat fmt = VK_FORMAT_UNDEFINED;
+    uint32_t samples = 1;
+};
+
+// what a full screen pass draws into: a view of an image, its format, size and samples
+struct PassOut {
+    Image* img = nullptr;
+    VkImageView view = VK_NULL_HANDLE;
+    VkFormat fmt = VK_FORMAT_UNDEFINED;
+    uint32_t w = 0;
+    uint32_t h = 0;
+    uint32_t samples = 1;
+};
+
+// an image a pass reads, null for none
+struct PassSrc {
+    Image* img = nullptr;
+    VkImageView view = VK_NULL_HANDLE;
+};
+
+// how a pass blends into its target
+enum class PassBlend : uint32_t { None, Occlusion };
 
 enum class Pass : uint32_t { Resolve, ResolveMs, ResolveFilter, Blit, Count };
 
@@ -936,11 +985,29 @@ private:
     void RunPass(Pass p, Image& dst, VkImageView dst_view, VkFormat dst_format, VkImageView src,
                  const PassConstants& c, const VkViewport& vp, const RECT& scissor, uint32_t samples = 1);
     bool ResizeSwap();
+    bool PickSwapFormat(bool hdr);
+    void UpdateHdrDisplay();
     bool Acquire(uint32_t& index);
-    void BlitToSwap(VkImageView src, uint32_t swizzle, uint32_t w, uint32_t h, uint32_t index);
+    void BlitToSwap(PassSrc src, VkFormat fmt, uint32_t swizzle, uint32_t w, uint32_t h, const PassOut& out);
+    void DrawFront(const xenos::TextureFetch& t, const PassOut& out);
     void ClearSwapImage(Image& bb);
-    void RenderUi(uint32_t index);
+    void RenderUi(const PassOut& out);
+    void PresentHdr(const xenos::TextureFetch& t, const PassOut& bb);
     void ShowFrame(const xenos::TextureFetch& t);
+
+    // the Direct3D 12 renderer's passes, pass_hlsl.h's
+    PassOut Out(PassTarget& t) { return {&t.img, t.img.attach, t.fmt, t.w, t.h, t.samples}; }
+    PassOut Out(Target& t) { return {&t.img, TargetView(t), t.fmt, t.w, t.h, t.samples}; }
+    static PassSrc Src(PassTarget& t) { return {&t.img, t.img.view}; }
+    static PassSrc Src(Target& t) { return {&t.img, t.read_view}; }
+    bool FullPass(const char* hlsl, const char* vs, const char* ps, const PassOut& out,
+                  std::initializer_list<PassSrc> src, const float* p, uint32_t floats = 8, const RECT* rect = nullptr,
+                  PassBlend blend = PassBlend::None);
+    VkPipeline EnsureFullPass(const char* hlsl, const char* vs, const char* ps, const PassOut& out, PassBlend blend);
+    bool EnsurePassTarget(PassTarget& t, VkFormat fmt, uint32_t w, uint32_t h, uint32_t samples = 1);
+    void ClearColor(Image& img, const float color[4]);
+    bool EnsureSmaaLookups();
+    bool Smaa(PassSrc& src, VkFormat fmt, uint32_t w, uint32_t h);
     void ApplySettings();
     VkPresentModeKHR PresentMode(bool vsync) const;
     void DestroySwapImages();
@@ -1018,6 +1085,21 @@ private:
     bool present_failed_ = false;  // logged once
     VkDescriptorPool ui_pool_ = VK_NULL_HANDLE;
     bool ui_ready_ = false;
+    // HDR10 output: the window's display, the output asked and in use, the frame and panel targets it draws first
+    ComPtr<IDXGIFactory2> factory_;  // tells the display's colour space and peak
+    HMONITOR hdr_mon_ = nullptr;
+    bool hdr_display_ = false;
+    bool hdr_want_ = false;
+    bool hdr_out_ = false;
+    float peak_nits_ = kDefaultPeakNits;
+    float paper_nits_ = kDefaultPaperNits;
+    PassTarget out_[2];
+    // the Direct3D 12 renderer's passes: their pipelines by where their HLSL and entry names live and what they draw
+    // into, null for one that failed
+    std::unordered_map<uint64_t, VkPipeline> full_passes_;
+    PassTarget smaa_[3];  // edges, blend weights, the blended frame
+    Image smaa_area_;
+    Image smaa_search_;
 
     // a stage without a texture reads zero from one of its kind: 2D, 3D, cube, then a multisampled 2D
     Image dummy_[3];
@@ -1173,6 +1255,10 @@ VulkanBackend::~VulkanBackend() {
         for (auto& [base, read] : cpu_reads_) {
             for (Buffer& b : read.staging) DestroyBuffer(b);
         }
+        for (PassTarget* t : {&out_[0], &out_[1], &smaa_[0], &smaa_[1], &smaa_[2]}) DestroyImage(t->img);
+        DestroyImage(smaa_area_);
+        DestroyImage(smaa_search_);
+        for (auto& [key, p] : full_passes_) vkDestroyPipeline(device_, p, nullptr);
         for (Frame& f : frames_) {
             DestroyGarbage(f.garbage);
             for (ChunkRing* ring : {&f.data, &f.consts, &f.stage}) {
@@ -1211,6 +1297,7 @@ VulkanBackend::~VulkanBackend() {
 bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     guest_w_ = width;
     guest_h_ = height;
+    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)))) factory_ = nullptr;
     if (!LoadVulkan()) {
         LOGE("Vulkan: vulkan-1.dll not found");
         return false;
@@ -3661,10 +3748,52 @@ bool VulkanBackend::ResizeSwap() {
     uint32_t w = uint32_t(std::max<LONG>(rc.right - rc.left, 0));
     uint32_t h = uint32_t(std::max<LONG>(rc.bottom - rc.top, 0));
     if (!w || !h) return false;
+    // Windows HDR on: HDR10 either way, SDR is encoded as Windows shows it rather than left to the driver
+    bool hdr = hdr_display_;
     bool changed = w != swap_w_ || h != swap_h_ || app::Get().vsync != vsync_ || swap_stale_ || !swapchain_;
-    if (!changed) return true;
+    if (!changed && hdr == hdr_want_) return true;
     vkDeviceWaitIdle(device_);
+    hdr_want_ = hdr;
+    hdr_out_ = PickSwapFormat(hdr);
+    if (hdr && !hdr_out_) LOGR("Display HDR: the swap chain can't show HDR10, SDR it is");
     return CreateSwapChain() && swapchain_;
+}
+
+// HDR10 where the surface has it, else SDR; false for SDR
+bool VulkanBackend::PickSwapFormat(bool hdr) {
+    swap_format_ = kSwapFormat;
+    swap_space_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    if (!hdr) return false;
+    uint32_t n = 0;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &n, nullptr);
+    std::vector<VkSurfaceFormatKHR> formats(n);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(physical_, surface_, &n, formats.data());
+    auto pq = [](const VkSurfaceFormatKHR& f) {
+        return f.format == kHdr10Format && f.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT;
+    };
+    if (std::none_of(formats.begin(), formats.end(), pq)) return false;
+    swap_format_ = kHdr10Format;
+    swap_space_ = VK_COLOR_SPACE_HDR10_ST2084_EXT;
+    return true;
+}
+
+// the output the window's display has: a factory made before Windows HDR was switched no longer tells
+void VulkanBackend::UpdateHdrDisplay() {
+    HMONITOR mon = MonitorFromWindow(static_cast<HWND>(app::Window()), MONITOR_DEFAULTTONEAREST);
+    if (!factory_ || (mon == hdr_mon_ && factory_->IsCurrent())) return;
+    hdr_mon_ = mon;
+    ComPtr<IDXGIFactory2> fresh;
+    if (!factory_->IsCurrent() && SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&fresh)))) factory_ = fresh;
+    ComPtr<IDXGIFactory4> f4;
+    DXGI_OUTPUT_DESC1 desc{};
+    bool found = SUCCEEDED(factory_.As(&f4)) && FindOutput(f4.Get(), mon, desc);
+    hdr_display_ = found && desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    g_hdr_display = hdr_display_;
+    bool known_peak = found && desc.MaxLuminance > 0 && desc.MaxLuminance <= kMaxPeakNits;
+    peak_nits_ = known_peak ? desc.MaxLuminance : kDefaultPeakNits;
+    paper_nits_ = SdrWhiteNits(mon);
+    LOGR("Display HDR: %s, peak %.0f nits, SDR white %.0f nits", hdr_display_ ? "on" : "off", peak_nits_,
+         paper_nits_);
 }
 
 bool VulkanBackend::Acquire(uint32_t& index) {
@@ -3679,18 +3808,40 @@ bool VulkanBackend::Acquire(uint32_t& index) {
     return r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
 }
 
-// the frame over its box in the window (FrameBox), bars around it
-void VulkanBackend::BlitToSwap(VkImageView src, uint32_t swizzle, uint32_t w, uint32_t h, uint32_t index) {
+// the frame over its box in the window (FrameBox), bars around it; SMAA first, the colour blind mode with it
+void VulkanBackend::BlitToSwap(PassSrc src, VkFormat fmt, uint32_t swizzle, uint32_t w, uint32_t h,
+                               const PassOut& out) {
+    if (sr::Get().smaa) Smaa(src, fmt, w, h);
     sr::Box box = sr::FrameBox(float(swap_w_), float(swap_h_));
     PassConstants c;
     c.rect[2] = float(w);
     c.rect[3] = float(h);
     c.opts[0] = 1;
     c.swizzle[0] = swizzle;
+    if (uint32_t mode = std::min(sr::Get().colour_blind, 3u)) {
+        c.swizzle[1] = 1;
+        std::array<float, 9> m = ColourBlindMatrix(mode);
+        for (int row = 0; row < 3; row++) std::copy_n(m.data() + row * 3, 3, c.blind[row]);
+    }
     VkViewport vp{box.x, box.y, box.w, box.h, 0, 1};
     RECT sc{0, 0, LONG(swap_w_), LONG(swap_h_)};
-    Image& bb = swap_images_[index];
-    RunPass(Pass::ResolveFilter, bb, bb.attach, swap_format_, src, c, vp, sc);
+    Transition(*src.img, kReadOnly);
+    RunPass(Pass::ResolveFilter, *out.img, out.view, out.fmt, src.view, c, vp, sc);
+}
+
+// the front buffer, a resolve or a texture, into out
+void VulkanBackend::DrawFront(const xenos::TextureFetch& t, const PassOut& out) {
+    auto resolved = resolved_.find(ResolvedKey(t.base, 0));
+    if (resolved != resolved_.end() && resolved->second.img.image) {
+        Resolved& r = resolved->second;
+        uint32_t w = uint32_t(std::ceil(r.width * r.scale));
+        uint32_t h = uint32_t(std::ceil(r.height * r.scale));
+        PassSrc src{&r.img, View(r.img, VK_IMAGE_VIEW_TYPE_2D, kIdentitySwizzle)};
+        BlitToSwap(src, r.img.format, Swizzle(t), w, h, out);
+    } else if (Texture* tex = EnsureTexture(t)) {
+        PassSrc src{&tex->img, View(tex->img, VK_IMAGE_VIEW_TYPE_2D, kIdentitySwizzle)};
+        BlitToSwap(src, tex->img.format, Swizzle(t), t.width, t.height, out);
+    }
 }
 
 // black where the frame's box leaves bars; a swap chain image is an attachment alone
@@ -3702,17 +3853,34 @@ void VulkanBackend::ClearSwapImage(Image& bb) {
     vkCmdClearAttachments(Cmd(), 1, &a, 1, &cr);
 }
 
-void VulkanBackend::RenderUi(uint32_t index) {
+void VulkanBackend::RenderUi(const PassOut& out) {
     std::lock_guard lock(app::UiLock());
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     if (app::kGame.ui) app::kGame.ui(fps_);
     ImGui::Render();
-    Image& bb = swap_images_[index];
-    BeginRendering(bb, bb.attach);
+    BeginRendering(*out.img, out.view);
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), Cmd());
     Unbind();
+}
+
+// HDR10: the frame and the panel into their own targets, then both into the swap chain image, the panel at SDR white
+void VulkanBackend::PresentHdr(const xenos::TextureFetch& t, const PassOut& bb) {
+    if (!EnsurePassTarget(out_[0], kOutFrameFormat, swap_w_, swap_h_) ||
+        !EnsurePassTarget(out_[1], kSwapFormat, swap_w_, swap_h_)) {
+        return;
+    }
+    const float black[4] = {0, 0, 0, 1};
+    const float clear[4] = {};
+    ClearColor(out_[0].img, black);
+    ClearColor(out_[1].img, clear);
+    DrawFront(t, Out(out_[0]));
+    RenderUi(Out(out_[1]));
+    bool sdr = !sr::Get().hdr_output;
+    float peak = sdr ? paper_nits_ : peak_nits_;
+    float p[8] = {paper_nits_, peak, sdr ? 1.0f : 0.0f};
+    FullPass(kHdrHlsl, "vs", "hdr10", bb, {Src(out_[0]), Src(out_[1])}, p);
 }
 
 // the frame and the UI into the swap chain image, then shown; a minimized window shows nothing
@@ -3726,17 +3894,13 @@ void VulkanBackend::ShowFrame(const xenos::TextureFetch& t) {
     Image& bb = swap_images_[index];
     bb.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     ClearSwapImage(bb);
-    auto resolved = resolved_.find(ResolvedKey(t.base, 0));
-    if (resolved != resolved_.end() && resolved->second.img.image) {
-        Resolved& r = resolved->second;
-        uint32_t w = uint32_t(std::ceil(r.width * r.scale));
-        uint32_t h = uint32_t(std::ceil(r.height * r.scale));
-        Transition(r.img, kReadOnly);
-        BlitToSwap(View(r.img, VK_IMAGE_VIEW_TYPE_2D, kIdentitySwizzle), Swizzle(t), w, h, index);
-    } else if (Texture* tex = EnsureTexture(t)) {
-        BlitToSwap(View(tex->img, VK_IMAGE_VIEW_TYPE_2D, kIdentitySwizzle), Swizzle(t), t.width, t.height, index);
+    PassOut out{&bb, bb.attach, swap_format_, swap_w_, swap_h_, 1};
+    if (hdr_out_) {
+        PresentHdr(t, out);
+    } else {
+        DrawFront(t, out);
+        RenderUi(out);
     }
-    RenderUi(index);
     Transition(bb, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     Presenting p{CurrentFrame().acquired, rendered_[index]};
     Submit(false, &p);
@@ -3760,6 +3924,7 @@ void VulkanBackend::Present(const uint32_t front[6]) {
     } else if (g_capture.exchange(false)) {
         StartCapture();
     }
+    UpdateHdrDisplay();
     ShowFrame(t);
     latency::Submitted(latency_fence_, value_);
     presents_++;
@@ -3798,6 +3963,195 @@ void VulkanBackend::ApplySettings() {
         msaa_set_ = app::Get().msaa;
         msaa_ = Samples(msaa_set_);
     }
+}
+
+// The Direct3D 12 renderer's passes
+
+// a pass's pipeline into out's format and samples, made once; null for one whose shaders failed
+VkPipeline VulkanBackend::EnsureFullPass(const char* hlsl, const char* vs, const char* ps, const PassOut& out,
+                                         PassBlend blend) {
+    const void* names[3] = {hlsl, vs, ps};
+    uint64_t seed = uint64_t(out.fmt) | uint64_t(out.samples) << 32 | uint64_t(blend) << 40;
+    auto [it, added] = full_passes_.try_emplace(Hash64(names, sizeof(names), seed), VK_NULL_HANDLE);
+    if (!added) return it->second;
+    auto module = [&](const char* entry, const wchar_t* profile) {
+        std::string src = std::string("#define ") + entry + " main\n" + hlsl;
+        uint64_t hash = Hash64(src.data(), src.size(), uint64_t(profile[0]));
+        VkShaderModule& m = pass_modules_[hash];
+        std::vector<uint8_t> code;
+        if (!m && CompileHlsl(src, profile, code, ShaderTarget::Spirv)) m = Module(code);
+        return m;
+    };
+    VkShaderModule vm = module(vs, L"vs_6_0");
+    VkShaderModule pm = module(ps, L"ps_6_0");
+    if (!vm || !pm) return VK_NULL_HANDLE;
+    VkPipelineShaderStageCreateInfo stages[2] = {
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vm, "main"},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, pm, "main"}};
+    VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.lineWidth = 1;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = SampleBits(out.samples);
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState b{};
+    b.colorWriteMask = kAllChannels;
+    if (blend == PassBlend::Occlusion) {
+        // dst = dst * src.a + src; the alpha the game's blends read stays
+        b = {VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ZERO,
+             VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, kAllChannels};
+    }
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 1;
+    cb.pAttachments = &b;
+    constexpr VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dy.dynamicStateCount = uint32_t(std::size(dynamic));
+    dy.pDynamicStates = dynamic;
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachmentFormats = &out.fmt;
+    VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri};
+    gi.stageCount = 2;
+    gi.pStages = stages;
+    gi.pVertexInputState = &input;
+    gi.pInputAssemblyState = &ia;
+    gi.pViewportState = &vp;
+    gi.pRasterizationState = &rs;
+    gi.pMultisampleState = &ms;
+    gi.pDepthStencilState = &ds;
+    gi.pColorBlendState = &cb;
+    gi.pDynamicState = &dy;
+    gi.layout = pass_layout_;
+    if (vkCreateGraphicsPipelines(device_, cache_, 1, &gi, nullptr, &it->second) != VK_SUCCESS) {
+        LOGE("Vulkan: the %s pass's pipeline failed", ps);
+        it->second = VK_NULL_HANDLE;
+    }
+    return it->second;
+}
+
+// one triangle over out within rect, blended by blend: floats of p in b1, src from t0, s0 linear and s1 point, both
+// clamped
+bool VulkanBackend::FullPass(const char* hlsl, const char* vs, const char* ps, const PassOut& out,
+                             std::initializer_list<PassSrc> src, const float* p, uint32_t floats, const RECT* rect,
+                             PassBlend blend) {
+    VkPipeline pipeline = EnsureFullPass(hlsl, vs, ps, out, blend);
+    uint32_t bytes = (floats * 4 + 15) / 16 * 16;
+    Alloc cb = Take(CurrentFrame().consts, bytes, ubo_align_);
+    if (!pipeline || !cb.cpu || !out.img) return false;
+    std::memcpy(cb.cpu, p, floats * sizeof(float));
+    // the sources readable before the instance drawing to out opens
+    for (const PassSrc& s : src) {
+        if (s.img) Transition(*s.img, kReadOnly);
+    }
+    BeginRendering(*out.img, out.view);
+    vkCmdBindPipeline(Cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    SetViewport(0, 0, float(out.w), float(out.h));
+    VkRect2D sc = Rect2D(rect ? *rect : RECT{0, 0, LONG(out.w), LONG(out.h)});
+    vkCmdSetScissor(Cmd(), 0, 1, &sc);
+    VkDescriptorBufferInfo buffer{cb.buffer, cb.offset, bytes};
+    VkDescriptorImageInfo views[kPassViews];
+    uint32_t count = 0;
+    for (const PassSrc& s : src) {
+        if (count == kPassViews) break;
+        views[count++] = {VK_NULL_HANDLE, s.view ? s.view : dummy_[0].view, kReadOnly};
+    }
+    VkDescriptorImageInfo samplers[2] = {{linear_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED},
+                                         {point_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED}};
+    VkWriteDescriptorSet w[4] = {};
+    for (VkWriteDescriptorSet& x : w) x.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    for (uint32_t i = 0; i < 2; i++) {
+        w[i].dstBinding = i;
+        w[i].descriptorCount = 1;
+        w[i].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        w[i].pBufferInfo = &buffer;
+    }
+    w[2].dstBinding = kSpirvPassSampler;
+    w[2].descriptorCount = 2;
+    w[2].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+    w[2].pImageInfo = samplers;
+    w[3].dstBinding = kSpirvPassTexture;
+    w[3].descriptorCount = count;
+    w[3].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    w[3].pImageInfo = views;
+    vkCmdPushDescriptorSetKHR(Cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pass_layout_, 0, count ? 4 : 3, w);
+    vkCmdDraw(Cmd(), 3, 1, 0, 0);
+    Unbind();
+    return true;
+}
+
+bool VulkanBackend::EnsurePassTarget(PassTarget& t, VkFormat fmt, uint32_t w, uint32_t h, uint32_t samples) {
+    if (t.img.image && t.w == w && t.h == h && t.fmt == fmt && t.samples == samples) return true;
+    if (t.img.image) Retire(t.img);
+    t = {};
+    ImageDesc d{fmt, w, h, kTargetUsage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+    d.samples = samples;
+    if (!CreateImage(d, t.img)) {
+        LOGE("Vulkan: no %ux%u pass target of format %u", w, h, uint32_t(fmt));
+        return false;
+    }
+    t.w = w;
+    t.h = h;
+    t.fmt = fmt;
+    t.samples = samples;
+    return true;
+}
+
+// a pass target's colour all set, outside an instance
+void VulkanBackend::ClearColor(Image& img, const float color[4]) {
+    Transition(img, kCopyDest);
+    VkClearColorValue value;
+    std::copy_n(color, 4, value.float32);
+    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(Cmd(), img.image, kCopyDest, &value, 1, &range);
+}
+
+// smaa_textures.h: area 160 x 560 in two channels, search 64 x 16 in one
+bool VulkanBackend::EnsureSmaaLookups() {
+    static_assert(sizeof(kSmaaArea) == 160 * 560 * 2 && sizeof(kSmaaSearch) == 64 * 16);
+    if (smaa_search_.image) return true;
+    auto make = [&](VkFormat fmt, uint32_t w, uint32_t h, uint32_t bpp, const uint8_t* data, Image& img) {
+        if (!CreateImage(ImageDesc{fmt, w, h, kTextureUsage}, img)) return false;
+        UploadTransition(img, kCopyDest);
+        UploadLevel(img, 0, 0, data, w * bpp, size_t(w) * h * bpp, 1);
+        UploadTransition(img, kReadOnly);
+        return true;
+    };
+    if (make(VK_FORMAT_R8G8_UNORM, 160, 560, 2, kSmaaArea, smaa_area_) &&
+        make(VK_FORMAT_R8_UNORM, 64, 16, 1, kSmaaSearch, smaa_search_)) {
+        return true;
+    }
+    Retire(smaa_area_);
+    Retire(smaa_search_);
+    return false;
+}
+
+// src, w x h of format fmt: edges, blend weights, then its blend, which src becomes; false when SMAA can't run
+bool VulkanBackend::Smaa(PassSrc& src, VkFormat fmt, uint32_t w, uint32_t h) {
+    static const std::string hlsl = std::string(kSmaaConfig) + kSmaaHlsl + kSmaaPasses;
+    if (!EnsureSmaaLookups() || !EnsurePassTarget(smaa_[0], kSmaaEdgeFormat, w, h) ||
+        !EnsurePassTarget(smaa_[1], kSmaaWeightFormat, w, h) || !EnsurePassTarget(smaa_[2], fmt, w, h)) {
+        return false;
+    }
+    // edge detection discards where there is no edge, so the edges start clear each frame
+    const float clear[4] = {};
+    ClearColor(smaa_[0].img, clear);
+    ClearColor(smaa_[1].img, clear);
+    float p[8] = {1.0f / float(w), 1.0f / float(h), float(w), float(h)};
+    const char* passes = hlsl.c_str();
+    PassSrc area{&smaa_area_, smaa_area_.view};
+    PassSrc search{&smaa_search_, smaa_search_.view};
+    bool ok = FullPass(passes, "vs_edges", "smaa_edges", Out(smaa_[0]), {src}, p) &&
+              FullPass(passes, "vs_weights", "smaa_weights", Out(smaa_[1]), {Src(smaa_[0]), area, search}, p) &&
+              FullPass(passes, "vs_blend", "smaa_blend", Out(smaa_[2]), {src, Src(smaa_[1])}, p);
+    if (ok) src = Src(smaa_[2]);
+    return ok;
 }
 
 // Capture

@@ -44,6 +44,8 @@
 #include "common/settings.h"
 #include "core/diag.h"
 #include "core/log.h"
+#include "d3d/cas_shader.h"
+#include "d3d/motion.h"
 #include "d3d/pass_hlsl.h"
 #include "d3d/renderer_common.h"
 #include "d3d/smaa_shader.h"
@@ -65,7 +67,7 @@ constexpr uint32_t kDrawData = 16u << 20;          // a draw's indices and verti
 constexpr uint32_t kDrawConsts = 64u << 10;        // a draw's constant buffers, at most
 constexpr VkDeviceSize kBlockBytes = 64ull << 20;  // device memory taken at a time
 constexpr uint32_t kTitleTargets = 4;  // the title's colour targets
-constexpr uint32_t kColorSlots = kTitleTargets;  // the colour attachments a draw binds
+constexpr uint32_t kColorSlots = kMotionTarget + 1;  // the colour attachments a draw binds, the motion target last
 constexpr uint32_t kVsTextures = 16;
 constexpr uint32_t kPsTextures = 32;
 constexpr uint32_t kConstBytes = 256 * 16;
@@ -82,6 +84,8 @@ constexpr VkFormat kHdr10Format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
 constexpr VkFormat kOutFrameFormat = VK_FORMAT_R16G16B16A16_UNORM;  // the frame before PQ
 constexpr VkFormat kSmaaEdgeFormat = VK_FORMAT_R8G8_UNORM;
 constexpr VkFormat kSmaaWeightFormat = VK_FORMAT_R8G8B8A8_UNORM;
+constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16_SFLOAT;
+constexpr VkFormat kTaaFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkImageLayout kAttachment = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
 constexpr VkImageLayout kReadOnly = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout kCopySource = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -108,10 +112,13 @@ constexpr uint32_t kCbFloats = 0;
 constexpr uint32_t kCbFlow = 1;
 constexpr uint32_t kCbDraw = 2;
 constexpr uint32_t kCbFetch = 3;
+constexpr uint32_t kCbPrevFloats = 4;  // a motion draw's floats last frame
+constexpr uint32_t kCbMotion = 5;      // its MotionConstants
 constexpr uint32_t kCbPsFloats = kSpirvPixelFloats;
 // the bytes each binding reads from its dynamic offset
 constexpr VkDeviceSize kCbRange[kDrawBuffers] = {kConstBytes, 256, 512, 512, kConstBytes, 256, kConstBytes};
 static_assert(sizeof(FlowConstants) <= 256 && sizeof(DrawConstants) <= 512 && 32 * sizeof(VertexFetchConstant) <= 512);
+static_assert(sizeof(MotionConstants) <= 256);
 
 VkFormat Vk(DXGI_FORMAT f) {
     switch (f) {
@@ -501,6 +508,7 @@ struct Target {
     uint32_t h = 0;
     float scale = 1;
     VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;  // a colour target's attachment format
+    uint64_t key = 0;  // in targets_, which motion and TAA name the scene's target by
 };
 
 // what a texture fetch constant points at, uploaded once per change of its guest bytes
@@ -958,8 +966,10 @@ private:
         Target* ds = nullptr;
         VkFormat colors[kColorSlots] = {};
         uint32_t samples = 1;
+        bool motion = false;  // the motion target bound at kMotionTarget
     };
-    bool BindTargets(const State& s, const ShaderInfo& ps, Bound& b);
+    bool BindTargets(const State& s, const ShaderInfo& ps, Bound& b, bool motion = false);
+    void TitleDrawConstants(const State& s, const Bound& b, DrawConstants& c) const;
     void FillKeyStates(const State& s, float scale, StateKey& k) const;
     bool UploadIndices(const DrawArgs& a, VkPrimitiveTopology& topo, uint32_t& count, uint32_t& min, uint32_t& max);
     bool UploadDirectIndices(const DrawArgs& a, uint32_t& min, uint32_t& max);
@@ -1008,6 +1018,20 @@ private:
     void ClearColor(Image& img, const float color[4]);
     bool EnsureSmaaLookups();
     bool Smaa(PassSrc& src, VkFormat fmt, uint32_t w, uint32_t h);
+
+    // motion vectors of the scene's draws, then TAA over the scene where they end
+    static bool Taa() { return sr::Get().taa; }
+    void BeginMotion(const State& s, const MotionCamera& camera);
+    void EndMotion(const State& s);
+    void EndScene(const State& s);
+    bool EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples);
+    bool MotionWanted(const State& s, const ShaderInfo& ps) const;
+    bool MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs, Variant*& ps);
+    void BindMotion(const State& s, const DrawArgs& a, const ShaderInfo& vs);
+    void CompleteMotion(Target& depth, const DrawConstants& d);
+    void ResolveTemporal(Target& scene);
+    void DrawStretched(PassSrc src, Target& out);
+    bool DrawSharpened(PassSrc src, PassSrc alpha, const float shift[2], Target& out);
     void ApplySettings();
     VkPresentModeKHR PresentMode(bool vsync) const;
     void DestroySwapImages();
@@ -1100,6 +1124,35 @@ private:
     PassTarget smaa_[3];  // edges, blend weights, the blended frame
     Image smaa_area_;
     Image smaa_search_;
+    // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
+    struct Motion {
+        bool open = false;
+        bool completed = false;  // EndMotion completed the open one's
+        uint64_t rt_key = 0;     // the scene's colour target
+        uint32_t width = 0;      // its title pixels, the width TAA jitters
+        PassTarget drawn;        // at the scene's samples
+        PassTarget done;
+        uint32_t w = 0;
+        uint32_t h = 0;
+        uint32_t samples = 1;
+        float inverse[16] = {};  // this frame's title clip space back to the world
+        float last_clip[16] = {};
+        bool has_last = false;
+        float reproject[16] = {};
+        MotionConstants consts[2] = {};  // b5 by MotionConstants::prev
+        uint32_t draws = 0;
+        uint32_t matched = 0;
+    } motion_;
+    MotionHistory motion_history_;
+    // TAA: this frame's history and the last, at the scene's host size
+    struct Taa {
+        PassTarget history[2];
+        uint32_t now = 0;
+        uint64_t last = 0;  // the present the history was made for
+        uint32_t jitters = 0;
+        bool reset = true;  // nothing carries over from the last frame
+    } taa_;
+    float jitter_[2] = {};  // host pixels the scene's draws are offset by
 
     // a stage without a texture reads zero from one of its kind: 2D, 3D, cube, then a multisampled 2D
     Image dummy_[3];
@@ -1256,6 +1309,7 @@ VulkanBackend::~VulkanBackend() {
             for (Buffer& b : read.staging) DestroyBuffer(b);
         }
         for (PassTarget* t : {&out_[0], &out_[1], &smaa_[0], &smaa_[1], &smaa_[2]}) DestroyImage(t->img);
+        for (PassTarget* t : {&motion_.drawn, &motion_.done, &taa_.history[0], &taa_.history[1]}) DestroyImage(t->img);
         DestroyImage(smaa_area_);
         DestroyImage(smaa_search_);
         for (auto& [key, p] : full_passes_) vkDestroyPipeline(device_, p, nullptr);
@@ -2199,6 +2253,7 @@ Target* VulkanBackend::EnsureTarget(const Edram& sf, bool depth, uint32_t width,
     t.width = width;
     t.height = std::max(height, old.height);
     t.scale = EdgeScale(scale_, t.width, t.height);
+    t.key = map_key;
     t.w = uint32_t(std::ceil(t.width * t.scale));
     t.h = uint32_t(std::ceil(t.height * t.scale));
     if (!MakeTargetImage(t)) {
@@ -2508,6 +2563,15 @@ VkPipeline VulkanBackend::MakePipeline(const PipelineKey& k) {
         bool target = k.colors[i] != VK_FORMAT_UNDEFINED;
         a.blendEnable = target && (b & 0x1FFF1FFF) != 0x00010001;
         a.colorWriteMask = target ? Bits(k.color_mask, 4 * i, 4) : 0;
+    }
+    if (k.colors[kMotionTarget] != VK_FORMAT_UNDEFINED) {
+        VkPipelineColorBlendAttachmentState& m = blend[kMotionTarget];
+        m.colorWriteMask = kAllChannels;
+        // a blended draw's motion replaces what is behind only where its alpha covers (0 or 1 from the shader)
+        if (blend[0].blendEnable) {
+            m = {VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+                 VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_OP_ADD, kAllChannels};
+        }
     }
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = colors;
@@ -3014,7 +3078,7 @@ void VulkanBackend::FillKeyStates(const State& s, float scale, StateKey& k) cons
 
 // the colour targets the pixel shader writes and the mask lets through, and the depth target when tested; the
 // instance drawing to them opens
-bool VulkanBackend::BindTargets(const State& s, const ShaderInfo& ps, Bound& b) {
+bool VulkanBackend::BindTargets(const State& s, const ShaderInfo& ps, Bound& b, bool motion) {
     uint32_t height = TargetHeight(s);
     Target* rts[kTitleTargets] = {};
     b = {TargetWidth(s), height, scale_};
@@ -3043,8 +3107,26 @@ bool VulkanBackend::BindTargets(const State& s, const ShaderInfo& ps, Bound& b) 
     b.ds = ds;
     b.scale = b.rt ? b.rt->scale : ds->scale;
     b.samples = b.rt ? b.rt->samples : ds->samples;
+    if (motion && ds && b.rt && b.rt->key == motion_.rt_key && b.rt->samples == motion_.samples) {
+        colors[kMotionTarget] = &motion_.drawn.img;
+        views[kMotionTarget] = motion_.drawn.img.attach;
+        b.colors[kMotionTarget] = kMotionFormat;
+        b.motion = true;
+    }
     BeginRendering(colors, views, ds ? &ds->img : nullptr);
     return true;
+}
+
+// half a title pixel to the centres and the inputs unshifted, as the Direct3D 12 renderer draws, and TAA's jitter
+// over the scene's draws; a draw without depth copies or filters the screen and stays put
+void VulkanBackend::TitleDrawConstants(const State& s, const Bound& b, DrawConstants& c) const {
+    FillDrawConstants(s, b.w, b.h, 1, c);
+    c.vpos_scale = 1 / b.scale;
+    bool screen = b.rt && !b.ds;
+    if (motion_.open && b.w == motion_.width && !screen) {
+        c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
+        c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
+    }
 }
 
 // the title's indices straight into the data chunk, byte order fixed
@@ -3400,21 +3482,25 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
     VkDescriptorSet ps_set = BindTextures(s, ps_info, ShaderStage::Pixel, kPsTextures);
     StateKey k;
     Bound bound;
-    if (!vs_set || !ps_set || !BindTargets(s, ps_info, bound)) return;
+    bool motion = MotionWanted(s, ps_info);
+    if (!vs_set || !ps_set || !BindTargets(s, ps_info, bound, motion)) return;
     // saving the last target drew passes over what this draw set
     if (cap_ && bound.rt && CapStep(bound.rt)) {
         vs_set = BindTextures(s, vs->info, ShaderStage::Vertex, kVsTextures);
         ps_set = BindTextures(s, ps_info, ShaderStage::Pixel, kPsTextures);
-        BindTargets(s, ps_info, bound);
+        BindTargets(s, ps_info, bound, motion);
+    }
+    // without its motion variants the draw's motion is left to the depth's reprojection
+    if (bound.motion && !MotionVariants(s, vs_opt, ps_opt, vs, ps)) {
+        if (!BindTargets(s, ps_info, bound)) return;
     }
     FillKeyStates(s, bound.scale, k);
     if (!bound.ds) k.depth_control = 0;
     DrawConstants c{};
-    // half a title pixel to the centres and the inputs unshifted, as the Direct3D 12 renderer draws
-    FillDrawConstants(s, bound.w, bound.h, 1, c);
-    c.vpos_scale = 1 / bound.scale;
+    TitleDrawConstants(s, bound, c);
     c.base_vertex = a.base_vertex;
     BindConstants(s, c);
+    if (bound.motion) BindMotion(s, a, vs->info);
     VkDescriptorSet draw_set = DrawSet();
     if (!draw_set) return;
 
@@ -3456,8 +3542,13 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
         std::fprintf(cap_, "%04u draw prim %u count %u into %ux%u rt %u ds %u vs %p ps %p\n", cap_i_++, a.prim,
                      count, bound.w, bound.h, rt, ds, static_cast<const void*>(vs), static_cast<const void*>(ps));
         CapState(cap_, s);
-        CapShader(s.vs, vs_opt, vs);
-        if (s.ps) CapShader(s.ps, ps_opt, ps);
+        // the variants drawn with, motion's included
+        ShaderOptions cap_vs = vs_opt;
+        ShaderOptions cap_ps = ps_opt;
+        cap_vs.motion = bound.motion;
+        cap_ps.motion = bound.motion;
+        CapShader(s.vs, cap_vs, vs);
+        if (s.ps) CapShader(s.ps, cap_ps, ps);
         CapConstants(cap_, "vs", s.consts, vs->info);
         CapConstants(cap_, "ps", s.consts + kConstBytes, ps_info);
         CapStreams(cap_, a, vs->info, min, max);
@@ -3476,7 +3567,15 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
 // D3D Clear, within the scissor: a whole target clear also clears the targets its EDRAM range holds
 void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], float z, uint32_t stencil,
                           const Rect* rect) {
-    // the Direct3D 12 renderer's passes ride in marker clears, which this renderer leaves out
+    if (flags & kClearMotionBegin) {
+        if (rect) BeginMotion(s, MotionCameraAt(UnpackOcclusion(color, z, stencil, *rect).method));
+        return;
+    }
+    if (flags & kClearSceneEnd) {
+        EndScene(s);
+        return;
+    }
+    // the Direct3D 12 renderer's other passes ride in marker clears, which this renderer leaves out
     if (flags & ~(kClearColors | kClearZ | kClearStencil)) return;
     g_perf.clears++;
     uint32_t height = TargetHeight(s);
@@ -3956,6 +4055,7 @@ void VulkanBackend::ApplySettings() {
     if (scale != scale_) {
         DropTargets();
         scale_ = scale;
+        taa_.reset = true;
         LOGR("Vulkan: render scale %.3f", scale_);
     }
     if (app::Get().msaa != msaa_set_) {
@@ -4105,6 +4205,7 @@ bool VulkanBackend::EnsurePassTarget(PassTarget& t, VkFormat fmt, uint32_t w, ui
 
 // a pass target's colour all set, outside an instance
 void VulkanBackend::ClearColor(Image& img, const float color[4]) {
+    EndRendering();
     Transition(img, kCopyDest);
     VkClearColorValue value;
     std::copy_n(color, 4, value.float32);
@@ -4152,6 +4253,245 @@ bool VulkanBackend::Smaa(PassSrc& src, VkFormat fmt, uint32_t w, uint32_t h) {
               FullPass(passes, "vs_blend", "smaa_blend", Out(smaa_[2]), {src, Src(smaa_[1])}, p);
     if (ok) src = Src(smaa_[2]);
     return ok;
+}
+
+// Motion vectors
+
+// the scene's colour target: its draws write motion beside it until the scene's end, for TAA alone here
+void VulkanBackend::BeginMotion(const State& s, const MotionCamera& camera) {
+    motion_.open = false;
+    motion_.completed = false;
+    Target* rt = Taa() ? ColorTarget(s, 0, TargetHeight(s)) : nullptr;
+    if (!rt || !EnsureMotionTargets(rt->w, rt->h, rt->samples)) {
+        motion_.has_last = false;
+        return;
+    }
+    float clip[16];
+    ClipMatrix(camera, clip);
+    if (!InvertMatrix(clip, motion_.inverse)) {
+        motion_.has_last = false;
+        return;
+    }
+    float* reproject = motion_.reproject;
+    if (!motion_.has_last || !Reprojection(clip, motion_.last_clip, reproject)) {
+        std::fill(reproject, reproject + 16, 0.0f);
+        for (int i = 0; i < 4; i++) reproject[i * 5] = 1;
+        taa_.reset = true;
+    }
+    if (cap_) {
+        const float* p = camera.proj;
+        const float* v = camera.view;
+        const char* last = motion_.has_last ? "with" : "no";
+        std::fprintf(cap_, "%04u motion begin: proj %g %g %g %g, view at %g %g %g, %s last\n", cap_i_++, p[0], p[5],
+                     p[10], p[14], v[12], v[13], v[14], last);
+    }
+    std::memcpy(motion_.last_clip, clip, sizeof(clip));
+    motion_.has_last = true;
+    for (uint32_t prev = 0; prev < 2; prev++) {
+        MotionConstants& c = motion_.consts[prev];
+        c = {};
+        std::memcpy(c.reproject, reproject, sizeof(c.reproject));
+        c.prev = prev;
+    }
+    motion_history_.Begin();
+    const float none[4] = {kNoMotion, kNoMotion, 0, 0};
+    ClearColor(motion_.drawn.img, none);
+    motion_.rt_key = rt->key;
+    motion_.width = rt->width;
+    motion_.draws = 0;
+    motion_.matched = 0;
+    uint32_t i = taa_.jitters++ % kJitterPhases + 1;
+    jitter_[0] = Halton(i, 2) - 0.5f;
+    jitter_[1] = Halton(i, 3) - 0.5f;
+    motion_.open = true;
+}
+
+void VulkanBackend::EndMotion(const State& s) {
+    if (!std::exchange(motion_.open, false)) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    bool same = rt && ds && rt->key == motion_.rt_key && ds->samples == motion_.samples;
+    if (!same || ds->w != motion_.w || ds->h != motion_.h) {
+        if (cap_) std::fprintf(cap_, "%04u motion: the scene's targets are no longer bound\n", cap_i_++);
+        return;
+    }
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    TitleDrawConstants(s, b, d);
+    CompleteMotion(*ds, d);
+    motion_.completed = true;
+    if (cap_) {
+        std::fprintf(cap_, "%04u motion: %u draws, %u matched to last frame\n", cap_i_++, motion_.draws,
+                     motion_.matched);
+    }
+}
+
+// the scene's end: its motion completed, then TAA over its colour target; once a frame
+void VulkanBackend::EndScene(const State& s) {
+    if (!motion_.open) return;
+    EndMotion(s);
+    Target* rt = ColorTarget(s, 0, TargetHeight(s));
+    if (Taa() && motion_.completed && rt && rt->key == motion_.rt_key) ResolveTemporal(*rt);
+    jitter_[0] = 0;
+    jitter_[1] = 0;
+}
+
+bool VulkanBackend::EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples) {
+    if (motion_.done.img.image && motion_.w == w && motion_.h == h && motion_.samples == samples) return true;
+    motion_.w = 0;
+    motion_.h = 0;
+    if (!EnsurePassTarget(motion_.drawn, kMotionFormat, w, h, samples) ||
+        !EnsurePassTarget(motion_.done, kMotionFormat, w, h)) {
+        return false;
+    }
+    motion_.w = w;
+    motion_.h = h;
+    motion_.samples = samples;
+    return true;
+}
+
+// a draw that writes depth and its colour unblended, or a depth tested one blended by its alpha (foliage, glass)
+bool VulkanBackend::MotionWanted(const State& s, const ShaderInfo& ps) const {
+    constexpr uint32_t kOpaque = 0x00010001;
+    constexpr uint32_t kAlphaBlend = 0x07060706;  // src alpha, one minus src alpha
+    if (!motion_.open || !(ps.exports & 1) || !Bits(s.Reg(kRbColorMask), 0, 4)) return false;
+    uint32_t depth = s.Reg(kRbDepthControl);
+    bool tested = Bits(depth, 1, 1);
+    bool writes_depth = tested && Bits(depth, 2, 1);
+    uint32_t blend = s.Reg(kRbBlendControl0) & 0x1FFF1FFF;
+    if (blend == kAlphaBlend) return tested;
+    return writes_depth && blend == kOpaque;
+}
+
+// the draw's variants with motion, false when either failed to build
+bool VulkanBackend::MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs,
+                                   Variant*& ps) {
+    vs_opt.motion = true;
+    ps_opt.motion = true;
+    Variant* moving_vs = EnsureVariant(s.vs, vs_opt);
+    Variant* moving_ps = EnsureVariant(s.ps, ps_opt);
+    if (!moving_vs || !moving_ps) return false;
+    vs = moving_vs;
+    ps = moving_ps;
+    return true;
+}
+
+// the draw's vertex constants last frame when a draw of the same signature and object matches, else none
+void VulkanBackend::BindMotion(const State& s, const DrawArgs& a, const ShaderInfo& vs) {
+    // c4 to c7: the world view projection's rows, whose translation column is the object's origin in clip space
+    constexpr uint32_t kWorldViewProj = 4;
+    constexpr float kPlaceSteps = 16;  // a position's grid, so a still object's comes back the same each frame
+    uint64_t stream = 0;
+    uint64_t first = 0;
+    if (!vs.fetches.empty() && a.streams) {
+        stream = uint64_t(uintptr_t(a.streams[0].data));
+        first = a.streams[0].first;
+    }
+    const uint64_t parts[6] = {uint64_t(uintptr_t(s.vs)), uint64_t(uintptr_t(a.indices)),
+                               uint64_t(a.count) << 32 | a.start, uint64_t(uint32_t(a.base_vertex)), stream, first};
+    uint64_t signature = Hash64(parts, sizeof(parts));
+    auto reads = [&](uint32_t constant) { return vs.constants[constant / 128] >> (constant / 2 % 64) & 1; };
+    bool placed = reads(kWorldViewProj) && reads(kWorldViewProj + 2);
+    float origin[4] = {};
+    for (uint32_t r = 0; r < 4 && placed; r++) {
+        float t = std::bit_cast<float>(Be32(s.consts + (kWorldViewProj + r) * 16 + 12));
+        for (uint32_t c = 0; c < 4; c++) origin[c] += t * motion_.inverse[r * 4 + c];
+    }
+    placed = placed && std::isfinite(origin[3]) && origin[3] != 0;
+    float pos[3];
+    for (uint32_t i = 0; i < 3 && placed; i++) {
+        pos[i] = std::round(origin[i] / origin[3] * kPlaceSteps) / kPlaceSteps;
+        placed = std::isfinite(pos[i]);
+    }
+    MotionHistory::Draw& now = motion_history_.Record(signature, placed ? pos : nullptr, vs.constants, s.consts);
+    const MotionHistory::Draw* last = motion_history_.Match(now);
+    if (last) {
+        Alloc up = Take(CurrentFrame().consts, kConstBytes, ubo_align_);
+        if (up.cpu) motion_history_.Copy(*last, up.cpu);
+        offsets_[kCbPrevFloats] = uint32_t(up.offset);
+        motion_.matched++;
+    } else {
+        // the draw's own floats, which MotionConstants::prev 0 leaves unread
+        offsets_[kCbPrevFloats] = const_offset_[0];
+        if (cap_) {
+            const char* how = placed ? "placed" : "unplaced";
+            std::fprintf(cap_, "     motion %s: no match, left to the depth's reprojection\n", how);
+        }
+    }
+    motion_.draws++;
+    BindBuffer(kCbMotion, &motion_.consts[last ? 1 : 0], sizeof(MotionConstants));
+}
+
+// kMotionHlsl into the completed target; d maps the title's ndc over the depth target as its draws did
+void VulkanBackend::CompleteMotion(Target& depth, const DrawConstants& d) {
+    float c[24];
+    std::memcpy(c, motion_.reproject, sizeof(motion_.reproject));
+    // a pixel centre's host ndc back through the viewport to the title's; the host holds depth reversed,
+    // 1 - (ndc depth * zs + zo)
+    const float rest[8] = {2.0f / float(motion_.w) / d.ndc_scale[0], -2.0f / float(motion_.h) / d.ndc_scale[1],
+                           (-1 - d.ndc_offset[0]) / d.ndc_scale[0], (1 - d.ndc_offset[1]) / d.ndc_scale[1],
+                           -d.ndc_scale[2], 1 - d.ndc_offset[2], d.ndc_scale[0] * 0.5f, d.ndc_scale[1] * -0.5f};
+    std::memcpy(c + 16, rest, sizeof(rest));
+    PassOut done = Out(motion_.done);
+    // a multisampled scene's at t2 and t3
+    if (motion_.samples > 1) {
+        FullPass(kMotionHlsl, "vs", "motion_ms", done, {{}, {}, Src(depth), Src(motion_.drawn)}, c, 24);
+    } else {
+        FullPass(kMotionHlsl, "vs", "motion", done, {Src(depth), Src(motion_.drawn)}, c, 24);
+    }
+}
+
+// TAA
+
+// the scene into this frame's history over last frame's, then sharpened back into the scene's target
+void VulkanBackend::ResolveTemporal(Target& scene) {
+    // multisampled with MSAA picked over TAA: the scene stays as drawn
+    if (scene.samples > 1) return;
+    // made again, the histories hold nothing yet
+    if (taa_.history[0].w != scene.w || taa_.history[0].h != scene.h) taa_.reset = true;
+    if (!EnsurePassTarget(taa_.history[0], kTaaFormat, scene.w, scene.h) ||
+        !EnsurePassTarget(taa_.history[1], kTaaFormat, scene.w, scene.h)) {
+        return;
+    }
+    // a history older than the last present shows another view
+    bool reset = taa_.reset || presents_ - taa_.last > 1;
+    uint32_t prev = taa_.now;
+    uint32_t now = prev ^ 1;
+    const float p[8] = {jitter_[0] / scene.w, jitter_[1] / scene.h, reset ? 1.0f : 0.0f};
+    taa_.reset = !FullPass(kTaaHlsl, "vs", "taa", Out(taa_.history[now]),
+                           {Src(scene), Src(taa_.history[prev]), Src(motion_.done)}, p);
+    if (taa_.reset) return;
+    taa_.now = now;
+    taa_.last = presents_;
+    // the history keeps the scene's alpha, unjittered
+    PassSrc history = Src(taa_.history[now]);
+    const float none[2] = {};
+    if (!DrawSharpened(history, history, none, scene)) DrawStretched(history, scene);
+}
+
+// src over the whole of out
+void VulkanBackend::DrawStretched(PassSrc src, Target& out) {
+    PassConstants c;
+    c.rect[2] = 1;
+    c.rect[3] = 1;
+    c.opts[1] = 1;  // alpha kept
+    c.opts[2] = 1;  // one tap
+    c.opts[3] = 1;
+    VkViewport vp{0, 0, float(out.w), float(out.h), 0, 1};
+    RECT sc{0, 0, LONG(out.w), LONG(out.h)};
+    Transition(*src.img, kReadOnly);
+    RunPass(Pass::Blit, out.img, TargetView(out), out.fmt, src.view, c, vp, sc);
+}
+
+// TAA's frame into out through AMD CAS, alpha from alpha shift uv over; false when its pass can't be made
+bool VulkanBackend::DrawSharpened(PassSrc src, PassSrc alpha, const float shift[2], Target& out) {
+    static const std::string hlsl = std::string(kCasDefines) + kFfxA + kCasLoad + kFfxCas + kCasPass;
+    // CasSetup (ffx_cas.h) without scaling, at sharpness 0, AMD's default with the least ringing
+    constexpr float kSharpness = 0.0f;
+    float sharp = -1.0f / std::lerp(8.0f, 5.0f, kSharpness);
+    const float p[8] = {sharp, 0, 8, 0, shift[0], shift[1], 0, 0};
+    return FullPass(hlsl.c_str(), "vs", "cas", Out(out), {src, alpha}, p);
 }
 
 // Capture

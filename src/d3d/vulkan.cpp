@@ -47,6 +47,7 @@
 #include "d3d/cas_shader.h"
 #include "d3d/motion.h"
 #include "d3d/pass_hlsl.h"
+#include "d3d/pipeline_list.h"
 #include "d3d/renderer_common.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
@@ -1409,6 +1410,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     Unbind();
     LOGR("Vulkan: %ux%u title, %ux%u window, render scale %.3f", width, height, swap_w_, swap_h_, scale_);
     started_ = true;
+    ListPipelinesFor(ShaderTarget::Spirv);
     return true;
 }
 
@@ -2495,6 +2497,7 @@ void VulkanBackend::ApplySpanClear(Target& t) {
 void VulkanBackend::Adopt(Shader& s, const std::string&) {
     auto& host = s.host[size_t(ShaderTarget::Spirv)];
     if (!host) host = std::make_unique<SpirvShader>();
+    QueueListed(s);
 }
 
 Variant* VulkanBackend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
@@ -2513,7 +2516,7 @@ Variant* VulkanBackend::FindVariant(Shader* s, const ShaderOptions& opt) {
     if (v) return v.get();
     v = std::make_unique<Variant>();
     std::string hlsl = TranslateShader(s->stage, s->code.data(), s->code.size(), opt, v->info, ShaderTarget::Spirv);
-    const wchar_t* profile = s->stage == ShaderStage::Vertex ? L"vs_6_0" : L"ps_6_0";
+    const wchar_t* profile = SpirvProfile(s->stage);
     g_perf.shaders++;
     if (FindHlsl(hlsl, profile, v->spirv, ShaderTarget::Spirv)) return v.get();
     BuildVariant(*v, hlsl, profile);

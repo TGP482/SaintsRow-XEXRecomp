@@ -2310,27 +2310,31 @@ void MakeListedDxil(const ListedPipeline& e, const ListedCode& vs_code, const Li
     if (g_d3d12) g_d3d12->MakeListed(k, {vs.data(), vs.size()}, ps_bytes);
 }
 
-// Direct3D 11's: the entry's variants into its shader cache as its draws ask for them, its state objects left to a
-// first draw as they cost the driver little. RTAO's streamed out draws are Direct3D 12's alone, and motion is drawn
-// only with TAA
-void CompileListedDxbc(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code) {
+// Direct3D 11's and Vulkan's: the entry's variants into target's shader cache as their draws ask for them, their
+// state objects and pipelines left to a first draw, which the driver's own cache makes fast. RTAO's streamed out draws
+// are Direct3D 12's alone, and motion is drawn only with TAA
+void CompileListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
     if (e.key.stream_out) return;
     bool taa = sr::Get().taa;
-    auto compile = [taa](const ListedCode& c, ShaderOptions opt) {
+    auto compile = [taa, target](const ListedCode& c, ShaderOptions opt) {
         opt.sampler_heap = false;
         opt.motion = opt.motion && taa;
         ShaderInfo info;
-        std::string hlsl = TranslateShader(c.stage, c.code, c.dwords, opt, info, ShaderTarget::Dxbc);
-        std::vector<uint8_t> dxbc;
-        CompileHlsl(hlsl, DxbcProfile(c.stage), dxbc, ShaderTarget::Dxbc);
+        std::string hlsl = TranslateShader(c.stage, c.code, c.dwords, opt, info, target);
+        const wchar_t* profile = target == ShaderTarget::Spirv ? SpirvProfile(c.stage) : DxbcProfile(c.stage);
+        std::vector<uint8_t> bytes;
+        CompileHlsl(hlsl, profile, bytes, target);
     };
     compile(vs_code, e.vs_opt);
     if (ps_code) compile(*ps_code, e.ps_opt);
 }
 
 void BuildListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
-    if (target == ShaderTarget::Dxil) MakeListedDxil(e, vs_code, ps_code);
-    if (target == ShaderTarget::Dxbc) CompileListedDxbc(e, vs_code, ps_code);
+    if (target == ShaderTarget::Dxil) {
+        MakeListedDxil(e, vs_code, ps_code);
+    } else {
+        CompileListed(e, vs_code, ps_code, target);
+    }
 }
 
 // on a build thread; false when the cache made it at Init or another entry did

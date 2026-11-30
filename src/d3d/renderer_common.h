@@ -61,8 +61,9 @@ const ShaderHooks& ShadowFilterHooks();
 constexpr float kNoMotion = 32768;  // the drawn motion's clear, and an unmatched draw's: the depth is reprojected there
 constexpr uint32_t kJitterPhases = 8;  // Halton 2 and 3, per output pixel a scene pixel covers
 
-// Direct3D 11's shader model, for its draws and the recorded pipelines it compiles ahead
+// Direct3D 11's and Vulkan's shader models, for their draws and the recorded pipelines they compile ahead
 inline const wchar_t* DxbcProfile(ShaderStage stage) { return stage == ShaderStage::Vertex ? L"vs_5_0" : L"ps_5_0"; }
+inline const wchar_t* SpirvProfile(ShaderStage stage) { return stage == ShaderStage::Vertex ? L"vs_6_0" : L"ps_6_0"; }
 
 // the radical inverse of i in base b, 0 to 1
 float Halton(uint32_t i, uint32_t b);

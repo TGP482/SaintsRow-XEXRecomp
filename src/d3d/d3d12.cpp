@@ -690,18 +690,21 @@ struct RayDraw {
     uint32_t caster[4] = {0, 0, 0, 7};
 };
 
-// a record: the clip position, then the interpolator an alpha test reads or a gap
+// a record: the clip position, then the interpolator an alpha test reads or nothing; a lone position leaves the
+// stride's padding unnamed, as vkd3d-proton reads every entry's semantic and a null gap entry crashes it
 D3D12_STREAM_OUTPUT_DESC RayOutput(uint32_t stream) {
     static const auto kDecls = [] {
         std::array<std::array<D3D12_SO_DECLARATION_ENTRY, 2>, 17> d{};
         for (uint32_t i = 0; i < d.size(); i++) {
             d[i][0] = {0, "SV_Position", 0, 0, 4, 0};
-            d[i][1] = {0, i ? "TEXCOORD" : nullptr, i ? i - 1 : 0, 0, 4, 0};
+            if (i) d[i][1] = {0, "TEXCOORD", i - 1, 0, 4, 0};
         }
         return d;
     }();
     static const UINT kStrides[] = {kRayStride};
-    return {kDecls[stream - kStreamPosition].data(), 2, kStrides, 1, 0};
+    uint32_t n = stream - kStreamPosition;
+    UINT entries = n ? 2 : 1;
+    return {kDecls[n].data(), entries, kStrides, 1, 0};
 }
 
 // a raw view of bytes of r from offset

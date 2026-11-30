@@ -28,7 +28,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Colour Blind Mode** - Adjusts the colours for Protanopia, Deuteranopia or Tritanopia.
 
 ### Graphics
-- **Renderer** - Choose between DirectX 12 and DirectX 11, which can be switched while the game is running.
+- **Renderer** - Choose between DirectX 12, DirectX 11 and Vulkan, which can be switched while the game is running.
 - **Ambient Occlusion** - Adds screen space ambient occlusion, creating soft contact shadows where surfaces meet. Choose between SSAO, GTAO and hardware ray traced RTAO.
 - **Volumetric Clouds** - Adds volumetric clouds to the sky, lit by the sun by day and the moon by night.
 - **Anti Aliasing** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image, TAA or AMD FSR 3.
@@ -67,7 +67,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **CPU** with support for SSE4.2 and POPCNT
   - Intel Nehalem (Intel Core 1st Generation)
   - AMD Bulldozer (AMD FX series)
-- **GPU** with support for Direct3D 11 or Direct3D 12
+- **GPU** with support for Direct3D 11, Direct3D 12 or Vulkan 1.3
   - NVIDIA GeForce GT 630 (Kepler)
   - AMD Radeon HD 7750
   - Intel HD Graphics 510 (Skylake)

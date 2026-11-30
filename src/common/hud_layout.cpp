@@ -34,6 +34,8 @@ constexpr uint32_t kScreenInfoSize = 0xB0;  // the render thread's screen info f
 constexpr uint32_t kScreenTextWidth = 0x24;  // the width Text_DrawTagged centres a line in (8251D54C)
 constexpr uint32_t kCentredX = 0x8000;  // Text_DrawTagged's x for a centred line
 constexpr uint32_t kScreenHeight = 4;  // Screen_Size returns {s32 width, s32 height}
+constexpr uint32_t kBackBufferWidth = 8;  // the screen's own size, while 82647408 sets the size to a render target's
+constexpr uint32_t kBackBufferHeight = 0xC;
 constexpr uint32_t kRenderState = 0x82839AA0;  // what every 2D draw passes
 
 // a Draw2D_Record clip rect whose left edge is kPinMagic carries Pinned instead: flags, line x, line y
@@ -106,8 +108,12 @@ bool FitShape(float& k, float& width) {
     return std::fabs(k - 1.0f) >= 0.002f;
 }
 
-// a 2D draw's target is the screen, not a render target the game draws 2D into
-bool OnScreen(uint32_t screen) { return screen == SYM_Screen || screen == SYM_Screen + kScreenInfoSize; }
+// a 2D draw's target is the screen, not a render target the game draws into
+bool OnScreen(uint32_t screen) {
+    if (screen != SYM_Screen && screen != SYM_Screen + kScreenInfoSize) return false;
+    bool same_width = R32(screen) == R32(screen + kBackBufferWidth);
+    return same_width && R32(screen + kScreenHeight) == R32(screen + kBackBufferHeight);
+}
 
 bool GuestStringIs(uint32_t s, const char* text) {
     if (!s) return false;

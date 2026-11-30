@@ -1179,6 +1179,18 @@ private:
         D3D12_RESOURCE_STATES* state = nullptr;
     };
     PreparedSlot prepared_[2][kPsTextures];
+    // every texture slot a batch prepared, so a draw sharing an earlier draw's texture skips finding it again
+    struct PreparedKey {
+        uint32_t fetch[6] = {};
+        const TextureBinding* binding = nullptr;
+        uint32_t slot = 0;  // vertex slots first, then pixel
+        uint32_t unused = 0;  // keeps the hashed bytes defined
+        bool operator==(const PreparedKey&) const = default;
+    };
+    struct PreparedKeyHash {
+        size_t operator()(const PreparedKey& k) const { return size_t(Hash64(&k, sizeof(k))); }
+    };
+    std::unordered_map<PreparedKey, PreparedSlot, PreparedKeyHash> prepared_batch_;
     std::ofstream pipeline_cache_;  // each pipeline appended as it is made
     std::mutex pipeline_cache_lock_;
     std::unordered_set<uint64_t> cached_keys_;  // made from the cache at Init, read by the build threads
@@ -3637,6 +3649,16 @@ void D3D12Backend::PrepareTextures(const State& s, const ShaderInfo& info, Shade
             if (p.res) Transition(p.res, *p.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
             continue;
         }
+        PreparedKey key;
+        std::copy(fetch, fetch + 6, key.fetch);
+        key.binding = &b;
+        key.slot = (stage == ShaderStage::Vertex ? 0 : kPsTextures) + i;
+        auto [seen, added] = prepared_batch_.try_emplace(key);
+        if (!added && seen->second.heap == sampler_switches_) {
+            p = seen->second;
+            if (p.res) Transition(p.res, *p.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+            continue;
+        }
         xenos::TextureFetch t = xenos::DecodeTextureFetch(fetch);
         ID3D12Resource* res = nullptr;
         D3D12_RESOURCE_STATES* state = nullptr;
@@ -3656,6 +3678,7 @@ void D3D12Backend::PrepareTextures(const State& s, const ShaderInfo& info, Shade
         p.heap = sampler_switches_;
         p.res = res;
         p.state = state;
+        seen->second = p;
     }
 }
 
@@ -3681,6 +3704,7 @@ void D3D12Backend::DrawBatch(size_t count, const DrawSource& get) {
     batch_.resize(count);
     // textures and resolves may have changed since the last batch
     for (auto& stage : prepared_) std::fill(std::begin(stage), std::end(stage), PreparedSlot{});
+    prepared_batch_.clear();
     for (size_t i = 0; i < count; i++) {
         get(i, batch_[i].first, batch_[i].second);
         Prepare(*batch_[i].first);

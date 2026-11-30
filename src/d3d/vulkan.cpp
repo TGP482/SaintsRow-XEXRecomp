@@ -87,6 +87,8 @@ constexpr VkFormat kSmaaWeightFormat = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16_SFLOAT;
 constexpr VkFormat kTaaFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kAoFormat = VK_FORMAT_R16G16_SFLOAT;  // occlusion, view distance
+constexpr VkFormat kCloudFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // in scatter, transmittance in a
+constexpr VkFormat kSkyMaskFormat = VK_FORMAT_R8_UNORM;
 
 // kViewHlsl's passes over hlsl, as FullPass takes them: [1] reads a multisampled depth
 std::array<std::string, 2> ViewPasses(const char* hlsl) {
@@ -741,6 +743,7 @@ struct PassOut {
     uint32_t w = 0;
     uint32_t h = 0;
     uint32_t samples = 1;
+    Image* stencil = nullptr;  // a depth target read only beside it: drawn where its stencil is 0
 };
 
 // an image a pass reads, null for none
@@ -827,7 +830,14 @@ Use UseOf(VkImageLayout l, bool depth) {
             }
             return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
-        case kReadOnly: return {kShaderStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+        case kReadOnly:
+            // a depth target read only may also be bound for a pass's stencil test
+            if (depth) {
+                return {kShaderStages | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT};
+            }
+            return {kShaderStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
         case kCopySource: return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
         case kCopyDest: return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
         // undefined and present: a swap chain image's acquire semaphore is waited at colour output
@@ -911,8 +921,9 @@ private:
     void WaitValue(uint64_t v);
     void Transition(Image& img, VkImageLayout to);
     void UploadTransition(Image& img, VkImageLayout to);
-    void BeginRendering(Image* const colors[kColorSlots], const VkImageView views[kColorSlots], Image* depth);
-    void BeginRendering(Image& color, VkImageView view);
+    void BeginRendering(Image* const colors[kColorSlots], const VkImageView views[kColorSlots], Image* depth,
+                        bool depth_read = false);
+    void BeginRendering(Image& color, VkImageView view, Image* depth_read = nullptr);
     void EndRendering();
     void HostBarrier();
     void SetViewport(float x, float y, float w, float h);
@@ -1031,6 +1042,10 @@ private:
     void ShadowMask(const State& s, const OcclusionArgs& a);
     void ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]);
 
+    // the volumetric clouds over the sky's pixels
+    void VolumetricClouds(const State& s, const OcclusionArgs& a);
+    static bool SkyDraw(const State& s);
+
     // motion vectors of the scene's draws, then TAA over the scene where they end
     static bool Taa() { return sr::Get().taa; }
     void BeginMotion(const State& s, const MotionCamera& camera);
@@ -1104,6 +1119,7 @@ private:
     // the open render pass instance
     bool rendering_ = false;
     Image* open_[kColorSlots + 1] = {};  // colours, then depth
+    bool open_depth_read_ = false;       // the depth read only
     VkImageView open_views_[kColorSlots] = {};
     uint32_t open_w_ = 0;  // its render area
     uint32_t open_h_ = 0;
@@ -1138,6 +1154,11 @@ private:
     Image smaa_search_;
     PassTarget ao_[2];        // ambient occlusion's raw pass and first blur
     PassTarget shadow_mask_;  // the stencil volumes' mask and its casters' distance, never shrunk
+    PassTarget clouds_;    // the march at half size, never shrunk
+    PassTarget sky_mask_;  // 1 where the sky draws, at the scene's samples
+    bool sky_drawn_ = false;       // since the last colour or stencil clear
+    bool clouds_pending_ = false;  // a marker came, the sky still to draw
+    OcclusionArgs clouds_args_;
     // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
     struct Motion {
         bool open = false;
@@ -1324,7 +1345,7 @@ VulkanBackend::~VulkanBackend() {
         }
         for (PassTarget* t : {&out_[0], &out_[1], &smaa_[0], &smaa_[1], &smaa_[2]}) DestroyImage(t->img);
         for (PassTarget* t : {&motion_.drawn, &motion_.done, &taa_.history[0], &taa_.history[1]}) DestroyImage(t->img);
-        for (PassTarget* t : {&ao_[0], &ao_[1], &shadow_mask_}) DestroyImage(t->img);
+        for (PassTarget* t : {&ao_[0], &ao_[1], &shadow_mask_, &clouds_, &sky_mask_}) DestroyImage(t->img);
         DestroyImage(smaa_area_);
         DestroyImage(smaa_search_);
         for (auto& [key, p] : full_passes_) vkDestroyPipeline(device_, p, nullptr);
@@ -2128,15 +2149,16 @@ void VulkanBackend::UploadTransition(Image& img, VkImageLayout to) {
 
 // the instance stays open while the draws keep these targets; a new one waits for the attachment writes before it
 void VulkanBackend::BeginRendering(Image* const colors[kColorSlots], const VkImageView views[kColorSlots],
-                                   Image* depth) {
-    bool same = rendering_ && open_[kColorSlots] == depth;
+                                   Image* depth, bool depth_read) {
+    bool same = rendering_ && open_[kColorSlots] == depth && open_depth_read_ == depth_read;
     for (uint32_t i = 0; i < kColorSlots && same; i++) same = open_[i] == colors[i] && open_views_[i] == views[i];
     if (same) return;
     EndRendering();
     for (uint32_t i = 0; i < kColorSlots; i++) {
         if (colors[i]) Transition(*colors[i], kAttachment);
     }
-    if (depth) Transition(*depth, kAttachment);
+    VkImageLayout depth_layout = depth_read ? kReadOnly : kAttachment;
+    if (depth) Transition(*depth, depth_layout);
     if (attachments_written_) {
         VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
@@ -2170,9 +2192,9 @@ void VulkanBackend::BeginRendering(Image* const colors[kColorSlots], const VkIma
     VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
     if (depth) {
         da.imageView = depth->attach;
-        da.imageLayout = kAttachment;
+        da.imageLayout = depth_layout;
         da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        da.storeOp = depth_read ? VK_ATTACHMENT_STORE_OP_NONE : VK_ATTACHMENT_STORE_OP_STORE;
         ri.pDepthAttachment = &da;
         ri.pStencilAttachment = &da;
         w = std::min(w, depth->w);
@@ -2189,13 +2211,14 @@ void VulkanBackend::BeginRendering(Image* const colors[kColorSlots], const VkIma
     std::copy(colors, colors + kColorSlots, open_);
     std::copy(views, views + kColorSlots, open_views_);
     open_[kColorSlots] = depth;
+    open_depth_read_ = depth_read;
 }
 
-// one colour attachment alone, as the passes draw
-void VulkanBackend::BeginRendering(Image& color, VkImageView view) {
+// one colour attachment alone, as the passes draw, a depth target read only beside it for a stencil test
+void VulkanBackend::BeginRendering(Image& color, VkImageView view, Image* depth_read) {
     Image* colors[kColorSlots] = {&color};
     VkImageView views[kColorSlots] = {view};
-    BeginRendering(colors, views, nullptr);
+    BeginRendering(colors, views, depth_read, depth_read != nullptr);
 }
 
 void VulkanBackend::EndRendering() {
@@ -3464,6 +3487,7 @@ VkPrimitiveTopology TopologyClass(VkPrimitiveTopology t) {
 
 void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
     if (!s.vs || !s.consts || !s.fetch || !a.count) return;
+    if (SkyDraw(s)) sky_drawn_ = true;
     // a cull of both faces draws nothing
     if (Bits(s.Reg(kPaSuScModeCntl), 0, 2) == 3) return;
     ShaderOptions vs_opt;
@@ -3600,6 +3624,12 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
+    // the sky draws after the clouds' marker: they go in before the scene's next resolve
+    if (flags & kClearClouds) {
+        clouds_pending_ = rect != nullptr;
+        if (rect) clouds_args_ = UnpackOcclusion(color, z, stencil, *rect);
+        return;
+    }
     // the Direct3D 12 renderer's other passes ride in marker clears, which this renderer leaves out
     if (flags & ~(kClearColors | kClearZ | kClearStencil)) return;
     g_perf.clears++;
@@ -3616,6 +3646,9 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
                      color[0], color[1], color[2], color[3], z, stencil, r.x1, r.y1, r.x2, r.y2);
         CapState(cap_, s);
     }
+    // interiors clear the stencil for their lights after the sky, which leaves no sky mask
+    if (flags & (kClearColors | kClearStencil)) sky_drawn_ = false;
+    if (flags & kClearColors) clouds_pending_ = false;
     auto clear = [&](Target* t, uint32_t which) {
         if (!t) return;
         if (cap_ && !t->depth) CapStep(t);
@@ -3631,6 +3664,10 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
 
 // D3D Resolve: the target's rect to the texture at dst_base, held on the host and read in place of guest memory
 void VulkanBackend::Resolve(const State& s, const ResolveArgs& r) {
+    if (clouds_pending_ && sky_drawn_) {
+        clouds_pending_ = false;
+        VolumetricClouds(s, clouds_args_);
+    }
     g_perf.resolves++;
     uint32_t height = std::max<uint32_t>(TargetHeight(s), uint32_t(r.rect.y2));
     Target* src = r.source < 4 ? ColorTarget(s, r.source, height) : DepthTarget(s, height);
@@ -4096,7 +4133,8 @@ void VulkanBackend::ApplySettings() {
 VkPipeline VulkanBackend::EnsureFullPass(const char* hlsl, const char* vs, const char* ps, const PassOut& out,
                                          PassBlend blend) {
     const void* names[3] = {hlsl, vs, ps};
-    uint64_t seed = uint64_t(out.fmt) | uint64_t(out.samples) << 32 | uint64_t(blend) << 40;
+    uint64_t seed = uint64_t(out.fmt) | uint64_t(out.samples) << 32 | uint64_t(blend) << 40 |
+                    uint64_t(out.stencil != nullptr) << 48;
     auto [it, added] = full_passes_.try_emplace(Hash64(names, sizeof(names), seed), VK_NULL_HANDLE);
     if (!added) return it->second;
     auto module = [&](const char* entry, const wchar_t* profile) {
@@ -4125,6 +4163,11 @@ VkPipeline VulkanBackend::EnsureFullPass(const char* hlsl, const char* vs, const
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = SampleBits(out.samples);
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    if (out.stencil) {
+        ds.stencilTestEnable = VK_TRUE;
+        ds.front = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_EQUAL, 0xFF, 0, 0};
+        ds.back = ds.front;
+    }
     VkPipelineColorBlendAttachmentState b{};
     b.colorWriteMask = kAllChannels;
     if (blend == PassBlend::Occlusion) {
@@ -4142,6 +4185,7 @@ VkPipeline VulkanBackend::EnsureFullPass(const char* hlsl, const char* vs, const
     VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = 1;
     ri.pColorAttachmentFormats = &out.fmt;
+    if (out.stencil) ri.depthAttachmentFormat = ri.stencilAttachmentFormat = kDepthFormat;
     VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri};
     gi.stageCount = 2;
     gi.pStages = stages;
@@ -4175,7 +4219,7 @@ bool VulkanBackend::FullPass(const char* hlsl, const char* vs, const char* ps, c
     for (const PassSrc& s : src) {
         if (s.img) Transition(*s.img, kReadOnly);
     }
-    BeginRendering(*out.img, out.view);
+    BeginRendering(*out.img, out.view, out.stencil);
     vkCmdBindPipeline(Cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     SetViewport(0, 0, float(out.w), float(out.h));
     VkRect2D sc = Rect2D(rect ? *rect : RECT{0, 0, LONG(out.w), LONG(out.h)});
@@ -4364,6 +4408,63 @@ void VulkanBackend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t 
         bool depth = t.format == xenos::TexFormat::k_24_8 || t.format == xenos::TexFormat::k_24_8_FLOAT;
         if (depth && FindResolved(t, info.textures[i])) flags[i] |= mode;
     }
+}
+
+// Volumetric clouds
+
+// the sky's pixels masked by its stencil test, the clouds marched at half size there, then blended into them
+void VulkanBackend::VolumetricClouds(const State& s, const OcclusionArgs& a) {
+    if (cap_) std::fprintf(cap_, "%04u volumetric clouds%s\n", cap_i_++, sky_drawn_ ? "" : ", no sky drawn");
+    if (!sky_drawn_) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples) return;
+    uint32_t w = (rt->w + 1) / 2;
+    uint32_t h = (rt->h + 1) / 2;
+    uint32_t march_w = std::max(w, clouds_.w);
+    uint32_t march_h = std::max(h, clouds_.h);
+    if (!EnsurePassTarget(clouds_, kCloudFormat, march_w, march_h) ||
+        !EnsurePassTarget(sky_mask_, kSkyMaskFormat, rt->w, rt->h, rt->samples)) {
+        return;
+    }
+    ApplySpanClear(*rt);
+    ApplySpanClear(*ds);
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    TitleDrawConstants(s, b, d);
+    // the whole target: s is the scene's first resolve, its scissor only the first tile
+    RECT rect{0, 0, LONG(rt->w), LONG(rt->h)};
+    float c[kAoConstants];
+    OcclusionConstants(a, d, rect, rt->w, rt->h, c);
+    // opt.xy: the march's size
+    c[16] = float(w);
+    c[17] = float(h);
+    CloudView view = CloudViewAt(a.method);
+    std::memcpy(c + kCloudConstantsAt, &view, sizeof(view));
+    static const std::array<std::string, 2> hlsl = ViewPasses(kCloudHlsl);
+    const char* passes = hlsl[rt->samples > 1].c_str();
+    PassSrc depth = Src(*ds);
+    PassOut mask = Out(sky_mask_);
+    mask.stencil = &ds->img;
+    // the march's corner the size of half the target
+    PassOut march = Out(clouds_);
+    march.w = w;
+    march.h = h;
+    const float none[4] = {};
+    ClearColor(sky_mask_.img, none);
+    if (!FullPass(passes, "vs", "sky_mask", mask, {depth}, c, kAoConstants)) return;
+    if (!FullPass(passes, "vs", "cloud_march", march, {depth, {}, Src(sky_mask_)}, c, kAoConstants)) return;
+    FullPass(passes, "vs", "cloud_apply", Out(*rt), {depth, Src(clouds_), Src(sky_mask_)}, c, kAoConstants,
+             nullptr, PassBlend::Occlusion);
+}
+
+// the sky's draws: stencil EQUAL 0 with no depth test (RB_DEPTHCONTROL 1C700261, ref 0)
+bool VulkanBackend::SkyDraw(const State& s) {
+    uint32_t dc = s.Reg(kRbDepthControl);
+    bool stencil = Bits(dc, 0, 1) && !Bits(dc, 1, 1);
+    constexpr uint32_t kEqual = 2;
+    return stencil && Bits(dc, 8, 3) == kEqual && Bits(s.Reg(kRbStencilRefMask), 0, 8) == 0;
 }
 
 // Motion vectors

@@ -86,6 +86,13 @@ constexpr VkFormat kSmaaEdgeFormat = VK_FORMAT_R8G8_UNORM;
 constexpr VkFormat kSmaaWeightFormat = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16_SFLOAT;
 constexpr VkFormat kTaaFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+constexpr VkFormat kAoFormat = VK_FORMAT_R16G16_SFLOAT;  // occlusion, view distance
+
+// kViewHlsl's passes over hlsl, as FullPass takes them: [1] reads a multisampled depth
+std::array<std::string, 2> ViewPasses(const char* hlsl) {
+    std::string passes = std::string(kViewHlsl) + hlsl;
+    return {passes, "#define MS 1\n" + passes};
+}
 constexpr VkImageLayout kAttachment = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
 constexpr VkImageLayout kReadOnly = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
 constexpr VkImageLayout kCopySource = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -1019,6 +1026,11 @@ private:
     bool EnsureSmaaLookups();
     bool Smaa(PassSrc& src, VkFormat fmt, uint32_t w, uint32_t h);
 
+    // ambient occlusion and SHADOW FILTERING; RTAO without ray tracing is GTAO
+    void Occlusion(const State& s, const OcclusionArgs& a);
+    void ShadowMask(const State& s, const OcclusionArgs& a);
+    void ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]);
+
     // motion vectors of the scene's draws, then TAA over the scene where they end
     static bool Taa() { return sr::Get().taa; }
     void BeginMotion(const State& s, const MotionCamera& camera);
@@ -1124,6 +1136,8 @@ private:
     PassTarget smaa_[3];  // edges, blend weights, the blended frame
     Image smaa_area_;
     Image smaa_search_;
+    PassTarget ao_[2];        // ambient occlusion's raw pass and first blur
+    PassTarget shadow_mask_;  // the stencil volumes' mask and its casters' distance, never shrunk
     // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
     struct Motion {
         bool open = false;
@@ -1310,6 +1324,7 @@ VulkanBackend::~VulkanBackend() {
         }
         for (PassTarget* t : {&out_[0], &out_[1], &smaa_[0], &smaa_[1], &smaa_[2]}) DestroyImage(t->img);
         for (PassTarget* t : {&motion_.drawn, &motion_.done, &taa_.history[0], &taa_.history[1]}) DestroyImage(t->img);
+        for (PassTarget* t : {&ao_[0], &ao_[1], &shadow_mask_}) DestroyImage(t->img);
         DestroyImage(smaa_area_);
         DestroyImage(smaa_search_);
         for (auto& [key, p] : full_passes_) vkDestroyPipeline(device_, p, nullptr);
@@ -1364,6 +1379,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     CreateDummies();
     CreateSamplers();
     if (!EnsurePass(Pass::Resolve, VK_FORMAT_R8G8B8A8_UNORM) || !InitUi()) return false;
+    if (!g_shader_hooks) g_shader_hooks = &ShadowFilterHooks();
     scale_ = std::min(app::RenderScale(guest_h_), float(max_size_) / float(std::max(guest_w_, guest_h_)));
     // anti latency rides on frame generation, which this renderer lacks
     latency::Enable(false);
@@ -3457,6 +3473,7 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
     ps_opt.alpha_test = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
     FlatFetches(s, s.vs->info, vs_opt.flat);
     if (s.ps) FlatFetches(s, s.ps->info, ps_opt.flat);
+    if (s.ps && sr::Get().shadow_filter != sr::kFilterSharp) ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
     Variant* vs = EnsureVariant(s.vs, vs_opt);
     // no pixel shader: a depth only draw
     Variant* ps = s.ps ? EnsureVariant(s.ps, ps_opt) : nullptr;
@@ -3573,6 +3590,14 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
     }
     if (flags & kClearSceneEnd) {
         EndScene(s);
+        return;
+    }
+    if (flags & kClearOcclusion) {
+        if (rect) Occlusion(s, UnpackOcclusion(color, z, stencil, *rect));
+        return;
+    }
+    if (flags & kClearShadowMask) {
+        if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
     // the Direct3D 12 renderer's other passes ride in marker clears, which this renderer leaves out
@@ -4253,6 +4278,92 @@ bool VulkanBackend::Smaa(PassSrc& src, VkFormat fmt, uint32_t w, uint32_t h) {
               FullPass(passes, "vs_blend", "smaa_blend", Out(smaa_[2]), {src, Src(smaa_[1])}, p);
     if (ok) src = Src(smaa_[2]);
     return ok;
+}
+
+// Ambient occlusion
+
+// multiplies occlusion from the bound depth into the bound colour target
+void VulkanBackend::Occlusion(const State& s, const OcclusionArgs& a) {
+    if (cap_) std::fprintf(cap_, "%04u occlusion method %u\n", cap_i_++, a.method);
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples) return;
+    if (!EnsurePassTarget(ao_[0], kAoFormat, rt->w, rt->h) || !EnsurePassTarget(ao_[1], kAoFormat, rt->w, rt->h)) {
+        return;
+    }
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    TitleDrawConstants(s, b, d);
+    RECT rect = HostRect(GuestScissor(s, b.w, b.h), b.scale);
+    if (rect.right <= rect.left || rect.bottom <= rect.top) return;
+    ApplySpanClear(*rt);
+    ApplySpanClear(*ds);
+    float c[kAoConstants];
+    OcclusionConstants(a, d, rect, rt->w, rt->h, c);
+    static const std::array<std::string, 2> hlsl = ViewPasses(kAoHlsl);
+    const char* passes = hlsl[ds->samples > 1].c_str();
+    const char* entry = a.method == kAoSsao ? "occlusion" : "gtao";
+    PassSrc depth = Src(*ds);
+    if (!FullPass(passes, "vs", entry, Out(ao_[0]), {depth}, c, kAoConstants, &rect)) return;
+    // c[18] and c[19]: the blur's step
+    c[18] = 1;
+    if (!FullPass(passes, "vs", "occlusion_blur", Out(ao_[1]), {depth, Src(ao_[0])}, c, kAoConstants, &rect)) return;
+    c[18] = 0;
+    c[19] = 1;
+    FullPass(passes, "vs", "occlusion_apply", Out(*rt), {depth, Src(ao_[1])}, c, kAoConstants, &rect,
+             PassBlend::Occlusion);
+}
+
+// Shadow filtering
+
+// the bound target holds the stencil volumes' mask, the depth the pass that drew it: filtered in place before the
+// game resolves it
+void VulkanBackend::ShadowMask(const State& s, const OcclusionArgs& a) {
+    uint32_t filter = sr::Get().shadow_filter;
+    if (cap_) std::fprintf(cap_, "%04u shadow mask filter %u\n", cap_i_++, filter);
+    if (filter == sr::kFilterSharp) return;
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != 1) return;
+    uint32_t mask_w = std::max(rt->w, shadow_mask_.w);
+    uint32_t mask_h = std::max(rt->h, shadow_mask_.h);
+    if (!EnsurePassTarget(shadow_mask_, kAoFormat, mask_w, mask_h)) return;
+    ApplySpanClear(*rt);
+    ApplySpanClear(*ds);
+    Bound b{TargetWidth(s), height, rt->scale};
+    DrawConstants d;
+    TitleDrawConstants(s, b, d);
+    RECT rect{0, 0, LONG(rt->w), LONG(rt->h)};
+    float c[kAoConstants];
+    OcclusionConstants(a, d, rect, rt->w, rt->h, c);
+    // opt.xy
+    c[16] = kMaskSoftRadius;
+    c[17] = filter == sr::kFilterPcss ? 1.0f : 0.0f;
+    CloudView view = CloudViewAt(a.method);
+    std::memcpy(c + kCloudConstantsAt, &view, sizeof(view));
+    static const std::array<std::string, 2> hlsl = ViewPasses(kShadowMaskHlsl);
+    const char* passes = hlsl[ds->samples > 1].c_str();
+    // the mask's corner the size of the target
+    PassOut mask = Out(shadow_mask_);
+    mask.w = rt->w;
+    mask.h = rt->h;
+    if (FullPass(passes, "vs", "mask_caster", mask, {Src(*ds), Src(*rt)}, c, kAoConstants)) {
+        FullPass(passes, "vs", "mask_soft", Out(*rt), {Src(*ds), Src(shadow_mask_)}, c, kAoConstants);
+    }
+}
+
+// SHADOW FILTERING's flag on each depth resolve the pixel shader samples
+void VulkanBackend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]) {
+    uint8_t mode = sr::Get().shadow_filter == sr::kFilterPcss ? kShadowPcss : kShadowSoft;
+    for (uint32_t i = 0; i < info.textures.size() && i < 32; i++) {
+        uint32_t fetch[6];
+        ReadFetch(s, info.textures[i].fetch, fetch);
+        xenos::TextureFetch t = xenos::DecodeTextureFetch(fetch);
+        bool depth = t.format == xenos::TexFormat::k_24_8 || t.format == xenos::TexFormat::k_24_8_FLOAT;
+        if (depth && FindResolved(t, info.textures[i])) flags[i] |= mode;
+    }
 }
 
 // Motion vectors

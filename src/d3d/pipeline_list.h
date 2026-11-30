@@ -33,7 +33,31 @@ struct ListedState {
     uint32_t su_mode = 0;
     uint32_t topology = 0;  // D3D12_PRIMITIVE_TOPOLOGY_TYPE
 };
-// on a build thread: made into the live Vulkan renderer's pipeline cache, where a draw's own finds it
+// on a build thread: made into the live Vulkan renderer, where a draw finds it
 void MakeListedVulkan(const ListedState& s, const std::vector<uint8_t>& vs, const std::vector<uint8_t>* ps);
+
+// a Vulkan draw as Direct3D 12 keys it, no padding as it is compared as bytes
+struct RecordedDraw {
+    uint64_t vs_shader = 0;
+    uint64_t ps_shader = 0;  // 0 none
+    ShaderOptions vs_opt;
+    ShaderOptions ps_opt;
+    uint32_t rt_formats[4] = {};  // DXGI, 0 where nothing is bound
+    uint32_t depth = 0;
+    uint32_t motion = 0;
+    uint32_t strip_cut = 0;
+    uint32_t title_samples = 1;
+    uint32_t topology = 0;  // D3D12_PRIMITIVE_TOPOLOGY_TYPE
+    uint32_t stream_out = 0;
+    uint32_t blend[4] = {};
+    uint32_t color_mask = 0;
+    uint32_t color_control = 0;
+    uint32_t depth_control = 0;
+    uint32_t stencil = 0;
+    uint32_t su_mode = 0;
+    float poly_offset[2] = {};
+};
+// added to pipeline_list.bin beside the exe as Direct3D 12's draws are
+void RecordDraw(const RecordedDraw& d);
 
 }  // namespace gpu

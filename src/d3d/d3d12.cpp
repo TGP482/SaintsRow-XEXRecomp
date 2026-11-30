@@ -2183,10 +2183,17 @@ ListRecorder OpenRecorder() {
 
 // every pipeline a draw asks for, added to pipeline_list.bin beside the exe across runs; copied over
 // src/d3d/pipeline_list.bin to ship it
+// once per entry, across runs
+void WriteRecorded(const ListedPipeline& e) {
+    static ListRecorder r = OpenRecorder();
+    if (!r.recorded.insert(Hash64(&e, sizeof(e))).second) return;
+    r.out.write(reinterpret_cast<const char*>(&e), sizeof(e));
+    r.out.flush();
+}
+
 void RecordPipeline(const PipelineKey& k, const Variant& vs, const Variant* ps) {
     static std::unordered_set<uint64_t> seen;  // this run's keys, so a pipeline drawn again costs one lookup
     if (!seen.insert(Hash64(&k, sizeof(k))).second) return;
-    static ListRecorder r = OpenRecorder();
     ListedPipeline e;
     e.vs_shader = vs.source->hash;
     e.vs_opt = vs.opt;
@@ -2198,9 +2205,7 @@ void RecordPipeline(const PipelineKey& k, const Variant& vs, const Variant* ps) 
     e.key.vs = 0;
     e.key.ps = 0;
     e.key.samples = 0;  // made at the current MSAA
-    if (!r.recorded.insert(Hash64(&e, sizeof(e))).second) return;
-    r.out.write(reinterpret_cast<const char*>(&e), sizeof(e));
-    r.out.flush();
+    WriteRecorded(e);
 }
 
 // a shader's microcode, the title's or the disc's
@@ -6014,6 +6019,42 @@ bool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {
 std::unique_ptr<Backend> CreateBackend() { return std::make_unique<D3D12Backend>(); }
 
 ListedProgress ListedPipelines() { return {g_listed_done.load(), g_listed_queued.load()}; }
+
+// slots below a bound one get the null target format, as BindTargets gives them
+void RecordDraw(const RecordedDraw& d) {
+    ListedPipeline e;
+    e.vs_shader = d.vs_shader;
+    e.vs_opt = d.vs_opt;
+    e.vs_opt.sampler_heap = true;
+    if (d.ps_shader) {
+        e.ps_shader = d.ps_shader;
+        e.ps_opt = d.ps_opt;
+        e.ps_opt.sampler_heap = true;
+    }
+    PipelineKey& k = e.key;
+    for (uint32_t i = 0; i < 4; i++) {
+        if (!d.rt_formats[i]) continue;
+        for (uint32_t j = 0; j < i; j++) {
+            if (!k.rt_formats[j]) k.rt_formats[j] = kNullRtvFormat;
+        }
+        k.rt_formats[i] = d.rt_formats[i];
+    }
+    if (d.depth) k.ds_format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    k.samples = 0;
+    std::copy(std::begin(d.blend), std::end(d.blend), k.blend);
+    k.color_mask = d.color_mask;
+    k.color_control = d.color_control;
+    k.depth_control = d.depth_control;
+    k.stencil = d.stencil;
+    k.su_mode = d.su_mode;
+    std::copy(std::begin(d.poly_offset), std::end(d.poly_offset), k.poly_offset);
+    k.topology = d.topology;
+    if (d.strip_cut) k.strip_cut = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF;
+    k.stream_out = d.stream_out;
+    if (d.motion) k.motion = kMotionFormat;
+    k.title_samples = d.title_samples;
+    WriteRecorded(e);
+}
 
 // unordered_map nodes stay put, so the build threads keep pointers into code
 void StartListedPipelines() {

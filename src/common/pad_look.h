@@ -1,4 +1,4 @@
-// the controller's look: the right stick scaled by its sensitivity, the gyro turning the view beside it
+// the controller's look: the gyro turning the view beside the right stick
 #pragma once
 
 namespace sr {

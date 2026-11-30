@@ -27,8 +27,6 @@ struct Settings {
     float aim_sensitivity_y = 1.0f;
     bool invert_mouse_x = false;
     bool invert_mouse_y = false;
-    float pad_sensitivity_x = 1.0f;  // the right stick's look, on foot and in vehicles
-    float pad_sensitivity_y = 1.0f;
     bool aim_assist = true;  // the controller's; never on keyboard and mouse
     uint32_t vibration_strength = 100;  // percent of the game's rumble, 10 to 200
     gyro::Settings gyro;  // the controller's gyro turns the view, beside the right stick

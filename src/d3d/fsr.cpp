@@ -25,6 +25,8 @@
 #include <upscalers/include/ffx_upscale.h>
 
 #include "core/log.h"
+#include "d3d/fsr/vulkan.h"
+#include "d3d/fsr_vulkan.h"
 
 namespace fsr {
 
@@ -34,6 +36,7 @@ bool g_files = false;  // FSR\shaders is beside the exe
 bool g_sr = false;
 bool g_fg = false;
 ID3D12Device* g_device = nullptr;
+bool g_vulkan = false;  // the contexts are made on Vulkan's device
 
 ffxContext g_upscale = nullptr;
 uint32_t g_upscale_w = 0;  // the output size it was made for
@@ -64,7 +67,7 @@ bool Available(uint64_t type) {
     ffxQueryDescGetVersions q{};
     q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
     q.createDescType = type;
-    q.device = g_device;
+    q.device = g_vulkan ? vulkan::Device() : g_device;
     uint64_t count = 0;
     q.outputCount = &count;
     return ffxQuery(nullptr, &q.header) == FFX_API_RETURN_OK && count;
@@ -76,6 +79,24 @@ void LogVersion(ffxContext* ctx, const char* what) {
     if (ffxQuery(ctx, &q.header) == FFX_API_RETURN_OK && q.versionName) LOGR("FSR: %s %s", what, q.versionName);
 }
 
+// FSR's for a DXGI_FORMAT, on Vulkan a VkFormat
+uint32_t SurfaceFormat(uint32_t format) {
+    if (g_vulkan) return vulkan::SurfaceFormat(format);
+    return ffxApiGetSurfaceFormatDX12(DXGI_FORMAT(format));
+}
+
+// the backend a context is made on: Direct3D 12's device or Vulkan's
+struct Backend {
+    ffxCreateBackendDX12Desc dx12{};
+
+    ffxApiHeader* Header() {
+        if (g_vulkan) return vulkan::Backend();
+        dx12.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
+        dx12.device = g_device;
+        return &dx12.header;
+    }
+};
+
 void Destroy(ffxContext& ctx) {
     if (ctx) ffxDestroyContext(&ctx, nullptr);
     ctx = nullptr;
@@ -85,12 +106,10 @@ void Destroy(ffxContext& ctx) {
 bool EnsureUpscale(uint32_t w, uint32_t h) {
     if (g_upscale && g_upscale_w == w && g_upscale_h == h) return true;
     Destroy(g_upscale);
-    ffxCreateBackendDX12Desc backend{};
-    backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
-    backend.device = g_device;
+    Backend backend;
     ffxCreateContextDescUpscaleVersion version{};
     version.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION;
-    version.header.pNext = &backend.header;
+    version.header.pNext = backend.Header();
     version.version = FFX_UPSCALER_VERSION;
     ffxCreateContextDescUpscale d{};
     d.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
@@ -119,13 +138,11 @@ bool EnsureGeneration(const Generation& g) {
     uint32_t render_w = std::max(g.w, g.render_w);
     uint32_t render_h = std::max(g.h, g.render_h);
     Destroy(g_generate);
-    ffxCreateBackendDX12Desc backend{};
-    backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
-    backend.device = g_device;
+    Backend backend;
     ffxCreateContextDescFrameGenerationHudless hudless{};
     hudless.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_HUDLESS;
-    hudless.header.pNext = &backend.header;
-    hudless.hudlessBackBufferFormat = ffxApiGetSurfaceFormatDX12(DXGI_FORMAT(g.format));
+    hudless.header.pNext = backend.Header();
+    hudless.hudlessBackBufferFormat = SurfaceFormat(g.format);
     ffxCreateContextDescFrameGenerationVersion version{};
     version.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION;
     version.header.pNext = &hudless.header;
@@ -137,7 +154,7 @@ bool EnsureGeneration(const Generation& g) {
     if (g.hdr) d.flags |= FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE;
     d.displaySize = {g.w, g.h};
     d.maxRenderSize = {render_w, render_h};
-    d.backBufferFormat = ffxApiGetSurfaceFormatDX12(DXGI_FORMAT(g.format));
+    d.backBufferFormat = SurfaceFormat(g.format);
     if (ffxReturnCode_t r = ffxCreateContext(&g_generate, &d.header, nullptr); r != FFX_API_RETURN_OK) {
         LOGE("FSR: no frame generation for %ux%u (result %u)", g.w, g.h, r);
         g_generate = nullptr;
@@ -159,7 +176,9 @@ ffxReturnCode_t GenerateFrames(ffxDispatchDescFrameGeneration* params, void* ctx
     return ffxDispatch(static_cast<ffxContext*>(ctx), &params->header);
 }
 
-FfxApiResource Resource(const Image& i, uint32_t state) {
+// uav: written by FSR, a storage image on Vulkan
+FfxApiResource Resource(const Image& i, uint32_t state, bool uav = false) {
+    if (g_vulkan) return vulkan::Resource(i, state, uav);
     FfxApiResource r = ffxApiGetResourceDX12(i.res, state);
     if (i.format) r.description.format = ffxApiGetSurfaceFormatDX12(DXGI_FORMAT(i.format));
     return r;
@@ -202,12 +221,26 @@ void SetDevice(ID3D12Device* dev) {
          g_fg ? "available" : "unavailable");
 }
 
+void SetDevice(VkDevice_T* dev, VkPhysicalDevice_T* gpu, void* get_device_proc) {
+    if (!g_files) return;
+    g_vulkan = true;
+    vulkan::SetDevice(dev, gpu, get_device_proc);
+    g_sr = Available(FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE);
+    g_fg = Available(FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION);
+    LOGR("FSR: upscaling %s, frame generation %s on Vulkan", g_sr ? "available" : "unavailable",
+         g_fg ? "available" : "unavailable");
+}
+
+bool OnVulkan() { return g_vulkan; }
+
 void Shutdown() {
     if (!g_files) return;
     Destroy(g_generate);
     Destroy(g_upscale);
     g_sr = false;
     g_fg = false;
+    g_device = nullptr;
+    g_vulkan = false;
 }
 
 Status UpscalingStatus() {
@@ -232,7 +265,9 @@ bool Upscaling() { return g_sr; }
 bool FrameGeneration() { return g_fg; }
 uint32_t Generated() { return g_generated; }
 
-bool Upscale(ID3D12GraphicsCommandList* cl, const Frame& f) {
+namespace {
+
+bool UpscaleOn(void* cmd, const Frame& f) {
     if (!g_sr || !EnsureUpscale(f.output.w, f.output.h)) return false;
     auto now = std::chrono::steady_clock::now().time_since_epoch();
     uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
@@ -241,11 +276,11 @@ bool Upscale(ID3D12GraphicsCommandList* cl, const Frame& f) {
     Camera c = CameraOf(f);
     ffxDispatchDescUpscale d{};
     d.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
-    d.commandList = cl;
+    d.commandList = cmd;
     d.color = Resource(f.color, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
     d.depth = Resource(f.depth, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
     d.motionVectors = Resource(f.motion, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
-    d.output = Resource(f.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    d.output = Resource(f.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, true);
     d.jitterOffset = {f.jitter[0], f.jitter[1]};
     d.motionVectorScale = {float(f.color.w), float(f.color.h)};
     d.renderSize = {f.color.w, f.color.h};
@@ -262,6 +297,11 @@ bool Upscale(ID3D12GraphicsCommandList* cl, const Frame& f) {
     if (r != FFX_API_RETURN_OK && !std::exchange(logged, true)) LOGE("FSR: upscale failed (result %u)", r);
     return r == FFX_API_RETURN_OK;
 }
+
+}  // namespace
+
+bool Upscale(ID3D12GraphicsCommandList* cl, const Frame& f) { return UpscaleOn(cl, f); }
+bool Upscale(VkCommandBuffer_T* cmd, const Frame& f) { return UpscaleOn(cmd, f); }
 
 bool CreateSwapChain(IDXGIFactory4* factory, ID3D12CommandQueue* queue, HWND__* hwnd, const DXGI_SWAP_CHAIN_DESC1& d,
                      IDXGISwapChain4** out) {
@@ -287,7 +327,9 @@ bool CreateSwapChain(IDXGIFactory4* factory, ID3D12CommandQueue* queue, HWND__* 
     return true;
 }
 
-void DestroySwapChain(IDXGISwapChain4* swap) {
+namespace {
+
+void EndGeneration(void* swap) {
     g_generated = 0;
     if (!g_swap) return;
     // generation off first: it waits for the swap chain's work on its resources
@@ -301,6 +343,25 @@ void DestroySwapChain(IDXGISwapChain4* swap) {
     Destroy(g_swap);
 }
 
+}  // namespace
+
+void DestroySwapChain(IDXGISwapChain4* swap) { EndGeneration(swap); }
+
+bool CreateSwapChain(const VkSwapchainCreateInfoKHR& info, VulkanSwapChain& sc, VkSwapchainKHR& out) {
+    if (!g_fg) return false;
+    if (!vulkan::CreateSwapChain(g_swap, info, sc, out)) {
+        g_swap = nullptr;
+        return false;
+    }
+    LogVersion(&g_swap, "frame generation swap chain");
+    return true;
+}
+
+void DestroySwapChain(VkDevice dev, const VulkanSwapChain& sc, VkSwapchainKHR swap) {
+    EndGeneration(swap);
+    sc.destroy(dev, swap, nullptr, nullptr);
+}
+
 void Configure(const Generation& g) {
     if (!g_swap || !EnsureGeneration(g)) return;
     ffxConfigureDescFrameGeneration c{};
@@ -312,20 +373,25 @@ void Configure(const Generation& g) {
     c.frameGenerationEnabled = g.enabled;
     c.generationRect = {int32_t(g.rect[0]), int32_t(g.rect[1]), int32_t(g.rect[2]), int32_t(g.rect[3])};
     c.frameID = g.index;
-    if (g.hudless) c.HUDLessColor = ffxApiGetResourceDX12(g.hudless, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+    if (g.hudless || g.hudless_image) {
+        const Image hudless{g.hudless, g_vulkan ? g.format : 0, g.w, g.h, g.hudless_image};
+        c.HUDLessColor = Resource(hudless, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+    }
     static bool logged = false;
     ffxReturnCode_t r = ffxConfigure(&g_generate, &c.header);
     if (r != FFX_API_RETURN_OK && !std::exchange(logged, true)) LOGE("FSR: frame generation setup failed (result %u)", r);
     g_generated = (r == FFX_API_RETURN_OK && g.enabled) ? g_frames.load() : 0;
 }
 
-void Prepare(ID3D12GraphicsCommandList* cl, const Frame& f) {
+namespace {
+
+void PrepareOn(void* cmd, const Frame& f) {
     if (!g_generate) return;
     Camera c = CameraOf(f);
     ffxDispatchDescFrameGenerationPrepareV2 d{};
     d.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2;
     d.frameID = f.index;
-    d.commandList = cl;
+    d.commandList = cmd;
     d.renderSize = {f.color.w, f.color.h};
     d.jitterOffset = {f.jitter[0], f.jitter[1]};
     d.motionVectorScale = {float(f.color.w), float(f.color.h)};
@@ -348,5 +414,10 @@ void Prepare(ID3D12GraphicsCommandList* cl, const Frame& f) {
     ffxReturnCode_t r = ffxDispatch(&g_generate, &d.header);
     if (r != FFX_API_RETURN_OK && !std::exchange(logged, true)) LOGE("FSR: generation inputs failed (result %u)", r);
 }
+
+}  // namespace
+
+void Prepare(ID3D12GraphicsCommandList* cl, const Frame& f) { PrepareOn(cl, f); }
+void Prepare(VkCommandBuffer cmd, const Frame& f) { PrepareOn(cmd, f); }
 
 }  // namespace fsr

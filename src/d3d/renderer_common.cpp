@@ -2,6 +2,7 @@
 
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -148,6 +149,26 @@ float Halton(uint32_t i, uint32_t b) {
         r += f * float(i % b);
     }
     return r;
+}
+
+bool SameViewport(const RayDraw& a, const RayDraw& b) {
+    bool scale = std::equal(a.ndc_scale, a.ndc_scale + 2, b.ndc_scale);
+    return scale && std::equal(a.ndc_offset, a.ndc_offset + 2, b.ndc_offset);
+}
+
+// byte order keeps all ones
+uint32_t StripTriangles(const DrawArgs& a, uint32_t count, bool cut) {
+    if (!cut || !a.indices) return count > 2 ? count - 2 : 0;
+    uint32_t size = a.index32 ? 4 : 2;
+    uint32_t triangles = 0;
+    uint32_t run = 0;
+    for (uint32_t i = 0; i < a.count; i++) {
+        const uint8_t* p = a.indices + i * size;
+        bool restart = p[0] == 0xFF && p[1] == 0xFF && (size == 2 || (p[2] == 0xFF && p[3] == 0xFF));
+        run = restart ? 0 : run + 1;
+        if (run >= 3) triangles++;
+    }
+    return triangles;
 }
 
 }  // namespace gpu

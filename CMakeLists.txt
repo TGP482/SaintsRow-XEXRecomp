@@ -30,10 +30,37 @@ set(FFX_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fidelityfx)
 set(FFX_DEFINES FFX_BACKEND_DX12 FFX_UPSCALER FFX_FRAMEGENERATION NOMINMAX)
 file(GLOB_RECURSE FFX_SOURCES CONFIGURE_DEPENDS ${FFX_DIR}/*.cpp)
 add_library(fidelityfx STATIC ${FFX_SOURCES})
-target_include_directories(fidelityfx PRIVATE ${FFX_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/fsr)
-target_compile_definitions(fidelityfx PRIVATE ${FFX_DEFINES} UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+target_include_directories(fidelityfx PRIVATE ${FFX_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/fsr
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${SDK}/runtime)
+target_compile_definitions(fidelityfx PRIVATE FFX_UPSCALER FFX_FRAMEGENERATION NOMINMAX UNICODE _UNICODE
+    _CRT_SECURE_NO_WARNINGS)
 # ffx_message.cpp uses FFX_UNUSED without including the header that defines it
 target_compile_options(fidelityfx PRIVATE -w -include ${FFX_DIR}/api/internal/ffx_util.h)
+target_link_libraries(fidelityfx PRIVATE Vulkan::Headers)
+# Direct3D 12's and Vulkan's backends in one build: the Vulkan sources call Vulkan by name through vulkan_api, and
+# each backend's API entry points carry its name, src/d3d/fsr/backends.cpp picking between them
+set(FFX_VK_SOURCES ${FFX_SOURCES})
+list(FILTER FFX_VK_SOURCES INCLUDE REGEX "/vk/")
+set(FFX_DX12_SOURCES ${FFX_SOURCES})
+list(FILTER FFX_DX12_SOURCES EXCLUDE REGEX "/vk/")
+set_property(SOURCE ${FFX_DX12_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS FFX_BACKEND_DX12)
+set_property(SOURCE ${FFX_VK_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS FFX_BACKEND_VK)
+set_property(SOURCE ${FFX_VK_SOURCES} APPEND PROPERTY COMPILE_OPTIONS
+    -include ${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/fsr/ffx_vulkan.h)
+foreach(backend dx12 vk)
+    string(TOUPPER ${backend} suffix)
+    foreach(entry CreateBackend GetDevice GetResourceSizeFromDescription GetBackendContextGpuMemoryUsage)
+        set_property(SOURCE ${FFX_DIR}/backend/${backend}/ffx_backends_${backend}.cpp APPEND PROPERTY
+            COMPILE_DEFINITIONS ${entry}=${entry}${suffix})
+    endforeach()
+endforeach()
+# the Vulkan frame generation swap chain's names its Direct3D 12 one has too
+set(FFX_VK_SWAPCHAIN_SOURCES ${FFX_VK_SOURCES})
+list(FILTER FFX_VK_SWAPCHAIN_SOURCES INCLUDE REGEX "/framegeneration/")
+foreach(name ffxProvider_Fsr3FrameGenerationSwapChain ffxWaitForPresents ffxFrameInterpolationUiComposition
+        s_uiCompositionPipeline s_uiCompositionPremulPipeline s_debugPacingPipeline s_debugPacingFrameIndex)
+    set_property(SOURCE ${FFX_VK_SWAPCHAIN_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS ${name}=${name}VK)
+endforeach()
 file(GLOB FSR_GLUE_SOURCES CONFIGURE_DEPENDS src/d3d/fsr/*.cpp)
 set_source_files_properties(src/d3d/fsr.cpp ${FSR_GLUE_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-isystem;${FFX_DIR};-I${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/fsr" COMPILE_DEFINITIONS "${FFX_DEFINES}")

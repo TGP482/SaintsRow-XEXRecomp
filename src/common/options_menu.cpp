@@ -98,7 +98,7 @@ std::string TitleCase(std::string_view text) {
         size_t end = std::min(out.find(' ', start), out.size());
         std::string_view word = std::string_view(out).substr(start, end - start);
         // an API's own spelling
-        if (word == "DIRECT3D") out.replace(start, word.size(), "Direct3D");
+        if (word == "DIRECTX") out.replace(start, word.size(), "DirectX");
         bool upper = std::none_of(word.begin(), word.end(), [](char c) { return c >= 'a' && c <= 'z'; });
         bool acronym = std::ranges::find(kAcronyms, word) != std::end(kAcronyms);
         bool small = start > 0 && std::ranges::find(kSmallWords, word) != std::end(kSmallWords);

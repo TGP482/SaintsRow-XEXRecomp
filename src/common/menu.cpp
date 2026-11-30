@@ -58,7 +58,7 @@ const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "T
 const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO", "RTAO"};
 const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
 constexpr app::Renderer kRenderers[] = {app::Renderer::D3D12, app::Renderer::D3D11, app::Renderer::Vulkan};
-const char* const kRendererNames[] = {"DIRECT3D 12", "DIRECT3D 11", "VULKAN"};
+const char* const kRendererNames[] = {"DIRECTX 12", "DIRECTX 11", "VULKAN"};
 constexpr uint32_t kDistances[] = {1, 2, 4, 6, 8};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
@@ -155,8 +155,6 @@ enum RowId {
     kAimSensitivityY,
     kInvertX,
     kInvertY,
-    kPadSensitivityX,
-    kPadSensitivityY,
     kAimAssist,
     kVibration,
     kGyroAiming,
@@ -232,8 +230,6 @@ const std::vector<Row>& InputRows() {
 
 constexpr Row kControllerRows[] = {
     {Kind::Heading, -1, "GENERAL"},
-    {Kind::Value, kPadSensitivityX, "HORIZONTAL SENSITIVITY"},
-    {Kind::Value, kPadSensitivityY, "VERTICAL SENSITIVITY"},
     {Kind::Value, kAimAssist, "AIM ASSIST"},
     {Kind::Value, kVibration, "VIBRATION STRENGTH"},
     {Kind::Heading, -1, "GYRO"},
@@ -654,12 +650,6 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().invert_mouse_y, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().invert_mouse_y));
             break;
-        case kPadSensitivityX:
-            StepSensitivity(Get().pad_sensitivity_x, step, text);
-            break;
-        case kPadSensitivityY:
-            StepSensitivity(Get().pad_sensitivity_y, step, text);
-            break;
         case kAimAssist:
             Flip(Get().aim_assist, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().aim_assist));
@@ -733,8 +723,6 @@ void RestoreDefaults(int page) {
         return;
     }
     if (page == kControllerPage) {
-        Get().pad_sensitivity_x = defaults.pad_sensitivity_x;
-        Get().pad_sensitivity_y = defaults.pad_sensitivity_y;
         Get().aim_assist = defaults.aim_assist;
         Get().vibration_strength = defaults.vibration_strength;
         Get().gyro = defaults.gyro;

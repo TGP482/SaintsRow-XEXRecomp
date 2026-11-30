@@ -68,6 +68,42 @@ inline const wchar_t* SpirvProfile(ShaderStage stage) { return stage == ShaderSt
 // the radical inverse of i in base b, 0 to 1
 float Halton(uint32_t i, uint32_t b);
 
+// RTAO: the world's triangles streamed out of its draws as host clip positions, each with the interpolator its alpha
+// test reads, built into one scene a frame
+inline std::atomic<bool> g_ray_tracing{false};
+constexpr uint32_t kRayStride = 32;
+constexpr uint64_t kRayVertices = 6ull << 20;  // 2M triangles, 192 MB
+constexpr uint32_t kRayDraws = 4096;
+constexpr uint32_t kDivideChunk = 65535 * 64;  // records one dispatch divides at most, one a thread
+constexpr uint32_t kCasterBytes = 16;     // RayDraw::caster, as kAoHlsl's CasterHit reads it
+constexpr uint32_t kStreamPosition = 1;  // RayDraw::stream, then kStreamPosition + 1 + n with interpolator n
+
+// a draw RTAO streams out: its records, the viewport FillDrawConstants gave it and its caster: first record, the view
+// of the texture its alpha test reads, the test's reference and compare, uv components from bit 4; always passes
+// without a test
+struct RayDraw {
+    uint32_t count = 0;
+    uint32_t stream = 0;
+    bool alpha = false;
+    float ndc_scale[3] = {};
+    float ndc_offset[3] = {};
+    uint32_t caster[4] = {0, 0, 0, 7};
+};
+
+// kDivideHlsl's b0
+struct DivideConstants {
+    uint32_t first;
+    uint32_t count;
+    float scale[2];
+    float offset[2];
+};
+constexpr uint32_t kDivideConstants = sizeof(DivideConstants) / 4;
+
+// draws whose records the same divide turns into view space
+bool SameViewport(const RayDraw& a, const RayDraw& b);
+// triangles a strip of count indices draws, restarting at all ones indices when cut
+uint32_t StripTriangles(const DrawArgs& a, uint32_t count, bool cut);
+
 // b5 of a motion draw
 struct MotionConstants {
     float reproject[16];

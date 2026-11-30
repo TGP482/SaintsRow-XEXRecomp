@@ -1757,11 +1757,10 @@ bool D3D11Backend::BindTargets(const State& s, const ShaderInfo& ps, StateKey& k
     return true;
 }
 
-// half a title pixel to the centres and the inputs unshifted, as the Direct3D 12 renderer draws, and TAA's jitter
-// over the scene's draws; a draw without depth copies or filters the screen and stays put
+// the title's viewport at the render scale, and TAA's jitter over the scene's draws; a draw without depth copies or
+// filters the screen and stays put
 void D3D11Backend::TitleDrawConstants(const State& s, const Bound& b, DrawConstants& c) const {
-    FillDrawConstants(s, b.w, b.h, 1, c);
-    c.vpos_scale = 1 / b.scale;
+    FillDrawConstants(s, b.w, b.h, b.scale, c);
     bool screen = b.rt && !b.ds;
     if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);

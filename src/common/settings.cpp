@@ -52,8 +52,6 @@ void LoadSettings(const void* table) {
     s.aim_sensitivity_y = LoadSensitivity(t, "aim_sensitivity_y", s.aim_sensitivity_y);
     s.invert_mouse_x = t["invert_mouse_x"].value_or(s.invert_mouse_x);
     s.invert_mouse_y = t["invert_mouse_y"].value_or(s.invert_mouse_y);
-    s.pad_sensitivity_x = LoadSensitivity(t, "pad_sensitivity_x", s.pad_sensitivity_x);
-    s.pad_sensitivity_y = LoadSensitivity(t, "pad_sensitivity_y", s.pad_sensitivity_y);
     s.aim_assist = t["aim_assist"].value_or(s.aim_assist);
     s.vibration_strength = std::clamp(t["vibration_strength"].value_or(s.vibration_strength), 10u, 200u);
     uint32_t last_button = uint32_t(std::size(gyro::kButtonNames) - 1);
@@ -93,8 +91,6 @@ void SaveSettings(void* table) {
     t.insert_or_assign("aim_sensitivity_y", Rounded(s.aim_sensitivity_y));
     t.insert_or_assign("invert_mouse_x", s.invert_mouse_x);
     t.insert_or_assign("invert_mouse_y", s.invert_mouse_y);
-    t.insert_or_assign("pad_sensitivity_x", Rounded(s.pad_sensitivity_x));
-    t.insert_or_assign("pad_sensitivity_y", Rounded(s.pad_sensitivity_y));
     t.insert_or_assign("aim_assist", s.aim_assist);
     t.insert_or_assign("vibration_strength", int64_t(s.vibration_strength));
     t.insert_or_assign("gyro_aiming", s.gyro.enabled);

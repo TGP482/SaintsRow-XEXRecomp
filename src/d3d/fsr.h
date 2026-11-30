@@ -13,6 +13,10 @@ struct IDXGIFactory4;
 struct IDXGISwapChain4;
 struct DXGI_SWAP_CHAIN_DESC1;
 struct HWND__;
+struct VkDevice_T;
+struct VkPhysicalDevice_T;
+struct VkCommandBuffer_T;
+struct VkImage_T;
 
 namespace fsr {
 
@@ -20,6 +24,9 @@ namespace fsr {
 void Load();
 // the device made: what this GPU supports
 void SetDevice(ID3D12Device* dev);
+// Vulkan's, with its vkGetDeviceProcAddr; FSR's shaders are then built as SPIR-V
+void SetDevice(VkDevice_T* dev, VkPhysicalDevice_T* gpu, void* get_device_proc);
+bool OnVulkan();
 // before the device goes, after DestroySwapChain
 void Shutdown();
 
@@ -59,12 +66,14 @@ inline float SceneFraction(uint32_t percent) {
 constexpr uint32_t kMinPercent = 33;
 constexpr uint32_t kMaxPercent = 100;
 
-// a resource as FSR reads or writes it
+// a resource as FSR reads or writes it: Direct3D's res with the typed DXGI_FORMAT of a typeless one, 0 for its own;
+// on Vulkan image with its VkFormat
 struct Image {
     ID3D12Resource* res = nullptr;
-    uint32_t format = 0;  // the typed DXGI_FORMAT of a typeless resource, 0 for its own
+    uint32_t format = 0;
     uint32_t w = 0;
     uint32_t h = 0;
+    VkImage_T* image = nullptr;
 };
 
 // one upscale: the scene drawn at the render resolution into output's size
@@ -79,8 +88,10 @@ struct Frame {
     uint64_t index = 0;    // counts presents
 };
 
-// on the render thread's list, inputs readable by shaders and output in unordered access; false when not run
+// on the render thread's list, inputs readable by shaders and output in unordered access; false when not run.
+// Vulkan: inputs in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, output in VK_IMAGE_LAYOUT_GENERAL
 bool Upscale(ID3D12GraphicsCommandList* cl, const Frame& f);
+bool Upscale(VkCommandBuffer_T* cmd, const Frame& f);
 
 // frame generation's swap chain in place of the caller's own; false when it can't be made
 bool CreateSwapChain(IDXGIFactory4* factory, ID3D12CommandQueue* queue, HWND__* hwnd, const DXGI_SWAP_CHAIN_DESC1& d,
@@ -88,9 +99,10 @@ bool CreateSwapChain(IDXGIFactory4* factory, ID3D12CommandQueue* queue, HWND__* 
 // before the caller releases that swap chain
 void DestroySwapChain(IDXGISwapChain4* swap);
 
-// frame generation for the next present through its swap chain
+// frame generation for the next present through its swap chain: Direct3D's IDXGISwapChain4, Vulkan's
+// VkSwapchainKHR
 struct Generation {
-    IDXGISwapChain4* swap = nullptr;
+    void* swap = nullptr;
     uint64_t index = 0;     // counts presents
     bool enabled = false;   // frames generated between this one and the last
     uint32_t frames = 1;    // how many, 1 to kMaxGenerated
@@ -99,9 +111,11 @@ struct Generation {
     uint32_t rect[4] = {};  // the frame's part of the back buffer, x, y, width, height
     uint32_t w = 0;         // the back buffer
     uint32_t h = 0;
-    uint32_t format = 0;  // DXGI_FORMAT
+    uint32_t format = 0;  // DXGI_FORMAT, on Vulkan the VkFormat
     bool hdr = false;
-    ID3D12Resource* hudless = nullptr;  // the back buffer without the HUD, readable by shaders by the present
+    // the back buffer without the HUD, readable by shaders by the present; Vulkan's in SHADER_READ_ONLY_OPTIMAL
+    ID3D12Resource* hudless = nullptr;
+    VkImage_T* hudless_image = nullptr;
 };
 // render thread, once a frame before its present
 void Configure(const Generation& g);

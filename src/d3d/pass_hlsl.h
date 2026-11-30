@@ -168,6 +168,25 @@ float4 blit(O i) : SV_Target {
 }
 )";
 
+// RTAO's records' host clip positions into the view space kViewHlsl's View() makes, a vertex a thread: x and y scaled
+// and offset by w, the distance, taken from w itself as the host's reversed z holds almost none of it far away
+inline constexpr char kDivideHlsl[] = R"(
+RWByteAddressBuffer records : register(u0);
+cbuffer C : register(b0) {
+    uint first;
+    uint count;
+    float2 scale;
+    float2 offset;
+};
+[numthreads(64, 1, 1)]
+void main(uint id : SV_DispatchThreadID) {
+    if (id >= count) return;
+    uint at = (first + id) * 32;
+    float4 p = asfloat(records.Load4(at));
+    records.Store3(at, asuint(float3(p.xy * scale + offset * p.w, p.w)));
+}
+)";
+
 // the scene's view space from its depth, shared by ambient occlusion and the volumetric clouds
 inline constexpr char kViewHlsl[] = R"(
 cbuffer A : register(b1) {

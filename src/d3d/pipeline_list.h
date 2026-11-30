@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <vector>
 
 #include "gpu/shader_object.h"
 #include "gpu/shaders.h"
@@ -19,5 +20,20 @@ void StartListedPipelines();
 void QueueListed(const Shader& s);
 // a renderer started: the recorded pipelines build with its compiler from here, every one again after a swap
 void ListPipelinesFor(ShaderTarget target);
+
+// a recorded pipeline's fixed state as Vulkan keys it
+struct ListedState {
+    uint32_t rt_formats[4] = {};  // DXGI, 0 where the pixel shader writes nothing
+    bool depth = false;
+    bool motion = false;
+    uint32_t title_samples = 1;
+    uint32_t blend[4] = {};
+    uint32_t color_mask = 0;
+    uint32_t color_control = 0;
+    uint32_t su_mode = 0;
+    uint32_t topology = 0;  // D3D12_PRIMITIVE_TOPOLOGY_TYPE
+};
+// on a build thread: made into the live Vulkan renderer's pipeline cache, where a draw's own finds it
+void MakeListedVulkan(const ListedState& s, const std::vector<uint8_t>& vs, const std::vector<uint8_t>* ps);
 
 }  // namespace gpu

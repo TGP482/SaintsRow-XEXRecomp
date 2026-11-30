@@ -168,18 +168,8 @@ constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr uint64_t kSceneTarget = 1ull << 62;  // targets_ key bit of a target at the scene's scale, before FSR
 constexpr DXGI_FORMAT kUpscaledFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr uint32_t kStencilDsv = kDsvCount;  // past the targets' views: a read only view of a depth target
-// RTAO: the world's triangles streamed out of its draws as host clip positions, each with the interpolator its alpha
-// test reads, built into one scene a frame
-constexpr uint32_t kRayStride = 32;
-constexpr uint64_t kRayVertices = 6ull << 20;  // 2M triangles, 192 MB
-constexpr uint32_t kRayDraws = 4096;
 constexpr uint32_t kRayCounter = 8;  // bytes of a draw's stream output counter
-constexpr uint32_t kDivideChunk = 65535 * 64;  // records one dispatch divides at most, one a thread
-constexpr uint32_t kCasterBytes = 16;     // RayDraw::caster, as kAoHlsl's CasterHit reads it
-constexpr uint32_t kStreamPosition = 1;  // PipelineKey::stream_out, then kStreamPosition + 1 + n with interpolator n
 constexpr int kResolveConsts = 20;  // kResolveHlsl's cbuffer, zero past what a caller sets
-
-std::atomic<bool> g_ray_tracing{false};
 
 enum : uint32_t {
     kRootVsConsts,
@@ -678,18 +668,6 @@ void OcclusionBlend(D3D12_RENDER_TARGET_BLEND_DESC& b) {
     b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
 }
 
-// a draw RTAO streams out: its records, the viewport FillDrawConstants gave it and its caster: first record, the view
-// of the texture its alpha test reads, the test's reference and compare, uv components from bit 4; always passes
-// without a test
-struct RayDraw {
-    uint32_t count = 0;
-    uint32_t stream = 0;  // PipelineKey::stream_out
-    bool alpha = false;
-    float ndc_scale[3] = {};
-    float ndc_offset[3] = {};
-    uint32_t caster[4] = {0, 0, 0, 7};
-};
-
 // a record: the clip position, then the interpolator an alpha test reads or nothing; a lone position leaves the
 // stride's padding unnamed, as vkd3d-proton reads every entry's semantic and a null gap entry crashes it
 D3D12_STREAM_OUTPUT_DESC RayOutput(uint32_t stream) {
@@ -717,53 +695,6 @@ D3D12_SHADER_RESOURCE_VIEW_DESC RawBufferView(uint64_t offset, uint64_t bytes) {
     v.Buffer.NumElements = UINT(bytes / 4);
     v.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
     return v;
-}
-
-// records' host clip positions into the view space kViewHlsl's View() makes, a vertex a thread: x and y scaled and
-// offset by w, the distance, taken from w itself as the host's reversed z holds almost none of it far away
-const char* kDivideHlsl = R"(
-RWByteAddressBuffer records : register(u0);
-cbuffer C : register(b0) {
-    uint first;
-    uint count;
-    float2 scale;
-    float2 offset;
-};
-[numthreads(64, 1, 1)]
-void main(uint id : SV_DispatchThreadID) {
-    if (id >= count) return;
-    uint at = (first + id) * 32;
-    float4 p = asfloat(records.Load4(at));
-    records.Store3(at, asuint(float3(p.xy * scale + offset * p.w, p.w)));
-}
-)";
-struct DivideConstants {
-    uint32_t first;
-    uint32_t count;
-    float scale[2];
-    float offset[2];
-};
-constexpr uint32_t kDivideConstants = sizeof(DivideConstants) / 4;
-
-// draws whose records the same divide turns into view space
-bool SameViewport(const RayDraw& a, const RayDraw& b) {
-    bool scale = std::equal(a.ndc_scale, a.ndc_scale + 2, b.ndc_scale);
-    return scale && std::equal(a.ndc_offset, a.ndc_offset + 2, b.ndc_offset);
-}
-
-// triangles a strip of count indices draws, restarting at all ones indices when cut; byte order keeps all ones
-uint32_t StripTriangles(const DrawArgs& a, uint32_t count, bool cut) {
-    if (!cut || !a.indices) return count > 2 ? count - 2 : 0;
-    uint32_t size = a.index32 ? 4 : 2;
-    uint32_t triangles = 0;
-    uint32_t run = 0;
-    for (uint32_t i = 0; i < a.count; i++) {
-        const uint8_t* p = a.indices + i * size;
-        bool restart = p[0] == 0xFF && p[1] == 0xFF && (size == 2 || (p[2] == 0xFF && p[3] == 0xFF));
-        run = restart ? 0 : run + 1;
-        if (run >= 3) triangles++;
-    }
-    return triangles;
 }
 
 class D3D12Backend final : public Backend, public Context {
@@ -2310,23 +2241,48 @@ void MakeListedDxil(const ListedPipeline& e, const ListedCode& vs_code, const Li
     if (g_d3d12) g_d3d12->MakeListed(k, {vs.data(), vs.size()}, ps_bytes);
 }
 
-// Direct3D 11's and Vulkan's: the entry's variants into target's shader cache as their draws ask for them, their
-// state objects and pipelines left to a first draw, which the driver's own cache makes fast. RTAO's streamed out draws
-// are Direct3D 12's alone, and motion is drawn only with TAA
+// the entry's state as Vulkan's draws key it: a colour slot only where the pixel shader writes it
+ListedState VulkanState(const PipelineKey& k, const ShaderInfo& ps, bool motion) {
+    ListedState s;
+    for (uint32_t i = 0; i < 4; i++) {
+        bool written = (ps.exports >> i & 1) && Bits(k.color_mask, 4 * i, 4);
+        s.rt_formats[i] = written ? k.rt_formats[i] : 0;
+    }
+    s.depth = k.ds_format != 0;
+    s.motion = k.motion && motion;
+    s.title_samples = k.title_samples;
+    std::copy(std::begin(k.blend), std::end(k.blend), s.blend);
+    s.color_mask = k.color_mask;
+    s.color_control = k.color_control;
+    s.su_mode = k.su_mode;
+    s.topology = k.topology;
+    return s;
+}
+
+// Direct3D 11's and Vulkan's: the entry's variants into target's shader cache as their draws ask for them; Direct3D
+// 11's state objects left to a first draw as they cost the driver little, Vulkan's pipelines made into its pipeline
+// cache as Direct3D 12's are. RTAO's streamed out draws wait for their first draw, and motion is drawn only with TAA
+// or, on Vulkan, FSR and frame generation
 void CompileListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
     if (e.key.stream_out) return;
-    bool taa = sr::Get().taa;
-    auto compile = [taa, target](const ListedCode& c, ShaderOptions opt) {
+    bool spirv_motion = target == ShaderTarget::Spirv && (sr::Get().fsr || sr::Get().frame_generation);
+    bool motion = sr::Get().taa || spirv_motion;
+    auto compile = [motion, target](const ListedCode& c, ShaderOptions opt, ShaderInfo& info,
+                                    std::vector<uint8_t>& out) {
         opt.sampler_heap = false;
-        opt.motion = opt.motion && taa;
-        ShaderInfo info;
+        opt.motion = opt.motion && motion;
         std::string hlsl = TranslateShader(c.stage, c.code, c.dwords, opt, info, target);
         const wchar_t* profile = target == ShaderTarget::Spirv ? SpirvProfile(c.stage) : DxbcProfile(c.stage);
-        std::vector<uint8_t> bytes;
-        CompileHlsl(hlsl, profile, bytes, target);
+        return CompileHlsl(hlsl, profile, out, target);
     };
-    compile(vs_code, e.vs_opt);
-    if (ps_code) compile(*ps_code, e.ps_opt);
+    ShaderInfo vs_info;
+    ShaderInfo ps_info;
+    std::vector<uint8_t> vs;
+    std::vector<uint8_t> ps;
+    bool ok = compile(vs_code, e.vs_opt, vs_info, vs);
+    if (ps_code) ok = compile(*ps_code, e.ps_opt, ps_info, ps) && ok;
+    if (!ok || target != ShaderTarget::Spirv) return;
+    MakeListedVulkan(VulkanState(e.key, ps_info, motion), vs, ps_code ? &ps : nullptr);
 }
 
 void BuildListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
@@ -3157,12 +3113,15 @@ void D3D12Backend::FillDrawConstants(const State& s, const Bound& b, DrawConstan
         xo += float(SignedBits(wo, 0, 15));
         yo += float(SignedBits(wo, 16, 15));
     }
-    // Direct3D 9 pixel centres sit on whole coordinates, the host's half a pixel in
-    if (!Bits(s.Reg(kPaSuVtxCntl), 0, 1)) {
-        xo += 0.5f;
-        yo += 0.5f;
+    // Direct3D 9 pixel centres sit on whole coordinates: positions move half a host pixel, so an edge through a title
+    // pixel centre covers that whole title pixel, and pixel shaders read their inputs the rest of the way back
+    bool whole_centres = !Bits(s.Reg(kPaSuVtxCntl), 0, 1);
+    if (whole_centres) {
+        xo += 0.5f / b.scale;
+        yo += 0.5f / b.scale;
     }
     c = {};
+    if (whole_centres) c.input_shift = (b.scale - 1) / 2;
     c.ndc_scale[0] = xs * 2 / w;
     c.ndc_scale[1] = -ys * 2 / h;
     c.ndc_scale[2] = zs;

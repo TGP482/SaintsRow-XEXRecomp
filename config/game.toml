@@ -86,6 +86,8 @@ Text_ButtonTag                       = 0x8251D0C0  # (text in out, icon out) a "
 Prompt_Measure                       = 0x8228EB50  # (text, icon slot) f1 a menu prompt's width, slot -1 for none
 Prompt_Draw                          = 0x8228EC40  # (f1 x, f2 y, f3 alpha, r5 text, r6 icon, r7 pressed icon, r8 align)
 Bitmap_Draw                          = 0x8227E720  # (f1 centre x, f2 centre y, f3 angle, f4 scale, r3 bitmap, r8 state)
+Bitmap_DrawFlipped                   = 0x8227EA50  # Bitmap_Draw with r6/r7 flips and r10 state; the combo minigames' elements
+Combo_DrawElement                    = 0x821E6A10  # (element, ...) a combo minigame's element: 0 to 3 a button on ComboBitmaps' disc
 Menu_DrawTabs                        = 0x822906E8  # the menu tab bar, its LT and RT bitmaps with two or more tabs
 # the port's pages in OPTIONS (src/common/options_menu.cpp), drawn as the CONTROLS page
 OptionsSelection_return              = 0x82348F3C  # 823487B8, the OPTIONS build's Menu_SetSelection
@@ -163,6 +165,8 @@ Camera_FollowsVehicle                = 0x8210C658  # the camera's target is a ve
 Timer_Start                          = 0x82629190  # (timer, ms) runs out ms from now
 AimAssist_Apply                      = 0x824878D0  # slows the look (Camera +0x134) and steers it onto the target, per its switches
 Radial_Update                        = 0x8229DFB0  # the weapon radial's frame (screen vtable 0x8205FC48): picks its slot by Input_ActionAxis
+Combo_Input                          = 0x821E7828  # each frame a combo minigame (the safe's dial, tagging) waits on its element's input
+Input_Stick                          = 0x8216EAE8  # (stick, x out, y out) its axes, 0 the left; combo circles read 0 (8216FD30)
 # ambient occlusion (src/game/ambient_occlusion.cpp)
 RenderState                          = 0x826306A8  # the calling render thread's or render job's view state
 # keyframed movers (src/game/movers.cpp)
@@ -260,6 +264,8 @@ LegalBitmap = 0x827D5EE0  # s32, the legal screen the startup draw (821FF2A0) fa
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
 PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)
 BitmapSizes = 0x82FF5ED4  # u32 width, height per bitmap, 0x14 apart (8228EB50, 8227E720)
+ComboElements = 0x827D5FF0  # the combo minigames' elements 0x18 apart, +0xC bitmap: A, B, X, Y, circles, directions
+ComboBitmaps = 0x827D6388  # s32 the combo minigames' stick knob, disc and circle bitmaps (821E74B8)
 TabIcons = 0x82FFB6B0  # u32 the menu tabs' LT then RT bitmap (822906E8)
 TabsShown = 0x827B05A8  # u8, Menu_DrawTabs draws nothing while clear
 TabCount = 0x8370DE04  # s32, the tab bar's tabs

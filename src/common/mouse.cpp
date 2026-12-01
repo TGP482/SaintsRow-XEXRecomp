@@ -56,7 +56,9 @@ constexpr uint32_t kRadialX = 5;
 constexpr uint32_t kRadialY = 4;
 constexpr uint32_t kRadialVehicleX = 13;
 constexpr uint32_t kRadialVehicleY = 12;
-constexpr double kRadialCounts = 100;  // mouse counts from the centre to a full push
+// the mouse's stick for the radial and the combo minigames
+constexpr double kStickCounts = 100;  // mouse counts from the centre to a full push
+constexpr uint32_t kLeftStick = 0;  // Input_Stick's, the one the combos' circles are read from (8216FD30)
 
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
@@ -94,18 +96,31 @@ sr::GyroLook g_gyro;  // guest thread, taken by Camera_Yaw for Camera_Pitch afte
 bool g_captured = false;  // window thread
 std::atomic<bool> g_turning{false};  // a right drag turns a customize view's player
 
-// the weapon radial's stick: mouse counts since it opened, held within kRadialCounts of the centre; game thread
-struct RadialStick {
+// the stick the mouse pushes for the weapon radial and the combo minigames; game thread
+struct MouseStick {
     double x = 0;
     double y = 0;
 };
-RadialStick g_radial;
-uint32_t g_radial_frame = 0;  // FrameCount of the radial's last update
-bool g_radial_ran = false;
-bool g_in_radial = false;  // inside Radial_Update, its stick reads take g_radial
+MouseStick g_stick;
 
-// the radial updated this frame or the last, whichever of it and the camera runs first
-bool RadialShown() { return g_radial_ran && kernel::R32(SYM_FrameCount) - g_radial_frame <= 1; }
+// a screen that ran this frame or the last, whichever of it and the camera runs first; game thread
+struct FrameSeen {
+    uint32_t frame = 0;
+    bool ran = false;
+
+    void Note() {
+        frame = kernel::R32(SYM_FrameCount);
+        ran = true;
+    }
+
+    bool Now() const { return ran && kernel::R32(SYM_FrameCount) - frame <= 1; }
+};
+FrameSeen g_radial;
+FrameSeen g_combo;
+bool g_in_radial = false;  // inside Radial_Update, its stick reads take g_stick
+
+// the weapon radial or a combo minigame takes the mouse, the camera holds still under it
+bool StickShown() { return g_radial.Now() || g_combo.Now(); }
 
 HWND Hwnd() { return static_cast<HWND>(app::Window()); }
 
@@ -292,8 +307,7 @@ void MarkLook(PPCContext& ctx, uint32_t velocity) {
 PPC_FUNC(GUEST(Camera_Yaw)) {
     g_play.Note();
     g_gyro = sr::TakeGyroLook();
-    // the radial takes the mouse, the camera holds still under it
-    if (RadialShown()) {
+    if (StickShown()) {
         g_gyro = {};
         GUEST_ORIG(Camera_Yaw)(ctx, base);
         return;
@@ -308,7 +322,7 @@ PPC_FUNC(GUEST(Camera_Yaw)) {
 // before the pitch limits apply; the gyro's recenter levels the view
 PPC_FUNC(GUEST(Camera_Pitch)) {
     uint32_t at = SYM_Camera + kCameraPitch;
-    double turn = RadialShown() ? 0.0 : TakePitch() + g_gyro.pitch;
+    double turn = StickShown() ? 0.0 : TakePitch() + g_gyro.pitch;
     float pitch = g_gyro.recenter ? 0.0f : GF(at) + float(turn);
     g_gyro = {};
     uint32_t raw;
@@ -319,39 +333,65 @@ PPC_FUNC(GUEST(Camera_Pitch)) {
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Radial_Update));
 PPC_EXTERN_FUNC(GUEST_ORIG(Input_ActionAxis));
+PPC_EXTERN_FUNC(GUEST_ORIG(Combo_Input));
+PPC_EXTERN_FUNC(GUEST_ORIG(Input_Stick));
 
 namespace {
 
-void UpdateRadialStick() {
-    g_radial.x += double(g_dx.exchange(0));
-    g_radial.y += double(g_dy.exchange(0));
-    double length = std::hypot(g_radial.x, g_radial.y);
-    if (length <= kRadialCounts) return;
-    g_radial.x *= kRadialCounts / length;
-    g_radial.y *= kRadialCounts / length;
+// the mouse's counts gathered within kStickCounts of the centre, kept where the mouse left them, y down
+const MouseStick& TakeStick() {
+    g_stick.x += double(g_dx.exchange(0));
+    g_stick.y += double(g_dy.exchange(0));
+    double length = std::hypot(g_stick.x, g_stick.y);
+    if (length > kStickCounts) {
+        g_stick.x *= kStickCounts / length;
+        g_stick.y *= kStickCounts / length;
+    }
+    return g_stick;
+}
+
+void PutFloat(uint32_t va, float value) {
+    uint32_t raw;
+    std::memcpy(&raw, &value, 4);
+    kernel::W32(va, raw);
 }
 
 }  // namespace
 
-// the mouse points the weapon radial's stick, starting from the centre each time it opens
 PPC_FUNC(GUEST(Radial_Update)) {
-    if (!RadialShown()) g_radial = {};
-    g_radial_ran = true;
-    g_radial_frame = kernel::R32(SYM_FrameCount);
-    UpdateRadialStick();
+    g_radial.Note();
     g_in_radial = true;
     GUEST_ORIG(Radial_Update)(ctx, base);
     g_in_radial = false;
 }
 
-// once the mouse moved, the radial reads its stick instead of the pad's
+// while the mouse moves, the radial reads its stick instead of the pad's
 PPC_FUNC(GUEST(Input_ActionAxis)) {
     uint32_t action = uint32_t(ctx.r[3]);
     GUEST_ORIG(Input_ActionAxis)(ctx, base);
-    bool moved = g_radial.x != 0 || g_radial.y != 0;
-    if (!g_in_radial || !moved) return;
-    if (action == kRadialX || action == kRadialVehicleX) ctx.f[1] = g_radial.x / kRadialCounts;
-    if (action == kRadialY || action == kRadialVehicleY) ctx.f[1] = -g_radial.y / kRadialCounts;
+    if (!g_in_radial) return;
+    const MouseStick& stick = TakeStick();
+    if (stick.x == 0 && stick.y == 0) return;
+    if (action == kRadialX || action == kRadialVehicleX) ctx.f[1] = stick.x / kStickCounts;
+    if (action == kRadialY || action == kRadialVehicleY) ctx.f[1] = -stick.y / kStickCounts;
+}
+
+PPC_FUNC(GUEST(Combo_Input)) {
+    g_combo.Note();
+    GUEST_ORIG(Combo_Input)(ctx, base);
+}
+
+// while the mouse moves, a combo minigame's circles and its stick's knob follow the mouse's stick
+PPC_FUNC(GUEST(Input_Stick)) {
+    uint32_t which = uint32_t(ctx.r[3]);
+    uint32_t x_out = uint32_t(ctx.r[4]);
+    uint32_t y_out = uint32_t(ctx.r[5]);
+    GUEST_ORIG(Input_Stick)(ctx, base);
+    if (which != kLeftStick || !g_combo.Now()) return;
+    const MouseStick& stick = TakeStick();
+    if (stick.x == 0 && stick.y == 0) return;
+    PutFloat(x_out, float(stick.x / kStickCounts));
+    PutFloat(y_out, float(-stick.y / kStickCounts));
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Customize_Zoom));

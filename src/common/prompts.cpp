@@ -186,6 +186,26 @@ std::string_view IconButton(uint32_t bitmap) {
     return {};
 }
 
+// the combo minigames' A, B, X and Y bitmaps, as the safe's dial ends on
+constexpr uint32_t kComboEntry = 0x18;
+constexpr uint32_t kComboBitmap = 0x0C;
+constexpr uint32_t kComboButtons = 4;
+constexpr uint32_t kComboBase = 4;  // ComboBitmaps: the dark disc under a button and under the stick's knob
+constexpr double kNormalTextScale = 1.0;
+
+uint32_t ComboBitmap(uint32_t element) { return R32(SYM_ComboElements + element * kComboEntry + kComboBitmap); }
+
+// the button a combo element's bitmap shows, "" for none
+std::string_view ComboButton(uint32_t bitmap) {
+    for (uint32_t i = 0; i < kComboButtons && bitmap != kNoIcon; i++) {
+        if (ComboBitmap(i) == bitmap) return kButtonNames[i];
+    }
+    return {};
+}
+
+// drawing a combo button that shows as its key; render thread
+thread_local bool g_combo_key = false;
+
 // the dpad is the arrow keys
 std::string PromptKey(std::string_view button) {
     if (button == "dpad") return "ARROWS";
@@ -215,11 +235,12 @@ std::string TabKey(uint32_t bitmap) {
     return key.empty() ? key : "(" + Label(key) + ")";
 }
 
-// a tab trigger or a prompt icon drawn on its own, as in the inventory
+// a tab trigger, a prompt icon drawn on its own as in the inventory, or a combo's button
 std::string BitmapKey(uint32_t bitmap) {
     std::string key = TabKey(bitmap);
     if (!key.empty() || !K::KbmActive()) return key;
     std::string_view button = IconButton(bitmap);
+    if (button.empty()) button = ComboButton(bitmap);
     key = button.empty() ? std::string() : PromptKey(button);
     return key.empty() ? key : "(" + key + ")";
 }
@@ -265,28 +286,53 @@ PPC_FUNC(GUEST(Text_Measure)) {
     GUEST_ORIG(Text_Measure)(ctx, base);
 }
 
-PPC_EXTERN_FUNC(GUEST_ORIG(Bitmap_Draw));
+namespace {
 
-// a button bitmap's key as text, centred where the bitmap goes, in the colour the game set for it
-PPC_FUNC(GUEST(Bitmap_Draw)) {
+// a button bitmap's key as text, centred where the bitmap goes, in the colour the game set for it; at the font's
+// own size or fitted to the bitmap; false to draw the bitmap
+bool DrawKey(PPCContext& ctx, uint32_t state, bool normal_size) {
     uint32_t bitmap = uint32_t(ctx.r[3]);
     std::string key = BitmapKey(bitmap);
     static const uint32_t size = mem::AllocSystem(8);
     uint32_t text = key.empty() || !size ? 0 : CopyWithHead(key, 0);
-    if (!text) return GUEST_ORIG(Bitmap_Draw)(ctx, base);
+    if (!text) return false;
     double x = ctx.f[1];
     double y = ctx.f[2];
     double bitmap_scale = ctx.f[4];
-    uint32_t state = uint32_t(ctx.r[8]);
     uint32_t font = R32(SYM_MenuFont);
     CallGuest(ctx, SYM_Text_Measure, {size, size + 4, text, 0xFFFFFFFFu, font});
     double width = std::max(1, int32_t(R32(size)));
     double fit = R32(SYM_BitmapSizes + bitmap * kBitmapEntry) * kKeyFitWidths / width;
-    double scale = bitmap_scale * std::min(kKeyTextScale, fit);
+    double scale = normal_size ? kNormalTextScale : bitmap_scale * std::min(kKeyTextScale, fit);
     uint32_t left = uint32_t(int(x - int32_t(R32(size)) * scale / 2));
     uint32_t top = uint32_t(int(y - int32_t(R32(size + 4)) * scale / 2));
     ctx.f[1] = scale;
     CallGuest(ctx, SYM_Text_Draw, {left, top, text, 0, font, state});
+    return true;
+}
+
+}  // namespace
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Bitmap_Draw));
+PPC_EXTERN_FUNC(GUEST_ORIG(Bitmap_DrawFlipped));
+PPC_EXTERN_FUNC(GUEST_ORIG(Combo_DrawElement));
+
+PPC_FUNC(GUEST(Bitmap_Draw)) {
+    if (!DrawKey(ctx, uint32_t(ctx.r[8]), false)) GUEST_ORIG(Bitmap_Draw)(ctx, base);
+}
+
+// a combo button's key as plain text, without the disc under it
+PPC_FUNC(GUEST(Bitmap_DrawFlipped)) {
+    bool disc = g_combo_key && uint32_t(ctx.r[3]) == R32(SYM_ComboBitmaps + kComboBase);
+    if (disc) return;
+    if (!g_combo_key || !DrawKey(ctx, uint32_t(ctx.r[10]), true)) GUEST_ORIG(Bitmap_DrawFlipped)(ctx, base);
+}
+
+PPC_FUNC(GUEST(Combo_DrawElement)) {
+    uint32_t element = uint32_t(ctx.r[3]);
+    g_combo_key = element < kComboButtons && !BitmapKey(ComboBitmap(element)).empty();
+    GUEST_ORIG(Combo_DrawElement)(ctx, base);
+    g_combo_key = false;
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Prompt_Measure));

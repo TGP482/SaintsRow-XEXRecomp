@@ -711,6 +711,8 @@ public:
     void Adopt(Shader& s, const std::string& hlsl) override;
     bool MakeListed(const PipelineKey& recorded, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps);
     void Draw(const State& s, const DrawArgs& a) override;
+    // motion matches each draw to last frame's in draw order
+    bool BatchesDraws() const override { return !ext_ && !cap_ && !open_queries_ && !ray_capture_ && !motion_.open; }
     void DrawBatch(size_t count, const DrawSource& get, const DrawFinish& finish) override;
     void Clear(const State& s, uint32_t flags, const float color[4], float z, uint32_t stencil,
                const Rect* rect) override;
@@ -3734,8 +3736,7 @@ void D3D12Backend::RecordLane(Lane& lane, size_t first, size_t end, const DrawFi
 
 void D3D12Backend::DrawBatch(size_t count, const DrawSource& get, const DrawFinish& finish) {
     size_t lanes = std::min<size_t>(kLanes - 1, count / kLaneDraws);
-    // motion matches each draw to last frame's in draw order
-    if (lanes < 2 || ext_ || cap_ || open_queries_ || ray_capture_ || motion_.open) {
+    if (lanes < 2 || !BatchesDraws()) {
         Backend::DrawBatch(count, get, finish);
         return;
     }

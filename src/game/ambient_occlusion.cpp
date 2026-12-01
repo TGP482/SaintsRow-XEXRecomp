@@ -76,8 +76,9 @@ bool BasePassEnd(PPCContext& ctx, uint8_t*) {
     return true;
 }
 
-// the base pass loop's head, r28 the entry's flags: false skips the entry
+// the base pass loop's head, r31 the entry and r28 its flags: false skips the entry
 bool BasePassEntry(PPCContext& ctx, uint8_t*) {
+    if (!sr::BasePassTakes(uint32_t(ctx.r[31]))) return false;
     if (t_phase == Phase::All) return true;
     uint32_t item = R32(uint32_t(ctx.r[28]) - kEntryItemBack);
     bool human = item && R32(item) == kHumanVtable;

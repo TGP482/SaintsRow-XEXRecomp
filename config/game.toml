@@ -193,6 +193,22 @@ Inventory_Add                        = 0x82445C80  # (human, weapon info, rounds
 # DRAW DISTANCE on shadows (src/game/shadow_distance.cpp)
 Shadow_CityDistance                  = 0x82154530  # Frame_Build each frame: R_city_shadow_dist from the time of day
 Shadow_LightJobs                     = 0x82192490  # the render thread queues each light's shadow casters as jobs
+# the base pass as three jobs (src/game/base_pass_jobs.cpp)
+BasePass_Queue                       = 0x82191EE8  # (pass) the render thread queues the base pass job, or records it in place
+BasePass_Job                         = 0x821915E8  # (job, pass, 0) records BasePass_Draw into the base pass recorder
+BasePass_Draw                        = 0x82191328  # (pass != 0) draws the opaque list, the entries it drew
+Recording_Begin                      = 0x8218DA88  # (slot, 1) takes a recorder into slot, 1 the base pass pool, begins its command buffer
+Recording_End                        = 0x8218DC50  # (slot) puts the thread back on the main device
+Recorder_Take                        = 0x82196A38  # (pool) a free recorder's handle: 1 the base pass's one, 2 the lights' three; pool 0's two never taken
+Recorder_Find                        = 0x821968F8  # (handle) the recorder, by the pool in the handle's top two bits
+Recorder_Select                      = 0x82196980  # (handle) the thread records with its state, screen copy, view and device
+Recorder_Run                         = 0x82196BF8  # (handle) ends its command buffer and runs it on the main device
+Jobs_NewGroup                        = 0x82637238  # a job group, 826375A8 waits on it
+Jobs_Queue                           = 0x826373A8  # (0, job, group) copies the job into the pool and wakes a worker
+Jobs_QueueFirst                      = 0x826374B0  # (0, job, group) the same, as the one job a worker takes next
+Job_Init                             = 0x8212ACB8  # (job) clears it and stamps the calling thread
+Physical_Alloc                       = 0x82717A98  # (size, flags) the game's physical allocation, as 82196500 makes command buffers
+Stencil_Clear                        = 0x8263ECD0  # clears the thread device's stencil to 0, a 2D command off the render frame
 
 [data]
 ControlScheme = 0x829CC818  # the active control scheme's actions, {button, second button, input, name} each
@@ -253,6 +269,13 @@ PauseDepth = 0x8370DAE4  # s32, Game_Pause 8220C778 raises it, as the pause menu
 MissionCount = 0x82B31084  # u32, the missions sr_city_init added (82211080), up to 100
 Missions = 0x82B313A8  # mission records, 0x64 apart: +0 name hash, +4 name, +0x24 display name, +0x2C kind
 OpaqueCount = 0x8370D768  # s32, the opaque list's entries, 0x24 apart from 0x838BFEC8
+BasePassSlot = 0x829E1370  # u32, the base pass recorder's handle, Recording_Begin's slot
+BasePassGroup = 0x829E1374  # the base pass job's group, 821929C8 waits on it
+BasePassDrawn = 0x829E1380  # s32, the entries the base pass drew
+RenderJobs = 0x827D6CB0  # u8, render work runs as jobs (82191EE8, 821929C8)
+LightCount = 0x8370D0D4  # s32, the lights 821929C8 draws; no base pass without one
+RecordFrame = 0x8370D78C  # u32, which of the two command buffer sets 82196500 made the frame records into
+SpareRecorders = 0x838F0960  # pool 0's two recorders, 0x1550 apart, reset and templated each frame (82188FB8, 82193A20)
 FogOn = 0x827D6C96  # u8, the Fog console toggle 8218CDE8 reads
 FogStart = 0x8370D730  # float, view distance the fog starts at
 FogStrength = 0x827D6CA0  # float, the most fog a pixel takes
@@ -285,7 +308,7 @@ call = "BasePassStart"
 at = 0x82191438
 call = "BasePassEntry"
 on_false = 0x82191578
-regs = ["r28"]
+regs = ["r28", "r31"]
 
 [[hook]]  # after the base pass loop; true walks the list again from r31 0 and r28 the first entry's flags
 at = 0x8219158C
@@ -308,6 +331,10 @@ call = "MotionSceneEnd"
 [[hook]]  # the render loop (82188FB8) past the scene, before it draws the 2D the game queued
 at = 0x821891D8
 call = "MotionHudBegin"
+
+[[hook]]  # 821929C8 once it ran the base pass's command buffer, before SkyDrawn
+at = 0x82192B30
+call = "BasePassRunRest"
 
 [[hook]]  # 821929C8 once the base pass is replayed; the renderer holds the clouds for the sky after it
 at = 0x82192B3C

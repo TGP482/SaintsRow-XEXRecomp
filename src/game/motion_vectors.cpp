@@ -24,7 +24,7 @@ void ReadMatrix(uint32_t at, float out[16]) {
 
 // the base pass with its fog range set, before its list
 void MotionPassStart(PPCContext& ctx, uint8_t*) {
-    if (!sr::Motion()) return;
+    if (!sr::Motion() || !sr::BasePassFirstJob()) return;
     uint32_t state = uint32_t(CallGuest(ctx, SYM_RenderState, {}));
     if (!state) return;
     gpu::MotionCamera c;

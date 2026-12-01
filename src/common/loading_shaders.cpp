@@ -13,7 +13,6 @@ using namespace kernel;
 
 namespace {
 
-constexpr uint32_t kRenderState = 0x82839AA0;  // what every 2D draw passes
 constexpr uint32_t kScreenWidth = 0;  // Screen_Size returns {s32 width, s32 height}
 constexpr auto kNewLoad = std::chrono::seconds(1);  // a gap in state 7's frames longer than this starts a new load
 constexpr uint32_t kMaxChars = 31;
@@ -61,7 +60,7 @@ void DrawPercent(PPCContext& ctx, int percent) {
     ctx.f[1] = scale;
     uint32_t x = uint32_t((width - text_w) / 2);
     uint32_t y = uint32_t(bottom - text_h);
-    CallGuest(ctx, SYM_Text_Draw, {x, y, str, 0, font, kRenderState});
+    CallGuest(ctx, SYM_Text_Draw, {x, y, str, 0, font, SYM_Draw2DState});
 }
 
 }  // namespace

@@ -51,12 +51,6 @@ constexpr uint32_t kViewportBytes = 24;
 constexpr uint32_t kDeviceScissor = 0x3080;
 constexpr uint32_t kScissorBytes = 16;
 
-// the game's float constants the resets read
-constexpr uint32_t kDepthNear = 0x820875E8;
-constexpr uint32_t kZero = 0x820875EC;
-constexpr uint32_t kDepthFar = 0x820875F4;
-constexpr uint32_t kOne = 0x820875F8;
-
 // job descriptor (8212ACB8), 82636BB0 calls +8 with +0x14 and +0x18
 constexpr uint32_t kJobSize = 0x30;
 constexpr uint32_t kJobFunction = 0x8;
@@ -108,7 +102,7 @@ void ResetScreen(uint32_t screen) {
     uint32_t h = R32(from + 12);
     std::memset(HostPtr(screen), 0, kScreenBytes);
     const uint32_t fields[][2] = {{0, w}, {4, h}, {8, w}, {12, h}, {16, R32(from + 16)}, {24, w - 1}, {32, h - 1},
-                                  {36, w}, {40, h}, {108, R32(kZero)}, {112, R32(kOne)}};
+                                  {36, w}, {40, h}, {108, R32(SYM_FloatZero)}, {112, R32(SYM_FloatOne)}};
     for (const auto& f : fields) W32(screen + f[0], f[1]);
     W8(screen + 104, 1);
 }
@@ -119,10 +113,10 @@ void ResetView(uint32_t view) {
     constexpr uint32_t kStacks[] = {0x1420, 0x155C, 0x15A0, 0x15E4};
     for (uint32_t m : kMatrices) {
         Fill(view + m, 16, 0);
-        for (uint32_t i = 0; i < 4; i++) W32(view + m + i * 20, R32(kOne));
+        for (uint32_t i = 0; i < 4; i++) W32(view + m + i * 20, R32(SYM_FloatOne));
     }
-    W32(view + 0x118, R32(kDepthNear));
-    W32(view + 0x11C, R32(kDepthFar));
+    W32(view + 0x118, R32(SYM_DepthNear));
+    W32(view + 0x11C, R32(SYM_DepthFar));
     for (uint32_t s : kStacks) W32(view + s, 0);
 }
 
@@ -131,8 +125,8 @@ void ResetSlot(uint32_t slot) {
     constexpr uint32_t kCleared[] = {4, 8, 12, 24, 28, 40, 108, 112};
     for (uint32_t at : kCleared) W32(slot + at, 0);
     Fill(slot + 44, 16, UINT32_MAX);
-    Fill(slot + 116, 3, R32(kZero));
-    Fill(slot + 128, 5, R32(kOne));
+    Fill(slot + 116, 3, R32(SYM_FloatZero));
+    Fill(slot + 128, 5, R32(SYM_FloatOne));
 }
 
 // as 82196660 resets the game's recorders each frame

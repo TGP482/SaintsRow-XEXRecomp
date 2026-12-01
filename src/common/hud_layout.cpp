@@ -36,7 +36,6 @@ constexpr uint32_t kCentredX = 0x8000;  // Text_DrawTagged's x for a centred lin
 constexpr uint32_t kScreenHeight = 4;  // Screen_Size returns {s32 width, s32 height}
 constexpr uint32_t kBackBufferWidth = 8;  // the screen's own size, while 82647408 sets the size to a render target's
 constexpr uint32_t kBackBufferHeight = 0xC;
-constexpr uint32_t kRenderState = 0x82839AA0;  // what every 2D draw passes
 
 // a Draw2D_Record clip rect whose left edge is kPinMagic carries Pinned instead: flags, line x, line y
 constexpr uint32_t kClipCommand = 1;
@@ -292,8 +291,8 @@ void DrawSideBars(PPCContext& ctx) {
     CallGuest(ctx, SYM_Draw_SetColour, {0, 0, 0, 0xFF});
     g_pin.held++;
     SendPin(ctx);
-    CallGuest(ctx, SYM_Draw_Rect, {0, 0, uint32_t(bar), height, kRenderState});
-    CallGuest(ctx, SYM_Draw_Rect, {right, 0, uint32_t(bar), height, kRenderState});
+    CallGuest(ctx, SYM_Draw_Rect, {0, 0, uint32_t(bar), height, SYM_Draw2DState});
+    CallGuest(ctx, SYM_Draw_Rect, {right, 0, uint32_t(bar), height, SYM_Draw2DState});
     g_pin.held--;
     SendPin(ctx);
 }

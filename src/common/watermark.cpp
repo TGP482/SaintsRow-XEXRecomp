@@ -12,7 +12,6 @@ namespace {
 
 constexpr char kText[] = "XEX Recomp V1";
 constexpr float kScale = 0.67f;  // the logo's own scale
-constexpr uint32_t kRenderState = 0x82839AA0;  // what every 2D draw passes
 constexpr uint32_t kScreenHeight = 4;  // Screen_Size returns {s32 width, s32 height}
 
 // block: s32 measured width, s32 height, then the text in UTF-16
@@ -53,6 +52,6 @@ PPC_FUNC(GUEST(MainMenu_Draw)) {
     uint32_t x = uint32_t(margin_x);
     uint32_t y = uint32_t(height - margin_y - text_h);
     sr::CentreFit(ctx, true);
-    CallGuest(ctx, SYM_Text_Draw, {x, y, text, 0, font, kRenderState});
+    CallGuest(ctx, SYM_Text_Draw, {x, y, text, 0, font, SYM_Draw2DState});
     sr::CentreFit(ctx, false);
 }

@@ -16,8 +16,7 @@ namespace {
 
 // opaque list entry, as the base pass loop walks it from its flags at +8
 constexpr uint32_t kEntryItemBack = 8;
-constexpr uint32_t kFirstEntryFlags = 0x838BFED0;  // the list at 0x838BFEC8, its count OpaqueCount
-constexpr uint32_t kHumanVtable = 0x8205C070;  // the human item, built only by 82195330
+constexpr uint32_t kEntryFlags = 8;
 
 enum class Phase { All, World, Characters };
 thread_local Phase t_phase = Phase::All;
@@ -72,7 +71,7 @@ bool BasePassEnd(PPCContext& ctx, uint8_t*) {
     }
     t_phase = Phase::Characters;
     ctx.r[31] = 0;
-    ctx.r[28] = kFirstEntryFlags;
+    ctx.r[28] = SYM_OpaqueList + kEntryFlags;
     return true;
 }
 
@@ -81,6 +80,6 @@ bool BasePassEntry(PPCContext& ctx, uint8_t*) {
     if (!sr::BasePassTakes(uint32_t(ctx.r[31]))) return false;
     if (t_phase == Phase::All) return true;
     uint32_t item = R32(uint32_t(ctx.r[28]) - kEntryItemBack);
-    bool human = item && R32(item) == kHumanVtable;
+    bool human = item && R32(item) == SYM_HumanVtable;
     return human == (t_phase == Phase::Characters);
 }

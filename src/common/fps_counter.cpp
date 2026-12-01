@@ -17,7 +17,6 @@ using namespace kernel;
 
 namespace {
 
-constexpr uint32_t kRenderState = 0x82839AA0;  // what every 2D draw passes
 constexpr uint32_t kScreenHeight = 4;  // Screen_Size returns {s32 width, s32 height}
 // size 18, 8 in from the corner, on a 480 line frame
 constexpr float kSize = 18.0f / 480;
@@ -49,7 +48,7 @@ double Fps() {
 void DrawText(PPCContext& ctx, uint32_t text, uint32_t font, int at, float scale, uint32_t colour) {
     CallGuest(ctx, SYM_Draw_SetColour, {colour >> 16 & 0xFF, colour >> 8 & 0xFF, colour & 0xFF, colour >> 24});
     ctx.f[1] = scale;
-    CallGuest(ctx, SYM_Text_Draw, {uint32_t(at), uint32_t(at), text, 0, font, kRenderState});
+    CallGuest(ctx, SYM_Text_Draw, {uint32_t(at), uint32_t(at), text, 0, font, SYM_Draw2DState});
 }
 
 void DrawFps(PPCContext& ctx, double fps) {

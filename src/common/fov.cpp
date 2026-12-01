@@ -13,7 +13,6 @@
 
 namespace {
 
-constexpr uint32_t kCutscene = 0x8370D991;  // u8, Camera_DrawnFov leaves the angle unwidened while set
 constexpr double kStockFov = 75.0;  // on foot, the mode's 60 at 4:3 widened to 16:9
 constexpr double kHalfRadians = std::numbers::pi / 360.0;
 
@@ -24,7 +23,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Camera_DrawnFov));
 PPC_FUNC(GUEST(Camera_DrawnFov)) {
     GUEST_ORIG(Camera_DrawnFov)(ctx, base);
     double scale = std::max(1.0, double(sr::DisplayAspect() / sr::GameAspect()));
-    if (!kernel::R8(kCutscene)) {
+    if (!kernel::R8(SYM_CutsceneOn)) {  // Camera_DrawnFov leaves the angle unwidened in cutscenes
         double user = std::tan(sr::Get().fov * kHalfRadians) / std::tan(kStockFov * kHalfRadians);
         if (sr::Zoomed()) user = std::min(user, 1.0);
         scale *= user;

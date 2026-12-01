@@ -42,9 +42,8 @@ constexpr uint32_t kLeft = 0x27;
 constexpr uint32_t kRight = 0x28;
 constexpr uint32_t kBack = 0x38;
 
-// one choice widget a value row draws (vtable 82068024): +0x10 the choices' texts, +0x110 their ids, +0x210 their
+// one choice widget a value row draws (ChoiceVtable): +0x10 the choices' texts, +0x110 their ids, +0x210 their
 // colours, +0x310 count, +0x314 the choice shown, +0x318 u8 drawn with its arrows
-constexpr uint32_t kChoiceVtable = 0x82068024;
 constexpr uint32_t kChoiceTexts = 0x10;
 constexpr uint32_t kChoiceIds = 0x110;
 constexpr uint32_t kChoiceColours = 0x210;
@@ -140,7 +139,7 @@ void UpdateValue(uint32_t row) { PutText(g_block.values + row * kTextBytes, O::V
 uint32_t ValueWidget(uint32_t row) {
     uint32_t w = Widget(row);
     for (uint32_t i = 0; i < kChoiceBytes; i += 4) W32(w + i, 0);
-    W32(w, kChoiceVtable);
+    W32(w, SYM_ChoiceVtable);
     W32(w + kChoiceTexts, g_block.values + row * kTextBytes);
     W32(w + kChoiceIds, 0xFFFFFFFFu);
     W32(w + kChoiceColours, R32(SYM_MenuTextColour));

@@ -25,7 +25,6 @@ constexpr uint32_t kListSelected = 0x3E;
 
 // confirm box, a screen pushed with Screen_Push: +0 vtable, +8 result callback (1 yes, 2 back), +0xC title, +0x10
 // text, +0x14 / +0x18 the two buttons, +0x2C a float the game sets to 120
-constexpr uint32_t kBoxVtable = 0x8205FE0C;
 constexpr uint32_t kBoxCallback = 0x08;
 constexpr uint32_t kBoxTitle = 0x0C;
 constexpr uint32_t kBoxText = 0x10;
@@ -90,7 +89,7 @@ bool EnsureBlock() {
 // the box as the game builds its quit dialog, its strings in the game's language
 void Ask(PPCContext& ctx) {
     for (uint32_t i = 0; i < kBoxBytes; i += 4) W32(g_box + i, 0);
-    W32(g_box, kBoxVtable);
+    W32(g_box, SYM_QuitBoxVtable);
     W32(g_box + kBoxCallback, SYM_QuitBox_Result);
     W32(g_box + kBoxTitle, uint32_t(CallGuest(ctx, SYM_Strings_Get, {g_warning_key})));
     W32(g_box + kBoxText, g_question);

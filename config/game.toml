@@ -209,6 +209,16 @@ Jobs_QueueFirst                      = 0x826374B0  # (0, job, group) the same, a
 Job_Init                             = 0x8212ACB8  # (job) clears it and stamps the calling thread
 Physical_Alloc                       = 0x82717A98  # (size, flags) the game's physical allocation, as 82196500 makes command buffers
 Stencil_Clear                        = 0x8263ECD0  # clears the thread device's stencil to 0, a 2D command off the render frame
+# the depth pre pass as jobs (src/game/pre_pass_jobs.cpp)
+PrePass_Draw                         = 0x82190AD0  # the opaque list's depth, pass 7, on the thread's device (82192850, 821929C8)
+Recorder_Init                        = 0x82196738  # (recorder) its state cache as each frame starts, 82196660 for the game's
+Jobs_Wait                            = 0x826375A8  # (group, 0) waits for its jobs and frees it
+Thread_Id                            = 0x827166C0  # the calling thread's id, a device's owner
+Device_Create                        = 0x825DAB58  # (0, 2, 0, 0, 0, out) a command buffer device, as 82646190 makes the recorders'
+D3DDevice_SetRenderTarget            = 0x825D0150  # (device, index, surface)
+D3DDevice_SetDepthStencilSurface     = 0x825D0480  # (device, surface)
+D3DDevice_SetScissorRect             = 0x825CFCA8  # (device, rect) kept at +0x3080, cut to the viewport while the test is on
+D3DDevice_SetScissorTest             = 0x825CE530  # (device, on) the scissor test flag at +0x2D50
 
 [data]
 ControlScheme = 0x829CC818  # the active control scheme's actions, {button, second button, input, name} each
@@ -275,6 +285,8 @@ BasePassDrawn = 0x829E1380  # s32, the entries the base pass drew
 RenderJobs = 0x827D6CB0  # u8, render work runs as jobs (82191EE8, 821929C8)
 LightCount = 0x8370D0D4  # s32, the lights 821929C8 draws; no base pass without one
 RecordFrame = 0x8370D78C  # u32, which of the two command buffer sets 82196500 made the frame records into
+MainRecorder = 0x838E9E90  # the render thread's recorder state, the template 82193A20 copies to the others
+OpaqueQueries = 0x8370D755  # u8, the console's occlusion query toggle (821909A8): PrePass_Draw queries the list too
 SpareRecorders = 0x838F0960  # pool 0's two recorders, 0x1550 apart, reset and templated each frame (82188FB8, 82193A20)
 FogOn = 0x827D6C96  # u8, the Fog console toggle 8218CDE8 reads
 FogStart = 0x8370D730  # float, view distance the fog starts at
@@ -295,6 +307,16 @@ StaticMeshShadowDist = 0x827D6BF0  # float, R_static_mesh_shadow_dist, 30
 TreeShadowDist = 0x827D6BF4  # float, R_tree_shadow_dist, 60, the view the sun map fits is cut there
 ShadowFrustumDistances = 0x827D9238  # s32 x4 metres, 82127B00 cuts the view at each: 125 (time of day), 60, 50, 30
 ShadowJobInstances = 0x827D6CB8  # u32, Num_insts_per_shadow_job, 2: casters per light shadow job
+
+[[hook]]  # the render loop (82188FB8) once it reset the game's recorders
+at = 0x82189168
+call = "PrePassReset"
+
+[[hook]]  # the pre pass loop's head (82190AD0), r30 the entry; false goes to the next entry
+at = 0x82190B6C
+call = "PrePassEntry"
+on_false = 0x82190CBC
+regs = ["r30"]
 
 [[hook]]  # the base pass (82191328) with its fog range set, before BasePassStart
 at = 0x82191400

@@ -14,5 +14,11 @@ bool ReadProjection(uint32_t state, gpu::OcclusionArgs& a);
 // the opaque list entries the calling base pass job draws, and whether it is the frame's first (base_pass_jobs.cpp)
 bool BasePassTakes(uint32_t entry);
 bool BasePassFirstJob();
+// guest data memory, and a command buffer as 82196500 makes them (base_pass_jobs.cpp)
+uint32_t AllocData(PPCContext& ctx, uint32_t size);
+uint32_t MakeCommandBuffer(PPCContext& ctx);
+// the calling thread records a later pre pass chunk; taking its recorder, true when it does (pre_pass_jobs.cpp)
+bool PrePassLaterChunk();
+bool PrePassTake(PPCContext& ctx);
 
 }  // namespace sr

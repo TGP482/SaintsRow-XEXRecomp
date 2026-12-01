@@ -66,7 +66,13 @@ uint32_t Alloc(PPCContext& ctx, uint32_t size, uint32_t flags) {
     return at;
 }
 
-uint32_t MakeBuffer(PPCContext& ctx) {
+}  // namespace
+
+namespace sr {
+
+uint32_t AllocData(PPCContext& ctx, uint32_t size) { return Alloc(ctx, size, kDataFlags); }
+
+uint32_t MakeCommandBuffer(PPCContext& ctx) {
     uint32_t header = Alloc(ctx, kHeaderBytes, kHeaderFlags);
     uint32_t memory = uint32_t(CallGuest(ctx, SYM_Physical_Alloc, {kBufferBytes, kMemoryFlags}));
     if (!header || !memory) return 0;
@@ -78,6 +84,10 @@ uint32_t MakeBuffer(PPCContext& ctx) {
     return header;
 }
 
+}  // namespace sr
+
+namespace {
+
 bool MakeAll(PPCContext& ctx) {
     g_job = Alloc(ctx, kJobSize, kDataFlags);
     if (!g_job) return false;
@@ -85,7 +95,7 @@ bool MakeAll(PPCContext& ctx) {
         s.slot = Alloc(ctx, 4, kDataFlags);
         if (!s.slot) return false;
         for (uint32_t& buffer : s.buffers) {
-            buffer = MakeBuffer(ctx);
+            buffer = sr::MakeCommandBuffer(ctx);
             if (!buffer) return false;
         }
     }
@@ -173,15 +183,16 @@ PPC_FUNC(GUEST(BasePass_Job)) {
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Stencil_Clear));
 
-// BasePass_Draw clears the stencil as it starts; the frame's later chunks keep what the earlier ones wrote
+// BasePass_Draw and PrePass_Draw clear the stencil as they start; later chunks keep what earlier ones wrote
 PPC_FUNC(GUEST(Stencil_Clear)) {
-    if (t_chunk == 0) GUEST_ORIG(Stencil_Clear)(ctx, base);
+    if (t_chunk == 0 && !sr::PrePassLaterChunk()) GUEST_ORIG(Stencil_Clear)(ctx, base);
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Recorder_Take));
 
 // (pool) a chunk's job takes its own spare recorder where the base pass takes pool 1's one
 PPC_FUNC(GUEST(Recorder_Take)) {
+    if (sr::PrePassTake(ctx)) return;
     if (uint32_t(ctx.r[3]) != kBasePassPool || t_chunk == 0) {
         GUEST_ORIG(Recorder_Take)(ctx, base);
         return;

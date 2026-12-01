@@ -60,6 +60,11 @@ constexpr uint32_t kRadialVehicleY = 12;
 constexpr double kStickCounts = 100;  // mouse counts from the centre to a full push
 constexpr uint32_t kLeftStick = 0;  // Input_Stick's, the one the combos' circles are read from (8216FD30)
 
+// Combo_Input's combo: after an element it waits for the stick and buttons let go before the next (821E7860)
+constexpr uint32_t kComboState = 0xE74;
+constexpr uint32_t kComboWaitsRelease = 2;
+constexpr uint32_t kComboButtons = 4;  // elements 0 to 3 are A, B, X and Y, the rest circles and directions
+
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
@@ -117,6 +122,7 @@ struct FrameSeen {
 };
 FrameSeen g_radial;
 FrameSeen g_combo;
+bool g_combo_let_go = false;  // the combo wants the stick centred: a button element, or a release between elements
 bool g_in_radial = false;  // inside Radial_Update, its stick reads take g_stick
 
 // the weapon radial or a combo minigame takes the mouse, the camera holds still under it
@@ -376,7 +382,17 @@ PPC_FUNC(GUEST(Input_ActionAxis)) {
     if (action == kRadialY || action == kRadialVehicleY) ctx.f[1] = -stick.y / kStickCounts;
 }
 
+// (combo, elements, count, index); the mouse's stick is let go as a pad's would be, so the next circle starts afresh
 PPC_FUNC(GUEST(Combo_Input)) {
+    uint32_t combo = uint32_t(ctx.r[3]);
+    uint32_t element = kernel::R32(uint32_t(ctx.r[4]) + uint32_t(ctx.r[6]) * 4);
+    bool release = combo && kernel::R32(combo + kComboState) == kComboWaitsRelease;
+    g_combo_let_go = release || element < kComboButtons;
+    if (g_combo_let_go) {
+        g_stick = {};
+        g_dx = 0;
+        g_dy = 0;
+    }
     g_combo.Note();
     GUEST_ORIG(Combo_Input)(ctx, base);
 }
@@ -387,7 +403,7 @@ PPC_FUNC(GUEST(Input_Stick)) {
     uint32_t x_out = uint32_t(ctx.r[4]);
     uint32_t y_out = uint32_t(ctx.r[5]);
     GUEST_ORIG(Input_Stick)(ctx, base);
-    if (which != kLeftStick || !g_combo.Now()) return;
+    if (which != kLeftStick || !g_combo.Now() || g_combo_let_go) return;
     const MouseStick& stick = TakeStick();
     if (stick.x == 0 && stick.y == 0) return;
     PutFloat(x_out, float(stick.x / kStickCounts));

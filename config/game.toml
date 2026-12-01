@@ -467,3 +467,20 @@ targets = [0x8216F714, 0x8216F728, 0x8216F73C, 0x8216F750]
 [[switch]]
 at = 0x82626014  # index checked <= 4 at 82625FF8, the scan missed it silently
 targets = [0x82626098, 0x8262602C, 0x826260F4, 0x82626034, 0x82626098]
+
+# Title Update 1 (TU_1A521UH_0000004000000.0000000000081): the game code is built patched by it when it is in assets
+[[update]]
+sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
+
+# returns and hooks whose neighbours the update rewrote
+[update.addresses]
+0x82282798 = 0x822933DC  # IntroFirstMovie_return, after Movie_Play
+0x8228A728 = 0x8229B2AC  # MenuItemText_return, after the label's Text_Draw
+0x82191400 = 0x821A19C0  # MotionPassStart, the fog end's load
+0x821891D8 = 0x8219962C  # MotionHudBegin, the 2D queue's count load
+# data only reached from a base address: 829E1348 moved to 82A01DD0, 82FF5EC8 to 82ED8B68, 830866C8 to 82F6A5E0
+0x829E1370 = 0x82A01DF8  # BasePassSlot
+0x829E1374 = 0x82A01DFC  # BasePassGroup
+0x829E1380 = 0x82A01E08  # BasePassDrawn
+0x82FF5ED4 = 0x82ED8B74  # BitmapSizes
+0x830866D4 = 0x82F6A5EC  # Objects

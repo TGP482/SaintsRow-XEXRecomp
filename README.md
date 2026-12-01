@@ -12,6 +12,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - Put your game files in the `assets` folder. This can be an ISO, or the extracted data files.
 - Run `SaintsRow.exe`. The first start compiles the game's code for your PC, this only happens once.
 - Recomp settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with F10 by default.
+<img width="1920" height="1080" alt="{988AF24A-D7BA-4AD8-B0FC-51F71DAC170E}" src="https://github.com/user-attachments/assets/46256f12-25a6-4801-929a-a5bd617e430f" />
 
 ## Features
 

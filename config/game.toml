@@ -162,6 +162,7 @@ PlayerControls_Update                = 0x8216A038  # control scheme 1's update, 
 Camera_FollowsVehicle                = 0x8210C658  # the camera's target is a vehicle the player drives
 Timer_Start                          = 0x82629190  # (timer, ms) runs out ms from now
 AimAssist_Apply                      = 0x824878D0  # slows the look (Camera +0x134) and steers it onto the target, per its switches
+Radial_Update                        = 0x8229DFB0  # the weapon radial's frame (screen vtable 0x8205FC48): picks its slot by Input_ActionAxis
 # ambient occlusion (src/game/ambient_occlusion.cpp)
 RenderState                          = 0x826306A8  # the calling render thread's or render job's view state
 # keyframed movers (src/game/movers.cpp)

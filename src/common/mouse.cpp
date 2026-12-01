@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <numbers>
 
@@ -50,6 +51,13 @@ constexpr double kNearestOfItem = 0.5;
 constexpr double kFarthestOfItem = 1.5;
 constexpr double kZoomPerCount = 0.002;  // of the item's distance, at sensitivity 1
 
+// Radial_Update's stick reads, x then y, y up; it picks a slot past 0.75 (0x827B0244)
+constexpr uint32_t kRadialX = 5;
+constexpr uint32_t kRadialY = 4;
+constexpr uint32_t kRadialVehicleX = 13;
+constexpr uint32_t kRadialVehicleY = 12;
+constexpr double kRadialCounts = 100;  // mouse counts from the centre to a full push
+
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
@@ -85,6 +93,19 @@ std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
 sr::GyroLook g_gyro;  // guest thread, taken by Camera_Yaw for Camera_Pitch after it
 bool g_captured = false;  // window thread
 std::atomic<bool> g_turning{false};  // a right drag turns a customize view's player
+
+// the weapon radial's stick: mouse counts since it opened, held within kRadialCounts of the centre; game thread
+struct RadialStick {
+    double x = 0;
+    double y = 0;
+};
+RadialStick g_radial;
+uint32_t g_radial_frame = 0;  // FrameCount of the radial's last update
+bool g_radial_ran = false;
+bool g_in_radial = false;  // inside Radial_Update, its stick reads take g_radial
+
+// the radial updated this frame or the last, whichever of it and the camera runs first
+bool RadialShown() { return g_radial_ran && kernel::R32(SYM_FrameCount) - g_radial_frame <= 1; }
 
 HWND Hwnd() { return static_cast<HWND>(app::Window()); }
 
@@ -271,6 +292,12 @@ void MarkLook(PPCContext& ctx, uint32_t velocity) {
 PPC_FUNC(GUEST(Camera_Yaw)) {
     g_play.Note();
     g_gyro = sr::TakeGyroLook();
+    // the radial takes the mouse, the camera holds still under it
+    if (RadialShown()) {
+        g_gyro = {};
+        GUEST_ORIG(Camera_Yaw)(ctx, base);
+        return;
+    }
     double yaw = TakeYaw() + g_gyro.yaw;
     bool pitched = g_dy.load(std::memory_order_relaxed) != 0 || g_gyro.pitch != 0;
     if (yaw != 0 || pitched) MarkLook(ctx, uint32_t(ctx.r[4]));
@@ -281,12 +308,50 @@ PPC_FUNC(GUEST(Camera_Yaw)) {
 // before the pitch limits apply; the gyro's recenter levels the view
 PPC_FUNC(GUEST(Camera_Pitch)) {
     uint32_t at = SYM_Camera + kCameraPitch;
-    float pitch = g_gyro.recenter ? 0.0f : GF(at) + float(TakePitch() + g_gyro.pitch);
+    double turn = RadialShown() ? 0.0 : TakePitch() + g_gyro.pitch;
+    float pitch = g_gyro.recenter ? 0.0f : GF(at) + float(turn);
     g_gyro = {};
     uint32_t raw;
     std::memcpy(&raw, &pitch, 4);
     kernel::W32(at, raw);
     GUEST_ORIG(Camera_Pitch)(ctx, base);
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Radial_Update));
+PPC_EXTERN_FUNC(GUEST_ORIG(Input_ActionAxis));
+
+namespace {
+
+void UpdateRadialStick() {
+    g_radial.x += double(g_dx.exchange(0));
+    g_radial.y += double(g_dy.exchange(0));
+    double length = std::hypot(g_radial.x, g_radial.y);
+    if (length <= kRadialCounts) return;
+    g_radial.x *= kRadialCounts / length;
+    g_radial.y *= kRadialCounts / length;
+}
+
+}  // namespace
+
+// the mouse points the weapon radial's stick, starting from the centre each time it opens
+PPC_FUNC(GUEST(Radial_Update)) {
+    if (!RadialShown()) g_radial = {};
+    g_radial_ran = true;
+    g_radial_frame = kernel::R32(SYM_FrameCount);
+    UpdateRadialStick();
+    g_in_radial = true;
+    GUEST_ORIG(Radial_Update)(ctx, base);
+    g_in_radial = false;
+}
+
+// once the mouse moved, the radial reads its stick instead of the pad's
+PPC_FUNC(GUEST(Input_ActionAxis)) {
+    uint32_t action = uint32_t(ctx.r[3]);
+    GUEST_ORIG(Input_ActionAxis)(ctx, base);
+    bool moved = g_radial.x != 0 || g_radial.y != 0;
+    if (!g_in_radial || !moved) return;
+    if (action == kRadialX || action == kRadialVehicleX) ctx.f[1] = g_radial.x / kRadialCounts;
+    if (action == kRadialY || action == kRadialVehicleY) ctx.f[1] = -g_radial.y / kRadialCounts;
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Customize_Zoom));

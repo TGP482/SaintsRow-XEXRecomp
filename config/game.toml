@@ -209,6 +209,9 @@ Screen_Fade                          = 0x8214C098  # (ms, 0, f1 1 to go dark) fa
 # DRAW DISTANCE on shadows (src/game/shadow_distance.cpp)
 Shadow_CityDistance                  = 0x82154530  # Frame_Build each frame: R_city_shadow_dist from the time of day
 Shadow_LightJobs                     = 0x82192490  # the render thread queues each light's shadow casters as jobs
+# sun shadow cascades past 1x DRAW DISTANCE (src/game/shadow_cascades.cpp)
+ShadowMap_Fit                        = 0x8219D9A8  # fits the sun camera and map matrix to the shadow casters in view
+ShadowMap_Draw                       = 0x8219DCF0  # draws the shadow casters into the sun map and resolves it
 # the base pass as three jobs (src/game/base_pass_jobs.cpp)
 BasePass_Queue                       = 0x82191EE8  # (pass) the render thread queues the base pass job, or records it in place
 BasePass_Job                         = 0x821915E8  # (job, pass, 0) records BasePass_Draw into the base pass recorder
@@ -342,6 +345,12 @@ StaticMeshShadowDist = 0x827D6BF0  # float, R_static_mesh_shadow_dist, 30
 TreeShadowDist = 0x827D6BF4  # float, R_tree_shadow_dist, 60, the view the sun map fits is cut there
 ShadowFrustumDistances = 0x827D9238  # s32 x4 metres, 82127B00 cuts the view at each: 125 (time of day), 60, 50, 30
 ShadowJobInstances = 0x827D6CB8  # u32, Num_insts_per_shadow_job, 2: casters per light shadow job
+ShadowCasters = 0x838BFEC8  # 36 byte entries: +0 object (world box min +0x3C, max +0x48), +8 bit 0 skips it, +20 bit 0 casts
+ShadowCasterCount = 0x8370D768  # s32
+SunLightDir = 0x83733358  # float x, y, z, the first light's position, the direction ShadowMap_Fit normalizes
+SunCamera = 0x838F7BB0  # 4x4 float, the sun map's view projection ShadowMap_Fit writes
+SunDepthRange = 0x82B23AF4  # float x2, the near and far ShadowMap_Fit writes for ShadowMap_Draw
+SunMapTexture = 0x829D4F28  # pointer to the sun map's texture (829D4EF4)
 
 [layout]
 # game structures a release lays out differently, read as XDK_<name>

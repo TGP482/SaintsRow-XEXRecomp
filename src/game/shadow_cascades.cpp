@@ -1,0 +1,127 @@
+// Sun shadow cascades past 1x DRAW DISTANCE. The sun map is fitted to every shadow caster in view out to the draw
+// distance, so far ones resize it as the view turns. Sharper maps are drawn first at 1x, 2x and 4x the stock reach
+// while below the distance: each run leaves out the casters further across the sun than its reach, fits the map to
+// the rest and draws them into its own resolve. The game's own run comes last, so its matrices stay the receivers'.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+#include "common/settings.h"
+#include "kernel/memory.h"
+#include "xdk/hle.h"
+#include "xdk/layout.h"
+
+using namespace kernel;
+
+namespace {
+
+// ShadowCasters entries: the object, then flags whose bit 0 leaves it out of the sun map
+constexpr uint32_t kCasterSize = 36;
+constexpr uint32_t kCasterSkip = 8;
+// a caster object's world box
+constexpr uint32_t kObjectBoxMin = 0x3C;
+constexpr uint32_t kObjectBoxMax = 0x48;
+// the thread block r13 points at: its render context, whose sun map uv matrix ShadowMap_Fit writes
+constexpr uint32_t kThreadContext = 0x1E0C;
+constexpr uint32_t kContextSunMatrix = 0x1370;
+constexpr uint32_t kMatrixBytes = 64;
+constexpr uint32_t kDepthRangeBytes = 8;
+constexpr uint32_t kFetchBase = 4;  // the texture's fetch constant dword 1, the base from bit 12
+constexpr uint32_t kBaseMask = 0xFFFFF000;
+constexpr float kStockReach = 60;  // R_tree_shadow_dist
+constexpr uint32_t kMaxCascades = 3;
+constexpr uint32_t kMapBytes = 960 * 960 * 4;
+
+struct Vec {
+    float x = 0;
+    float y = 0;
+    float z = 0;
+};
+
+Vec GV(uint32_t va) { return {GF(va), GF(va + 4), GF(va + 8)}; }
+
+float Dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+Vec Sub(Vec a, Vec b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+
+// a guest span copied out and put back
+struct Saved {
+    uint32_t va = 0;
+    std::vector<uint8_t> bytes;
+
+    Saved(uint8_t* base, uint32_t at, uint32_t size) : va(at), bytes(base + at, base + at + size) {}
+    void Restore(uint8_t* base) const { std::memcpy(base + va, bytes.data(), bytes.size()); }
+};
+
+// a caster left out of a cascade and its flags before
+struct Hidden {
+    uint32_t entry = 0;
+    uint32_t flags = 0;
+};
+
+uint32_t g_bases[kMaxCascades] = {};  // each cascade's resolve, physical
+
+// leaves out the casters whose box lies further than reach across the sun from the eye; their flags go in hidden
+void HideBeyond(float reach, Vec eye, Vec sun, std::vector<Hidden>& hidden) {
+    uint32_t count = R32(SYM_ShadowCasterCount);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t entry = SYM_ShadowCasters + i * kCasterSize;
+        uint32_t object = R32(entry);
+        Vec lo = GV(object + kObjectBoxMin);
+        Vec hi = GV(object + kObjectBoxMax);
+        Vec half = {(hi.x - lo.x) / 2, (hi.y - lo.y) / 2, (hi.z - lo.z) / 2};
+        Vec to = Sub({lo.x + half.x, lo.y + half.y, lo.z + half.z}, eye);
+        float along = Dot(to, sun);
+        float across = std::sqrt(std::max(Dot(to, to) - along * along, 0.0f));
+        if (across <= reach + std::sqrt(Dot(half, half))) continue;
+        uint32_t flags = R32(entry + kCasterSkip);
+        hidden.push_back({entry, flags});
+        W32(entry + kCasterSkip, flags | 1);
+    }
+}
+
+void ShowAgain(const std::vector<Hidden>& hidden) {
+    for (const Hidden& h : hidden) W32(h.entry + kCasterSkip, h.flags);
+}
+
+uint32_t CascadeBase(uint32_t i) {
+    if (!g_bases[i]) g_bases[i] = mem::PhysicalFromVirtual(mem::AllocPhysical(kMapBytes, 0, 0, 0xFFFFFFFF, 4096));
+    return g_bases[i];
+}
+
+}  // namespace
+
+PPC_EXTERN_FUNC(GUEST_ORIG(ShadowMap_Draw));
+
+PPC_FUNC(GUEST(ShadowMap_Draw)) {
+    uint32_t mult = sr::Get().draw_distance;
+    uint32_t context = R32(R32(uint32_t(ctx.r[13])) + kThreadContext);
+    uint32_t state = uint32_t(CallGuest(ctx, SYM_RenderState, {}));
+    Vec eye = GV(state);
+    Vec sun = GV(SYM_SunLightDir);
+    float length = std::sqrt(Dot(sun, sun));
+    if (mult > 1 && length > 0) {
+        sun = {sun.x / length, sun.y / length, sun.z / length};
+        Saved camera(base, SYM_SunCamera, kMatrixBytes);
+        Saved matrix(base, context + kContextSunMatrix, kMatrixBytes);
+        Saved range(base, SYM_SunDepthRange, kDepthRangeBytes);
+        uint32_t fetch = R32(SYM_SunMapTexture) + XDK_Texture_FetchConstant + kFetchBase;
+        uint32_t stock = R32(fetch);
+        for (uint32_t i = 0, reach = 1; reach < mult && i < kMaxCascades; i++, reach *= 2) {
+            uint32_t at = CascadeBase(i);
+            if (!at) break;
+            std::vector<Hidden> hidden;
+            HideBeyond(kStockReach * float(reach), eye, sun, hidden);
+            CallGuest(ctx, SYM_ShadowMap_Fit, {});
+            W32(fetch, (stock & ~kBaseMask) | at);
+            GUEST_ORIG(ShadowMap_Draw)(ctx, base);
+            W32(fetch, stock);
+            ShowAgain(hidden);
+        }
+        camera.Restore(base);
+        matrix.Restore(base);
+        range.Restore(base);
+    }
+    GUEST_ORIG(ShadowMap_Draw)(ctx, base);
+}

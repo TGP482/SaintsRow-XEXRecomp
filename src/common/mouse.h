@@ -20,6 +20,8 @@ bool Zoomed();
 // the character creator or a shop showed its turnable view of the player in the last 250 ms or 4 game frames; any
 // thread
 bool CustomizeShown();
+// the pause map ran its input in the last 250 ms or 4 game frames; any thread
+bool MapShown();
 // wheel notches since the last take, up positive; any thread
 int TakeWheel();
 

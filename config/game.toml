@@ -189,6 +189,8 @@ View_Setup                           = 0x82631070  # (f1 horizontal degrees, eye
 # the character creator's and shops' view (src/common/mouse.cpp)
 Customize_Zoom                       = 0x822881A0  # (f1 the item's distance) eases CustomizeDistance by action 0xE, each frame
 Matrix_Turn                          = 0x8262FC58  # (3x3 matrix, f1 radians) about its up axis; 822882C0 turns Player +0x20 by it
+# the pause map's zoom (src/common/mouse.cpp)
+Map_Input                            = 0x822B6160  # each frame the map zooms by action 0xE and pans by 0x10 and 0xF
 # the controller's look (src/common/pad_look.cpp)
 Input_ActionAxis                     = 0x8216F128  # (action) f1 its axis through the control scheme, look 6/7, vehicle 20/21
 # the F10 DEBUG page (src/common/debug.cpp)

@@ -52,6 +52,11 @@ constexpr double kNearestOfItem = 0.5;
 constexpr double kFarthestOfItem = 1.5;
 constexpr double kZoomPerCount = 0.002;  // of the item's distance, at sensitivity 1
 
+// Map_Input steps its zoom by zoom * axis cubed * kMapZoomRate each frame (822B6160)
+constexpr uint32_t kMapZoomAction = 0xE;
+constexpr double kMapZoomRate = 0.2;
+constexpr double kMapZoomPerCount = 0.002;  // natural log of the zoom, at sensitivity 1
+
 // Radial_Update's stick reads, x then y, y up; it picks a slot past 0.75 (0x827B0244)
 constexpr uint32_t kRadialX = 5;
 constexpr uint32_t kRadialY = 4;
@@ -92,6 +97,7 @@ struct Seen {
 Seen g_play;
 Seen g_menu;
 Seen g_customize;
+Seen g_map;
 std::atomic<bool> g_in_vehicle{false};
 std::atomic<int64_t> g_dx{0};
 std::atomic<int64_t> g_dy{0};
@@ -100,7 +106,7 @@ std::atomic<int64_t> g_zoom{0};
 std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
 sr::GyroLook g_gyro;  // guest thread, taken by Camera_Yaw for Camera_Pitch after it
 bool g_captured = false;  // window thread
-std::atomic<bool> g_turning{false};  // a right drag turns a customize view's player
+std::atomic<bool> g_turning{false};  // a right drag turns a customize view's player or zooms the map
 
 // the stick the mouse pushes for the weapon radial and the combo minigames; game thread
 struct MouseStick {
@@ -125,6 +131,7 @@ FrameSeen g_radial;
 FrameSeen g_combo;
 bool g_combo_let_go = false;  // the combo wants the stick centred: a button element, or a release between elements
 bool g_in_radial = false;  // inside Radial_Update, its stick reads take g_stick
+bool g_in_map = false;  // inside Map_Input, its zoom read takes the right drag
 
 // the weapon radial or a combo minigame takes the mouse, the camera holds still under it
 bool StickShown() { return g_radial.Now() || g_combo.Now(); }
@@ -164,10 +171,11 @@ void Release() {
     g_dy = 0;
 }
 
-// in play the mouse looks; a customize view turns while the right button is held, the cursor staying where it was
+// in play the mouse looks; a customize view turns and the map zooms while the right button is held, the cursor
+// staying where it was
 void UpdateCapture() {
     bool foreground = GetForegroundWindow() == Hwnd() && !sr::MenuOpen();
-    bool turn = sr::CustomizeShown() && (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
+    bool turn = (sr::CustomizeShown() || sr::MapShown()) && (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
     POINT at;
     if (foreground && sr::InPlay()) {
         Capture(Centre());
@@ -232,6 +240,8 @@ bool InPlay() {
 void NoteMenuShown() { g_menu.Note(); }
 
 bool CustomizeShown() { return g_customize.Recent(); }
+
+bool MapShown() { return g_map.Recent(); }
 
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 
@@ -359,6 +369,17 @@ const MouseStick& TakeStick() {
     return g_stick;
 }
 
+// the axis that steps the map's zoom as the right drag since the last take does, as far as one frame's full push
+// goes; a drag up zooms in
+double TakeMapZoom() {
+    const sr::Settings& s = sr::Get();
+    double counts = double(g_zoom.exchange(0)) * s.mouse_sensitivity_y;
+    if (counts == 0) return 0;
+    if (s.invert_mouse_y) counts = -counts;
+    double step = std::exp(-counts * kMapZoomPerCount) - 1.0;
+    return std::clamp(std::cbrt(step / kMapZoomRate), -1.0, 1.0);
+}
+
 void PutFloat(uint32_t va, float value) {
     uint32_t raw;
     std::memcpy(&raw, &value, 4);
@@ -366,6 +387,17 @@ void PutFloat(uint32_t va, float value) {
 }
 
 }  // namespace
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Map_Input));
+
+// a right drag zooms the map; its sideways motion turns nothing here
+PPC_FUNC(GUEST(Map_Input)) {
+    g_map.Note();
+    g_turn = 0;
+    g_in_map = true;
+    GUEST_ORIG(Map_Input)(ctx, base);
+    g_in_map = false;
+}
 
 PPC_FUNC(GUEST(Radial_Update)) {
     g_radial.Note();
@@ -378,6 +410,11 @@ PPC_FUNC(GUEST(Radial_Update)) {
 PPC_FUNC(GUEST(Input_ActionAxis)) {
     uint32_t action = uint32_t(ctx.r[3]);
     GUEST_ORIG(Input_ActionAxis)(ctx, base);
+    if (g_in_map && action == kMapZoomAction) {
+        double axis = TakeMapZoom();
+        if (axis != 0) ctx.f[1] = axis;
+        return;
+    }
     if (!g_in_radial) return;
     const MouseStick& stick = TakeStick();
     if (stick.x == 0 && stick.y == 0) return;

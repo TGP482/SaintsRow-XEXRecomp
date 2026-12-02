@@ -83,6 +83,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"vehicle_pause", "PAUSE", VK_ESCAPE, 0, Target::Button, input::kStart},
     {"toggle_hud", "TOGGLE HUD", 0, 0, Target::Host, 0},
     {"noclip", "NOCLIP KEY", VK_F1, 0, Target::Host, 0},
+    {"debug_console", "DEBUG CONSOLE", 0, 0, Target::Host, 0},
 };
 
 // keys that press the same control in the game's menus, whatever is bound to them
@@ -187,6 +188,7 @@ constexpr int kTapPolls = 2;  // a wheel notch holds its key this many polls, th
 std::atomic<uint8_t> g_wheel_held{0};  // the wheel key a notch holds down now
 std::atomic<bool> g_kbm{false};
 std::atomic<bool> g_hud_hidden{false};
+std::atomic<bool> g_console_toggle{false};
 
 constexpr uint8_t kPadTrigger = 0x20;  // a trigger past this, or a stick past kPadStick, is the controller in use
 constexpr int kPadStick = 16000;
@@ -283,6 +285,16 @@ void UpdateHud() {
     was_held = held;
 }
 
+// guest thread: each press of DEBUG CONSOLE, read past the stale keys the open console leaves
+void UpdateConsole() {
+    static bool was_down = false;
+    bool down = Down(Key(kDebugConsole, 0)) || Down(Key(kDebugConsole, 1));
+    if (down && !was_down) g_console_toggle = true;
+    was_down = down;
+}
+
+bool ConsoleOpen() { return kernel::R8(SYM_ConsoleOpen) != 0; }
+
 // guest thread: each wheel notch taps its wheel key
 void UpdateWheel() {
     static int queued = 0;
@@ -369,6 +381,12 @@ void PressKeys(input::Pad& pad) {
     if (GetForegroundWindow() != static_cast<HWND>(app::Window())) return;
     pad.connected = true;
     UpdateWheel();
+    UpdateConsole();
+    // the open console takes the keyboard; keys held as it closes press nothing until released
+    if (ConsoleOpen()) {
+        g_stale.set();
+        return;
+    }
     UpdateHud();
     UpdateContinue();
     // a film takes only its skip
@@ -466,6 +484,8 @@ bool TakeContinue() {
 }
 
 bool HudHidden() { return g_hud_hidden; }
+
+bool TakeConsoleToggle() { return g_console_toggle.exchange(false); }
 
 void NoteKbm() { g_kbm = true; }
 

@@ -16,7 +16,7 @@ enum Action : int {
     kAction, kWeaponSelect, kZoom, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause,
     kAccelerate, kReverse, kSteerLeft, kSteerRight, kHandbrake, kVehicleFire, kExitVehicle, kVehicleWeaponSelect,
     kLookLeft, kLookRight, kLookBehind, kHorn, kNitrous, kVehicleHomies, kVehicleCancelActivity, kPreviousStation,
-    kNextStation, kVehicleMap, kVehiclePause, kToggleHud, kNoclip, kActionCount
+    kNextStation, kVehicleMap, kVehiclePause, kToggleHud, kNoclip, kDebugConsole, kActionCount
 };
 constexpr int kFirstVehicleAction = kAccelerate;
 constexpr int kFirstGeneralAction = kToggleHud;
@@ -52,6 +52,9 @@ bool ActionHeld(int action);
 
 // TOGGLE HUD has hidden the HUD; any thread
 bool HudHidden();
+
+// DEBUG CONSOLE went down since the last call; any thread
+bool TakeConsoleToggle();
 
 // the keyboard or mouse was used after the keyboard port's controller; any thread
 bool KbmActive();

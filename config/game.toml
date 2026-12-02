@@ -534,6 +534,11 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x829E1380 = 0x82A01E08  # BasePassDrawn
 0x82FF5ED4 = 0x82ED8B74  # BitmapSizes
 0x830866D4 = 0x82F6A5EC  # Objects
+# the radial's globals the update laid out anew, only reached from a base address
+0x8370DE98 = 0x835F2880  # RadialSlot
+0x8370DED5 = 0x835F28BE  # RadialPauses
+0x8370DE6B = 0x835F28BC  # RadialVehicle
+0x827B0258 = 0x827D0470  # RadialSlotLocked
 # the update moved the console's flags apart
 0x83710222 = 0x835F4C33  # ConsoleSliding
 0x83710223 = 0x835F4C3E  # ConsoleOpen

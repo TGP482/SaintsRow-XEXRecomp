@@ -20,6 +20,7 @@
 #include "common/menu.h"
 #include "common/pad_look.h"
 #include "common/settings.h"
+#include "common/weapon_keys.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -284,6 +285,7 @@ PPC_FUNC(GUEST(PlayerControls_Update)) {
     uint32_t player = kernel::R32(SYM_Player);
     bool vehicle = player && (kernel::R32(player + kControlFlags) & kVehicleControls);
     g_in_vehicle.store(vehicle, std::memory_order_relaxed);
+    sr::UpdateWeaponKeys(ctx, StickShown());
 }
 
 namespace {

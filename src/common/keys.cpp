@@ -81,6 +81,8 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"vehicle_next_station", "NEXT STATION", VK_OEM_PERIOD, 0, Target::Button, input::kDpadRight},
     {"vehicle_map", "MAP", 'M', 0, Target::Button, input::kBack},
     {"vehicle_pause", "PAUSE", VK_ESCAPE, 0, Target::Button, input::kStart},
+    {"next_weapon", "NEXT WEAPON", kWheelDown, 0, Target::Host, 0},
+    {"previous_weapon", "PREVIOUS WEAPON", kWheelUp, 0, Target::Host, 0},
     {"toggle_hud", "TOGGLE HUD", 0, 0, Target::Host, 0},
     {"noclip", "NOCLIP KEY", VK_F1, 0, Target::Host, 0},
     {"debug_console", "DEBUG CONSOLE", 0, 0, Target::Host, 0},
@@ -189,6 +191,7 @@ std::atomic<uint8_t> g_wheel_held{0};  // the wheel key a notch holds down now
 std::atomic<bool> g_kbm{false};
 std::atomic<bool> g_hud_hidden{false};
 std::atomic<bool> g_console_toggle{false};
+std::atomic<int> g_weapon_steps{0};
 
 constexpr uint8_t kPadTrigger = 0x20;  // a trigger past this, or a stick past kPadStick, is the controller in use
 constexpr int kPadStick = 16000;
@@ -295,6 +298,18 @@ void UpdateConsole() {
 
 bool ConsoleOpen() { return kernel::R8(SYM_ConsoleOpen) != 0; }
 
+// guest thread: each press of NEXT WEAPON or PREVIOUS WEAPON in play
+void UpdateWeaponSteps(bool play) {
+    static bool was_next = false;
+    static bool was_previous = false;
+    bool next = play && Held(kNextWeapon, true);
+    bool previous = play && Held(kPreviousWeapon, true);
+    if (next && !was_next) g_weapon_steps++;
+    if (previous && !was_previous) g_weapon_steps--;
+    was_next = next;
+    was_previous = previous;
+}
+
 // guest thread: each wheel notch taps its wheel key
 void UpdateWheel() {
     static int queued = 0;
@@ -397,6 +412,7 @@ void PressKeys(input::Pad& pad) {
     }
     bool play = InPlay();
     UpdateStale(play);
+    UpdateWeaponSteps(play);
     int x = 0;
     int y = 0;
     bool walk = false;
@@ -486,6 +502,8 @@ bool TakeContinue() {
 bool HudHidden() { return g_hud_hidden; }
 
 bool TakeConsoleToggle() { return g_console_toggle.exchange(false); }
+
+int TakeWeaponSteps() { return g_weapon_steps.exchange(0); }
 
 void NoteKbm() { g_kbm = true; }
 

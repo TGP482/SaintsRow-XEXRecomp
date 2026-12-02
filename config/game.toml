@@ -171,6 +171,11 @@ AimAssist_Apply                      = 0x824878D0  # slows the look (Camera +0x1
 Radial_Update                        = 0x8229DFB0  # the weapon radial's frame (screen vtable 0x8205FC48): picks its slot by Input_ActionAxis
 Combo_Input                          = 0x821E7828  # each frame a combo minigame (the safe's dial, tagging) waits on its element's input
 Input_Stick                          = 0x8216EAE8  # (stick, x out, y out) its axes, 0 the left; combo circles read 0 (8216FD30)
+# NEXT WEAPON and PREVIOUS WEAPON (src/common/weapon_keys.cpp)
+Radial_Fill                          = 0x8229CD70  # fills RadialSlots from Player's inventory, RadialSlotLocked by RadialVehicle
+Radial_Close                         = 0x8229DD58  # the radial's close (vtable 0x8205FC48): equips RadialFood, else RadialSlot's item
+Human_Driving                        = 0x82448590  # (human) the radial's open (8229DA78) lists vehicle weapons when this
+Human_Passenger                      = 0x82448010  # (human) or this holds
 # ambient occlusion (src/game/ambient_occlusion.cpp)
 RenderState                          = 0x826306A8  # the calling render thread's or render job's view state
 # keyframed movers (src/game/movers.cpp)
@@ -303,6 +308,12 @@ AimAssistSteer = 0x827ACBD6  # u8, the Aim_assist_steer console toggle, set by d
 CustomizeDistance = 0x827D9390  # float, the customize view's distance, half to one and a half times the item's
 CustomizeTurnLocked = 0x827B05AA  # u8, set while a customize view's player may not turn (822882C0)
 Player = 0x8309ABEC  # the local player, 0 outside a game
+RadialSlot = 0x8370DE98  # s32, the radial's picked sector, 0 to 7 (8229DFB0)
+RadialFood = 0x82FFE654  # u32, the radial's picked food item, 0 for a weapon, -1 for none
+RadialSlots = 0x82FFE658  # u32 per sector, its inventory item, -1 bare fists, 0 empty
+RadialSlotLocked = 0x827B0258  # u8 per sector, 0x14 apart, set when its weapon can't be used from a vehicle
+RadialPauses = 0x8370DED5  # u8, the radial pauses the game while open
+RadialVehicle = 0x8370DE6B  # u8, the radial lists vehicle weapons
 PauseDepth = 0x8370DAE4  # s32, Game_Pause 8220C778 raises it, as the pause menu opens; the world stands still above 0
 MissionCount = 0x82B31084  # u32, the missions sr_city_init added (82211080), up to 100
 Missions = 0x82B313A8  # mission records, 0x64 apart: +0 name hash, +4 name, +0x24 display name, +0x2C kind
@@ -357,6 +368,7 @@ SunMapTexture = 0x829D4F28  # pointer to the sun map's texture (829D4EF4)
 [layout]
 # game structures a release lays out differently, read as XDK_<name>
 Human_Cash = 0x910       # cash in cents, which cash_add (824C8B00) keeps within 2,000,000,000
+Human_HeldItem = 0xDDC   # the inventory item in hand, 0 for bare fists (8229DA78)
 WeaponType_Bytes = 0x208  # WeaponTypes entry size (825BEC40)
 Human_Notoriety = 0xF1C  # notoriety per team, 0x18 apart: +0 level (821D2F50)
 

@@ -250,6 +250,9 @@ struct Variant {
     ShaderInfo info;
     std::vector<uint8_t> dxbc;
     std::atomic<bool> building{false};  // compiling on a build thread; dxbc is read once it is done
+    // the shader object a build thread made on device made_on, taken by the render thread's first draw
+    ComPtr<ID3D11DeviceChild> made;
+    ID3D11Device* made_on = nullptr;
 };
 
 // the variants this renderer built for a shader
@@ -259,9 +262,17 @@ struct DxbcShader final : ShaderHost {
 
 DxbcShader& Host(const Shader* s) { return static_cast<DxbcShader&>(*s->host[size_t(ShaderTarget::Dxbc)]); }
 
-// on a build thread when async
-void BuildVariant(Variant& v, const std::string& hlsl, const wchar_t* profile) {
+// on a build thread when async, the shader object too, as the driver's own compile of it would stall a draw
+void BuildVariant(Variant& v, const std::string& hlsl, const wchar_t* profile, ComPtr<ID3D11Device> dev) {
     if (!CompileHlsl(hlsl, profile, v.dxbc, ShaderTarget::Dxbc)) v.dxbc.clear();
+    if (dev && !v.dxbc.empty()) {
+        ComPtr<ID3D11VertexShader> vs;
+        ComPtr<ID3D11PixelShader> ps;
+        bool vertex = profile[0] == L'v';
+        if (vertex && SUCCEEDED(dev->CreateVertexShader(v.dxbc.data(), v.dxbc.size(), nullptr, &vs))) v.made = vs;
+        if (!vertex && SUCCEEDED(dev->CreatePixelShader(v.dxbc.data(), v.dxbc.size(), nullptr, &ps))) v.made = ps;
+        v.made_on = dev.Get();
+    }
     v.building.store(false, std::memory_order_release);
 }
 
@@ -502,8 +513,8 @@ private:
     Variant* EnsureVariant(Shader* s, const ShaderOptions& opt);
     bool Async() const { return app::Get().async_shaders && !cap_; }
     Variant* FindVariant(Shader* s, const ShaderOptions& opt);
-    ID3D11VertexShader* VertexShader(const Variant& v);
-    ID3D11PixelShader* PixelShader(const Variant& v);
+    ID3D11VertexShader* VertexShader(Variant& v);
+    ID3D11PixelShader* PixelShader(Variant& v);
     ID3D11BlendState* BlendState(const StateKey& k);
     ID3D11DepthStencilState* DepthState(const StateKey& k);
     ID3D11RasterizerState* RasterState(const StateKey& k);
@@ -1248,25 +1259,34 @@ Variant* D3D11Backend::FindVariant(Shader* s, const ShaderOptions& opt) {
     if (Async()) {
         v->building = true;
         // a draw shows without motion while its motion variants build, so those wait behind the rest
-        auto build = [variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); };
+        auto build = [variant = v.get(), hlsl = std::move(hlsl), profile, dev = dev_] {
+            BuildVariant(*variant, hlsl, profile, dev);
+        };
         Post(std::move(build), !opt.motion);
     } else {
-        BuildVariant(*v, hlsl, profile);
+        BuildVariant(*v, hlsl, profile, nullptr);
     }
     return v.get();
 }
 
-ID3D11VertexShader* D3D11Backend::VertexShader(const Variant& v) {
+// the build thread's object when it made one on this device, else made here; either way the variant lets go of it
+ID3D11VertexShader* D3D11Backend::VertexShader(Variant& v) {
     auto [it, added] = vertex_shaders_.try_emplace(&v);
-    if (added && FAILED(dev_->CreateVertexShader(v.dxbc.data(), v.dxbc.size(), nullptr, &it->second))) {
+    if (!added) return it->second.Get();
+    bool built = v.made && v.made_on == dev_.Get() && SUCCEEDED(v.made.As(&it->second));
+    v.made.Reset();
+    if (!built && FAILED(dev_->CreateVertexShader(v.dxbc.data(), v.dxbc.size(), nullptr, &it->second))) {
         LOGE("D3D11: vertex shader failed");
     }
     return it->second.Get();
 }
 
-ID3D11PixelShader* D3D11Backend::PixelShader(const Variant& v) {
+ID3D11PixelShader* D3D11Backend::PixelShader(Variant& v) {
     auto [it, added] = pixel_shaders_.try_emplace(&v);
-    if (added && FAILED(dev_->CreatePixelShader(v.dxbc.data(), v.dxbc.size(), nullptr, &it->second))) {
+    if (!added) return it->second.Get();
+    bool built = v.made && v.made_on == dev_.Get() && SUCCEEDED(v.made.As(&it->second));
+    v.made.Reset();
+    if (!built && FAILED(dev_->CreatePixelShader(v.dxbc.data(), v.dxbc.size(), nullptr, &it->second))) {
         LOGE("D3D11: pixel shader failed");
     }
     return it->second.Get();

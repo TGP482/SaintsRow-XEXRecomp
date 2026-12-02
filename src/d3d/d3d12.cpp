@@ -2211,7 +2211,8 @@ ComPtr<ID3D12PipelineState> D3D12Backend::MakePipeline(const BuiltPipeline& b) c
     return pso;
 }
 
-// made and written to the cache on a build thread, its draws skipped until then
+// made and written to the cache on a build thread, its draws skipped until then; ahead of the queued shaders, as
+// its own are built and it is all its draws still wait for
 void D3D12Backend::BuildPipeline(BuiltPipeline b) {
     g_perf.pipelines++;
     Post([this, b]() mutable {
@@ -2223,7 +2224,7 @@ void D3D12Backend::BuildPipeline(BuiltPipeline b) {
         std::lock_guard built(built_lock_);
         built_.push_back(std::move(b));
         built_ready_.store(true, std::memory_order_release);
-    });
+    }, true);
 }
 
 // what the build threads made and wrote to the cache, kept on the render thread

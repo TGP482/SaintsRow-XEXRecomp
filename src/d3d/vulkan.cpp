@@ -2918,7 +2918,8 @@ constexpr VkDynamicState kDrawDynamic[] = {
     VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
 };
 
-// one the pipeline cache holds is made at once; any other on a build thread when async, its draws skipped until then
+// one the pipeline cache holds is made at once; any other on a build thread when async, ahead of the queued shaders as
+// its draws wait on it alone
 VkPipeline VulkanBackend::MakePipeline(const PipelineKey& k, uint64_t key) {
     VkShaderModule vs = Module(*const_cast<Variant*>(k.vs));
     VkShaderModule ps = k.ps ? Module(*const_cast<Variant*>(k.ps)) : VK_NULL_HANDLE;
@@ -2939,7 +2940,7 @@ VkPipeline VulkanBackend::MakePipeline(const PipelineKey& k, uint64_t key) {
         std::lock_guard built(built_lock_);
         built_.emplace_back(key, made);
         built_ready_.store(true, std::memory_order_release);
-    });
+    }, true);
     return VK_NULL_HANDLE;
 }
 

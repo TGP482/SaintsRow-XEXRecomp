@@ -83,6 +83,14 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"vehicle_pause", "PAUSE", VK_ESCAPE, 0, Target::Button, input::kStart},
     {"next_weapon", "NEXT WEAPON", kWheelDown, 0, Target::Host, 0},
     {"previous_weapon", "PREVIOUS WEAPON", kWheelUp, 0, Target::Host, 0},
+    {"weapon_slot_1", "WEAPON SLOT 1", '1', 0, Target::Host, 0},
+    {"weapon_slot_2", "WEAPON SLOT 2", '2', 0, Target::Host, 0},
+    {"weapon_slot_3", "WEAPON SLOT 3", '3', 0, Target::Host, 0},
+    {"weapon_slot_4", "WEAPON SLOT 4", '4', 0, Target::Host, 0},
+    {"weapon_slot_5", "WEAPON SLOT 5", '5', 0, Target::Host, 0},
+    {"weapon_slot_6", "WEAPON SLOT 6", '6', 0, Target::Host, 0},
+    {"weapon_slot_7", "WEAPON SLOT 7", '7', 0, Target::Host, 0},
+    {"weapon_slot_8", "WEAPON SLOT 8", '8', 0, Target::Host, 0},
     {"toggle_hud", "TOGGLE HUD", 0, 0, Target::Host, 0},
     {"noclip", "NOCLIP KEY", VK_F1, 0, Target::Host, 0},
     {"debug_console", "DEBUG CONSOLE", 0, 0, Target::Host, 0},
@@ -192,6 +200,7 @@ std::atomic<bool> g_kbm{false};
 std::atomic<bool> g_hud_hidden{false};
 std::atomic<bool> g_console_toggle{false};
 std::atomic<int> g_weapon_steps{0};
+std::atomic<int> g_weapon_pick{-1};
 
 constexpr uint8_t kPadTrigger = 0x20;  // a trigger past this, or a stick past kPadStick, is the controller in use
 constexpr int kPadStick = 16000;
@@ -310,6 +319,16 @@ void UpdateWeaponSteps(bool play) {
     was_previous = previous;
 }
 
+// guest thread: each press of a WEAPON SLOT in play
+void UpdateWeaponPick(bool play) {
+    static std::bitset<8> was_held;
+    for (int i = 0; i < 8; i++) {
+        bool held = play && Held(kWeaponSlot1 + i, true);
+        if (held && !was_held[i]) g_weapon_pick = i;
+        was_held[i] = held;
+    }
+}
+
 // guest thread: each wheel notch taps its wheel key
 void UpdateWheel() {
     static int queued = 0;
@@ -413,6 +432,7 @@ void PressKeys(input::Pad& pad) {
     bool play = InPlay();
     UpdateStale(play);
     UpdateWeaponSteps(play);
+    UpdateWeaponPick(play);
     int x = 0;
     int y = 0;
     bool walk = false;
@@ -504,6 +524,8 @@ bool HudHidden() { return g_hud_hidden; }
 bool TakeConsoleToggle() { return g_console_toggle.exchange(false); }
 
 int TakeWeaponSteps() { return g_weapon_steps.exchange(0); }
+
+int TakeWeaponPick() { return g_weapon_pick.exchange(-1); }
 
 void NoteKbm() { g_kbm = true; }
 

@@ -112,6 +112,8 @@ Input_Confirm                        = 0x8216FCA0  # A or Enter pressed
 Input_JustPressed                    = 0x8216EC60  # (action) went down this frame; help boxes wait on START (82223610)
 # TOGGLE HUD (src/common/hud.cpp)
 Hud_Draw                             = 0x822E1508  # each frame from Frame_DrawOverlays, every element while HudShown
+# ITEM GLOW (src/common/item_glow.cpp)
+Items_Render                         = 0x8240A0C8  # each frame the world's items (dropped cash, weapons), glowing by type while ItemGlows
 # the HUD at every aspect (src/common/hud_layout.cpp)
 Xtbl_ReadInt                         = 0x825C0090  # (s32 out, node, tag) a table node's child as an int, 1 when found; node +0 its name
 Draw2D_Begin                         = 0x82641418  # (count, source) the next 2D batch's 0x1C byte vertices to fill, 0 when full
@@ -236,6 +238,7 @@ Screen = 0x82839930  # the screen info Screen_Size gives off the render thread, 
 Draw2DState = 0x82839AA0  # what every 2D draw passes
 ScreenCopies = 0x840B5040  # six copies of it 0xC0 apart, which 8263DCF0 selects for render targets
 HudShown = 0x827AEDF2  # u8, the show_hud console toggle the game sets for films and menus
+ItemGlows = 0x827AD06F  # u8, the Item_glows console toggle, set by default; only Items_Render reads it
 MenuList = 0x8370DDC4
 MenuState = 0x8370DDB0  # u32, the front end's menu state: 0x15 OPTIONS, 0x16 CONTROLS
 MenuRebuild = 0x8370DDCC  # u32, set when a menu state's list is new

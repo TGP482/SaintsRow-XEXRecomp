@@ -141,6 +141,7 @@ enum RowId {
     kAniso,
     kShadowFilter,
     kDrawDistance,
+    kItemGlow,
     kSkipIntros,
     kPauseOnFocusLoss,
     kLanguage,
@@ -193,6 +194,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Value, kShadowFilter, "SHADOW FILTERING"},
     {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
+    {Kind::Value, kItemGlow, "ITEM GLOW"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
@@ -590,6 +592,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             std::snprintf(text, sizeof(text), v == 1 ? "GAME DEFAULT" : "%ux", v);
             break;
         }
+        case kItemGlow:
+            Flip(Get().item_glow, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().item_glow));
+            break;
         case kAntiAliasing:
             StepAntiAliasing(s, step, text);
             break;
@@ -755,6 +761,7 @@ void RestoreDefaults(int page) {
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
     Get().shadow_filter = Settings{}.shadow_filter;
     Get().draw_distance = Settings{}.draw_distance;
+    Get().item_glow = Settings{}.item_glow;
     s.fps_cap = def.fps_cap;
     Get().fps_counter = Settings{}.fps_counter;
     s.msaa = def.msaa;

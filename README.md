@@ -37,6 +37,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 - **Draw Distance** - Increases how far objects and shadows are drawn and how far objects keep their full detail up to 8x.
+- **Item Glow** - Enables or disables the glow on dropped cash and weapons.
 
 ### General
 - **Skip Intros** - Skips the intro movies.

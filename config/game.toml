@@ -143,7 +143,7 @@ Screen_Size                          = 0x8263D818  # the 2D target's {width, hei
 Screen_SafeX                         = 0x8263DEB8  # the side margin in pixels
 Screen_SafeY                         = 0x8263DFB0  # the top and bottom margin in pixels
 # the mouse in the game's menus (src/common/menu_mouse.cpp), with Text_Draw, Input_Held and Input_Confirm
-MenuItemText_return                  = 0x8228A728  # 82289F50 drew a list item's label
+Menu_DrawList                        = 0x82289F50  # (list, f1 centre x, f2 centre y, f3 width, f4 height, f5 alpha) its rows
 Menu_Highlight                       = 0x8228B6E0  # (old item, new item) fades the highlight from one to the other
 Text_DrawCentred                     = 0x8228E2C0  # (text, font) f1 centre x, f2 centre y, f3 scale
 TabLabel_return                      = 0x82290B3C  # Menu_DrawTabs drew a tab's first label layer, every tab reaches it
@@ -372,6 +372,7 @@ SunMapTexture = 0x829D4F28  # pointer to the sun map's texture (829D4EF4)
 Human_Cash = 0x910       # cash in cents, which cash_add (824C8B00) keeps within 2,000,000,000
 Human_HeldItem = 0xDDC   # the inventory item in hand, 0 for bare fists (8229DA78)
 WeaponType_Bytes = 0x208  # WeaponTypes entry size (825BEC40)
+MenuList_BarInset = 0x198  # float, and another 0x18 on: what the highlight bar leaves off the width, in scaled units
 Human_Notoriety = 0xF1C  # notoriety per team, 0x18 apart: +0 level (821D2F50)
 
 [[hook]]  # the render loop (82188FB8) once it reset the game's recorders
@@ -447,6 +448,11 @@ call = "PauseOptionsPick"
 [[hook]]  # 822B7D68 after its switch
 at = 0x822B7E94
 call = "PauseOptionsPicked"
+
+[[hook]]  # Menu_DrawList's row loop, a row on screen: r31 its item, r19 its index, f27 its top, f0 and f13 the scales
+at = 0x8228A18C
+call = "MenuRow"
+regs = ["r29", "r31", "r19", "f27", "f0", "f13"]
 
 [[hook]]  # Movie_Draw (82107768) before DrawVerticesUP, r6 the quad (src/common/aspect.cpp)
 at = 0x82107A14
@@ -537,7 +543,6 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 # returns and hooks whose neighbours the update rewrote
 [update.addresses]
 0x82282798 = 0x822933DC  # IntroFirstMovie_return, after Movie_Play
-0x8228A728 = 0x8229B2AC  # MenuItemText_return, after the label's Text_Draw
 0x82191400 = 0x821A19C0  # MotionPassStart, the fog end's load
 0x821891D8 = 0x8219962C  # MotionHudBegin, the 2D queue's count load
 # data only reached from a base address: 829E1348 moved to 82A01DD0, 82FF5EC8 to 82ED8B68, 830866C8 to 82F6A5E0

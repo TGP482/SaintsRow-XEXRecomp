@@ -1,6 +1,6 @@
-// The mouse in the game's menus: the item a moving cursor is over becomes the selection, the last move onto it a press
-// of up or down on the keyboard's pad so every menu updates as it would for a controller; a left click presses A. A
-// click on a tab beside the current one pulls the trigger toward it.
+// The mouse in the game's menus: the row a moving cursor is over, its whole highlight bar, becomes the selection, the
+// last move onto it a press of up or down on the keyboard's pad so every menu updates as it would for a controller; a
+// left click presses A. A click on a tab beside the current one pulls the trigger toward it.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -30,14 +30,14 @@ using namespace kernel;
 
 namespace {
 
-// menu list: +0 first item, +0x3A u16 count, +0x3E u16 selected, +0x40 u8 enabled per item
-constexpr uint32_t kListFirst = 0x00;
+// menu list: +0x3A u16 count, +0x3E u16 selected, +0x40 u8 enabled per item, the highlight bar's two insets at
+// MenuList_BarInset and 0x18 on
 constexpr uint32_t kListCount = 0x3A;
 constexpr uint32_t kListSelected = 0x3E;
 constexpr uint32_t kListEnabled = 0x40;
-// menu item: +4 next, the items a ring; +8 its UTF-16 label
-constexpr uint32_t kItemNext = 0x04;
-constexpr uint32_t kItemText = 0x08;
+constexpr uint32_t kBarInsetSecond = 0x18;
+// menu item: +0x1C its row height in scaled units
+constexpr uint32_t kItemHeight = 0x1C;
 // Screen_Size: {s32 width, s32 height}
 constexpr uint32_t kScreenHeight = 4;
 
@@ -48,14 +48,17 @@ constexpr uint64_t kReleaseMs = 50;
 
 std::atomic<uint64_t> g_moved_ms{0};
 std::atomic<uint64_t> g_click_ms{0};
-std::atomic<uint32_t> g_hover{0};  // the label under the cursor
+// rows by their index plus one, 0 for none
+std::atomic<uint32_t> g_hover{0};  // the row under the cursor
 std::atomic<uint64_t> g_hover_ms{0};
-std::atomic<uint32_t> g_target{0};  // the label the selection steps to
+std::atomic<uint32_t> g_target{0};  // the row the selection steps to
 std::atomic<int> g_tab_hover{0};  // the tab under the cursor: -1 left of the current one, 1 right
 std::atomic<uint64_t> g_tab_hover_ms{0};
 uint32_t g_measure = 0;  // Text_Measure's {width, height}
-float g_hover_top = 0;  // draw thread: the hovered label's rows
-float g_hover_bottom = 0;
+// draw thread: the list Menu_DrawList draws, its centre and width
+uint32_t g_draw_list = 0;
+float g_draw_centre = 0;
+float g_draw_width = 0;
 // pad thread: the selection the last step left, the button held and when it went down or up
 int g_stepped_from = -1;
 uint16_t g_pressed = 0;
@@ -84,70 +87,47 @@ bool CursorOnScreen(int screen_w, int screen_h, float& x, float& y) {
     return true;
 }
 
-// the item's place on the list, -1 when it is not on it
-int IndexOf(uint32_t list, uint32_t text) {
-    uint32_t first = R32(list + kListFirst);
-    uint32_t item = first;
-    int count = R16(list + kListCount);
-    for (int i = 0; item && i < count; i++) {
-        if (R32(item + kItemText) == text) return i;
-        item = R32(item + kItemNext);
-    }
-    return -1;
-}
-
 // the character creator and shops run over the world unpaused and keep their own index beside the list's (8231C7B0),
 // so only presses may move theirs
 bool CanJump() { return !R32(SYM_Player) || int32_t(R32(SYM_PauseDepth)) > 0; }
 
 // the selection jumps to the target's neighbour, so the one press left makes the menu's own move onto it
-void JumpNextTo(PPCContext& ctx, uint32_t text) {
+void JumpNextTo(PPCContext& ctx, uint32_t list, int index) {
     if (!CanJump()) return;
-    uint32_t list = R32(SYM_MenuList);
-    int index = list ? IndexOf(list, text) : -1;
-    int selected = list ? R16(list + kListSelected) : -1;
-    if (index < 0 || selected >= R16(list + kListCount) || std::abs(index - selected) < 2) return;
+    int selected = R16(list + kListSelected);
+    if (index >= R16(list + kListCount) || selected >= R16(list + kListCount) || std::abs(index - selected) < 2) return;
     int next = index < selected ? index + 1 : index - 1;
     CallGuest(ctx, SYM_Menu_SetSelection, {uint32_t(next)});
     if (R16(list + kListSelected) == next) CallGuest(ctx, SYM_Menu_Highlight, {uint32_t(selected), uint32_t(next)});
 }
 
-// an item's label about to be drawn: (x, y, text, unused, font) and f1 its scale
-void NoteItem(PPCContext& ctx) {
+// a row of the menu's list on screen: its highlight bar spans the list's width less the bar's insets
+void NoteRow(PPCContext& ctx, uint32_t list, uint32_t item, int index) {
     // a list on screen is a menu, also where the screen polls no list actions
     sr::NoteMenuShown();
-    if (sr::InPlay() || sr::MenuOpen()) return;
-    if (!g_measure) g_measure = mem::AllocSystem(8);
-    if (!g_measure) return;
-    float x = float(int32_t(ctx.r[3]));
-    float y = float(int32_t(ctx.r[4]));
-    uint32_t text = uint32_t(ctx.r[5]);
-    uint32_t font = uint32_t(ctx.r[7]);
-    double scale = ctx.f[1];
-    CallGuest(ctx, SYM_Text_Measure, {g_measure, g_measure + 4, text, 0xFFFFFFFFu, font});
+    if (sr::InPlay() || sr::MenuOpen() || list != g_draw_list || list != R32(SYM_MenuList)) return;
+    float scale = float(std::max(ctx.f[0], ctx.f[13]));
+    float top = float(ctx.f[27]);
+    float bottom = top + GF(item + kItemHeight) * scale;
+    float insets = GF(list + XDK_MenuList_BarInset) + GF(list + XDK_MenuList_BarInset + kBarInsetSecond);
+    float left = g_draw_centre - g_draw_width / 2;
+    float right = left + g_draw_width - insets * scale;
     uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
-    float right = x + float(int32_t(R32(g_measure)) * scale);
-    float bottom = y + float(int32_t(R32(g_measure + 4)) * scale);
     float cx = 0;
     float cy = 0;
     bool on = CursorOnScreen(int32_t(R32(screen)), int32_t(R32(screen + kScreenHeight)), cx, cy);
-    bool inside = on && cx >= x && cx < right && cy >= y && cy < bottom;
-    // where labels overlap, the item already under the cursor keeps it
-    uint32_t hover = g_hover.load();
-    bool kept = hover && hover != text && Recent(g_hover_ms) && cy >= g_hover_top && cy < g_hover_bottom;
-    if (inside && !kept) {
-        g_hover = text;
+    bool inside = on && cx >= left && cx < right && cy >= top && cy < bottom;
+    uint32_t row = uint32_t(index) + 1;
+    if (inside) {
+        g_hover = row;
         g_hover_ms = NowMs();
-        g_hover_top = y;
-        g_hover_bottom = bottom;
         if (Recent(g_moved_ms)) {
-            g_target = text;
-            JumpNextTo(ctx, text);
+            g_target = row;
+            JumpNextTo(ctx, list, index);
         }
-    } else if (!inside && hover == text) {
+    } else if (g_hover.load() == row) {
         g_hover = 0;
     }
-    ctx.f[1] = scale;
 }
 
 // a tab's label about to be drawn: (text, font), f1 and f2 its centre, f3 its scale; the current tab sits at the
@@ -215,7 +195,7 @@ uint16_t MouseButton() {
     uint32_t hover = g_hover.load();
     if (click && (NowMs() - click > kClickMs || !hover)) {
         g_click_ms = 0;
-    } else if (click && IndexOf(list, hover) == selected) {
+    } else if (click && int(hover) - 1 == selected) {
         g_click_ms = 0;
         DropTarget();
         return input::kA;
@@ -224,8 +204,9 @@ uint16_t MouseButton() {
     }
     uint32_t target = g_target.load();
     if (!target) return 0;
-    int index = IndexOf(list, target);
-    bool reachable = index >= 0 && selected < R16(list + kListCount) && R8(list + kListEnabled + index);
+    int index = int(target) - 1;
+    int count = R16(list + kListCount);
+    bool reachable = index < count && selected < count && R8(list + kListEnabled + index);
     if (!reachable || index == selected || selected == g_stepped_from) {
         DropTarget();
         return 0;
@@ -269,11 +250,28 @@ void sr::MenuMousePad(input::Pad& pad) {
     pad.buttons |= g_pressed;
 }
 
+// Menu_DrawList's row loop, a row on screen: r29 the list, r31 the row's item, r19 its index, f27 its top, f0 and f13
+// the menus' two scales, the larger in use
+void MenuRow(PPCContext& ctx, uint8_t*) {
+    double scales[2] = {ctx.f[0], ctx.f[13]};
+    NoteRow(ctx, uint32_t(ctx.r[29]), uint32_t(ctx.r[31]), int(uint16_t(ctx.r[19])));
+    // the loop reads them again after the hook
+    ctx.f[0] = scales[0];
+    ctx.f[13] = scales[1];
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(Menu_DrawList));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawCentred));
 
+PPC_FUNC(GUEST(Menu_DrawList)) {
+    g_draw_list = uint32_t(ctx.r[3]);
+    g_draw_centre = float(ctx.f[1]);
+    g_draw_width = float(ctx.f[3]);
+    GUEST_ORIG(Menu_DrawList)(ctx, base);
+}
+
 PPC_FUNC(GUEST(Text_Draw)) {
-    if (uint32_t(ctx.lr) == SYM_MenuItemText_return) NoteItem(ctx);
     if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
     GUEST_ORIG(Text_Draw)(ctx, base);
 }

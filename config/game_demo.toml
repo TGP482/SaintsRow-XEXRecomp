@@ -116,9 +116,9 @@ MainMenuSelection_return             = 0x8225DCEC
 MainMenu_Draw                        = 0x8225E4E8
 Map_Input                            = 0  # no map zoom read through Input_ActionAxis in the demo
 Matrix_Turn                          = 0x825CBAC8
-MenuItemText_return                  = 0x822627EC
 Menu_AddItem                         = 0x82263AF0
 Menu_Down                            = 0x82264D80
+Menu_DrawList                        = 0x82261FF0
 Menu_DrawTabs                        = 0x82268110
 Menu_Highlight                       = 0x82263758
 Menu_Init                            = 0x82263A10
@@ -342,6 +342,12 @@ Human_Cash = 0x8A4
 Human_HeldItem = 0xD20
 Human_Notoriety = 0xE60  # (821BA128)
 WeaponType_Bytes = 0x200  # (82549660)
+MenuList_BarInset = 0x158
+
+[[hook]]  # Menu_DrawList's row loop, a row on screen (src/common/menu_mouse.cpp)
+at = 0x8226222C
+call = "MenuRow"
+regs = ["r29", "r31", "r19", "f27", "f0", "f13"]
 
 [[hook]]  # the base pass (8217E840) with its fog range set
 at = 0x8217EA98

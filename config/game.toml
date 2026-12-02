@@ -9,6 +9,7 @@ out = "generated/game"
 partitions = 64
 code_sections = [".text", "BINK"]  # every executable section
 library = "SaintsRow.dll"  # <exe>.dll, which the executable delay loads
+releases = ["game_demo.toml"]  # the demo, run by the same executable from its own config
 
 # extra entry points: XDK library functions the host does not replace, by library
 [functions]

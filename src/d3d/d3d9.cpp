@@ -40,63 +40,64 @@ constexpr uint32_t kTitleWidth = 1280;
 constexpr uint32_t kTitleHeight = 720;
 
 // device fields
-constexpr uint32_t kDevFetch = XDK_Device_FetchConstants;
-constexpr uint32_t kDevConsts = XDK_Device_VsConstants;  // vertex 256 float4, then pixel 256
-constexpr uint32_t kDevBools = XDK_Device_BoolConstants;
-constexpr uint32_t kDevLoops = XDK_Device_LoopConstants;
-constexpr uint32_t kDevWriteback = XDK_Device_Writeback;  // CPU pointer: [0] the last fence passed
-constexpr uint32_t kDevFence = XDK_Device_Fence;          // the next fence, two apart
-constexpr uint32_t kDevGpuFlags = XDK_Device_GpuFlags;
-constexpr uint32_t kDevDecl = XDK_Device_VertexDeclaration;
-constexpr uint32_t kDevIndices = XDK_Device_IndexBuffer;
-constexpr uint32_t kDevTargets = XDK_Device_RenderTargets;  // 4 surfaces
-constexpr uint32_t kDevDepth = XDK_Device_DepthStencil;
-constexpr uint32_t kDevStrides = XDK_Device_StreamStrides;  // a byte per stream, in dwords
+XDK_VALUE kDevFetch = XDK_Device_FetchConstants;
+XDK_VALUE kDevConsts = XDK_Device_VsConstants;  // vertex 256 float4, then pixel 256
+XDK_VALUE kDevBools = XDK_Device_BoolConstants;
+XDK_VALUE kDevLoops = XDK_Device_LoopConstants;
+XDK_VALUE kDevWriteback = XDK_Device_Writeback;  // CPU pointer: [0] the last fence passed
+XDK_VALUE kDevFence = XDK_Device_Fence;          // the next fence, two apart
+XDK_VALUE kDevGpuFlags = XDK_Device_GpuFlags;
+XDK_VALUE kDevDecl = XDK_Device_VertexDeclaration;
+XDK_VALUE kDevIndices = XDK_Device_IndexBuffer;
+XDK_VALUE kDevTargets = XDK_Device_RenderTargets;  // 4 surfaces
+XDK_VALUE kDevDepth = XDK_Device_DepthStencil;
+XDK_VALUE kDevStrides = XDK_Device_StreamStrides;  // a byte per stream, in dwords
 // builds whose SetStreamSource leaves the fetch constants to the flush host draws skip: its table, 8 bytes per
 // stream {offset, vertex buffer}, and the buffer's CPU address and size (fetch type and endian in the low bits)
-constexpr uint32_t kDevStreams = XDK_Device_Streams;
-constexpr uint32_t kVbAddress = XDK_VertexBuffer_Address;
-constexpr uint32_t kVbSize = XDK_VertexBuffer_Size;
-constexpr uint32_t kDevPixelShader = XDK_Device_PixelShader;
-constexpr uint32_t kDevClipPlanes = XDK_Device_ClipPlanes;  // SetClipPlane's copies, 16 bytes each
-constexpr uint32_t kDevVertexShader = XDK_Device_VertexShader;
+XDK_VALUE kDevStreams = XDK_Device_Streams;
+XDK_VALUE kVbAddress = XDK_VertexBuffer_Address;
+XDK_VALUE kVbSize = XDK_VertexBuffer_Size;
+XDK_VALUE kDevPixelShader = XDK_Device_PixelShader;
+XDK_VALUE kDevClipPlanes = XDK_Device_ClipPlanes;  // SetClipPlane's copies, 16 bytes each
+XDK_VALUE kDevVertexShader = XDK_Device_VertexShader;
 // shader objects: the block listing their float literals, and the CPU address the list's data offsets count from
-constexpr uint32_t kPsLiterals = XDK_PixelShader_Literals;
-constexpr uint32_t kPsLiteralBase = XDK_PixelShader_LiteralBase;
-constexpr uint32_t kVsLiterals = XDK_VertexShader_Literals;
-constexpr uint32_t kVsLiteralBase = XDK_VertexShader_LiteralBase;
-constexpr bool kLiterals = kPsLiterals != xdk::kUnknown && kPsLiteralBase != xdk::kUnknown &&
-                           kVsLiterals != xdk::kUnknown && kVsLiteralBase != xdk::kUnknown;
+XDK_VALUE kPsLiterals = XDK_PixelShader_Literals;
+XDK_VALUE kPsLiteralBase = XDK_PixelShader_LiteralBase;
+XDK_VALUE kVsLiterals = XDK_VertexShader_Literals;
+XDK_VALUE kVsLiteralBase = XDK_VertexShader_LiteralBase;
+bool HasLiterals() {
+    return kPsLiterals != xdk::kUnknown && kPsLiteralBase != xdk::kUnknown &&
+           kVsLiterals != xdk::kUnknown && kVsLiteralBase != xdk::kUnknown;
+}
 // shader objects: their copy of the container and their microcode, where known read from the object a draw binds
-constexpr uint32_t kPsContainer = XDK_PixelShader_Container;
-constexpr uint32_t kPsCode = XDK_PixelShader_Code;
-constexpr uint32_t kVsContainer = XDK_VertexShader_Container;
-constexpr uint32_t kVsCode = XDK_VertexShader_Code;
-constexpr bool kShaderObjects = kPsContainer != xdk::kUnknown && kPsCode != xdk::kUnknown &&
-                                kVsContainer != xdk::kUnknown && kVsCode != xdk::kUnknown;
-// the register shadow, a bank per 0x80 registers from 0x2000
-constexpr uint32_t kDevBanks[] = {XDK_Device_Reg2000, XDK_Device_Reg2080, XDK_Device_Reg2100, XDK_Device_Reg2180,
-                                  XDK_Device_Reg2200, XDK_Device_Reg2280, XDK_Device_Reg2300, XDK_Device_Reg2380};
+XDK_VALUE kPsContainer = XDK_PixelShader_Container;
+XDK_VALUE kPsCode = XDK_PixelShader_Code;
+XDK_VALUE kVsContainer = XDK_VertexShader_Container;
+XDK_VALUE kVsCode = XDK_VertexShader_Code;
+bool HasShaderObjects() {
+    return kPsContainer != xdk::kUnknown && kPsCode != xdk::kUnknown &&
+           kVsContainer != xdk::kUnknown && kVsCode != xdk::kUnknown;
+}
 constexpr uint32_t kLastBankRegs = 8;
 // the command ring: write pointer, segment end, limit, base, end, segment size, segment start
-constexpr uint32_t kDevRingWrite = XDK_Device_RingWrite;
-constexpr uint32_t kDevRingSegmentEnd = XDK_Device_RingSegmentEnd;
-constexpr uint32_t kDevRingLimit = XDK_Device_RingLimit;
-constexpr uint32_t kDevRingBase = XDK_Device_RingBase;
-constexpr uint32_t kDevRingEnd = XDK_Device_RingEnd;
-constexpr uint32_t kDevRingSegment = XDK_Device_RingSegment;
-constexpr uint32_t kDevRingSegmentStart = XDK_Device_RingSegmentStart;
+XDK_VALUE kDevRingWrite = XDK_Device_RingWrite;
+XDK_VALUE kDevRingSegmentEnd = XDK_Device_RingSegmentEnd;
+XDK_VALUE kDevRingLimit = XDK_Device_RingLimit;
+XDK_VALUE kDevRingBase = XDK_Device_RingBase;
+XDK_VALUE kDevRingEnd = XDK_Device_RingEnd;
+XDK_VALUE kDevRingSegment = XDK_Device_RingSegment;
+XDK_VALUE kDevRingSegmentStart = XDK_Device_RingSegmentStart;
 constexpr uint32_t kRingReserve = 0xA0;  // bytes the library keeps free at a segment's end
-constexpr uint8_t kGpuFlagCpuFences = uint8_t(XDK_Device_GpuFlagCpuFences);  // the library writes its own fences
+XDK_VALUE kGpuFlagCpuFences = XDK_Device_GpuFlagCpuFences;  // the library writes its own fences
 // predicated tiling, as the library's other code reads it
-constexpr uint32_t kDevTilingFlags = XDK_Device_TilingFlags;
-constexpr uint8_t kTilingOn = uint8_t(XDK_Device_TilingOn);
-constexpr uint32_t kDevTileCount = XDK_Device_TileCount;
-constexpr uint32_t kDevTileRects = XDK_Device_TileRects;
-constexpr uint32_t kDevTileRectsAligned = XDK_Device_TileRectsAligned;
-constexpr uint32_t kTileAlignedStride = XDK_Device_TileRectsAlignedStride;  // 16 the whole rect, 8 its top left
-constexpr uint32_t kDevTilingTargets = XDK_Device_TilingTargets;
-constexpr uint32_t kDevTilingExtent = XDK_Device_TilingExtent;
+XDK_VALUE kDevTilingFlags = XDK_Device_TilingFlags;
+XDK_VALUE kTilingOn = XDK_Device_TilingOn;
+XDK_VALUE kDevTileCount = XDK_Device_TileCount;
+XDK_VALUE kDevTileRects = XDK_Device_TileRects;
+XDK_VALUE kDevTileRectsAligned = XDK_Device_TileRectsAligned;
+XDK_VALUE kTileAlignedStride = XDK_Device_TileRectsAlignedStride;  // 16 the whole rect, 8 its top left
+XDK_VALUE kDevTilingTargets = XDK_Device_TilingTargets;
+XDK_VALUE kDevTilingExtent = XDK_Device_TilingExtent;
 
 // D3DDevice_ClearF flags, and Resolve's
 constexpr uint32_t kClearDepth = 0x10;
@@ -142,13 +143,13 @@ void RequireLayout() {
                 XDK_KEY(PixelInfo_Inputs), XDK_KEY(VertexInfo_Skip), XDK_KEY(VertexInfo_ElementCount),
                 XDK_KEY(VertexInfo_Elements));
     // the microcode: placed by the info block, or the whole physical block
-    if constexpr (XDK_ShaderInfo_Code != xdk::kUnknown) {
+    if (XDK_ShaderInfo_Code != xdk::kUnknown) {
         XDK_REQUIRE("d3d9", XDK_KEY(ShaderInfo_CodeSize));
     } else {
         XDK_REQUIRE("d3d9", XDK_KEY(Shader_CodeSize));
     }
     // one ring with a base, or segments allocated as needed
-    if constexpr (kDevRingBase != xdk::kUnknown) {
+    if (kDevRingBase != xdk::kUnknown) {
         XDK_REQUIRE("d3d9", XDK_KEY(Device_RingSegment), XDK_KEY(Device_RingSegmentEnd), XDK_KEY(Device_RingLimit));
     }
 #ifdef SUB_D3DDevice_BeginTiling
@@ -221,7 +222,7 @@ bool ReadContainer(uint32_t c, uint32_t object_code, bool vertex, ShaderEntry& e
     uint32_t info = c + R32(c + XDK_Shader_Info);
     uint32_t code_at = c + virtual_size;
     uint32_t code_bytes = 0;
-    if constexpr (XDK_ShaderInfo_Code != xdk::kUnknown) {
+    if (XDK_ShaderInfo_Code != xdk::kUnknown) {
         code_at += R32(info + XDK_ShaderInfo_Code);
         code_bytes = R32(info + XDK_ShaderInfo_CodeSize);
     } else {
@@ -235,7 +236,7 @@ bool ReadContainer(uint32_t c, uint32_t object_code, bool vertex, ShaderEntry& e
         uint32_t count = std::min<uint32_t>(R32(info + XDK_VertexInfo_ElementCount), 64);
         // the exports follow the elements, counted in their own field or the interpolator word
         uint32_t outputs = 0;
-        if constexpr (XDK_VertexInfo_OutputCount != xdk::kUnknown) {
+        if (XDK_VertexInfo_OutputCount != xdk::kUnknown) {
             outputs = R32(info + XDK_VertexInfo_OutputCount);
         } else {
             outputs = R32(info + XDK_ShaderInfo_Interpolators) >> 5 & 31;
@@ -257,7 +258,7 @@ bool ReadContainer(uint32_t c, uint32_t object_code, bool vertex, ShaderEntry& e
 
 void CreateShader(uint32_t container, uint32_t object, bool vertex) {
     // read from the object at its first draw instead
-    if constexpr (kShaderObjects) return;
+    if (HasShaderObjects()) return;
     if (!object) return;
     std::lock_guard lock(g_lock);
     std::lock_guard shader_lock(g_shader_lock);
@@ -288,7 +289,7 @@ ShaderEntry* ObjectShader(uint32_t object, bool vertex) {
 
 // true when the device's shaders were read before, so reading them makes nothing on the renderer
 bool ShadersKnown(uint32_t dev) {
-    if constexpr (!kShaderObjects) return true;
+    if (!HasShaderObjects()) return true;
     auto known = [](uint32_t object, bool vertex) {
         if (!object) return true;
         auto it = g_shaders.find(object);
@@ -299,7 +300,7 @@ bool ShadersKnown(uint32_t dev) {
 
 ShaderEntry* FindShader(uint32_t object, bool vertex) {
     if (!object) return nullptr;
-    if constexpr (kShaderObjects) return ObjectShader(object, vertex);
+    if (HasShaderObjects()) return ObjectShader(object, vertex);
     auto it = g_shaders.find(object);
     return it != g_shaders.end() && it->second.shader ? &it->second : nullptr;
 }
@@ -368,7 +369,10 @@ gpu::Rect SelectedTiles() {
 // again. Null reads every one. Tiling is g_lock's; a recorded draw takes it when it runs
 void ReadRegisters(uint32_t dev, gpu::State& s, uint32_t* raw = nullptr, bool tiling = true) {
     constexpr uint32_t kBankRegs = 0x80;
-    constexpr uint32_t kBanks = std::size(kDevBanks);
+    // the register shadow, a bank per 0x80 registers from 0x2000
+    const uint32_t kDevBanks[] = {XDK_Device_Reg2000, XDK_Device_Reg2080, XDK_Device_Reg2100, XDK_Device_Reg2180,
+                                  XDK_Device_Reg2200, XDK_Device_Reg2280, XDK_Device_Reg2300, XDK_Device_Reg2380};
+    const uint32_t kBanks = uint32_t(std::size(kDevBanks));
     constexpr uint32_t kBlockRegs = 8;  // a bit of State::kept_regs
     for (uint32_t w = 0; w < 2; w++) s.kept_regs[w] = s.changed_regs[w] = 0;
     for (uint32_t b = 0; b < kBanks; b++) {
@@ -394,7 +398,7 @@ void ReadRegisters(uint32_t dev, gpu::State& s, uint32_t* raw = nullptr, bool ti
     s.tiled_width = g_tiling.on ? uint32_t(g_tiling.extent.x2) : 0;
     s.tiled_height = g_tiling.on ? uint32_t(g_tiling.extent.y2) : 0;
     s.predicated = g_tiling.on ? SelectedTiles() : gpu::Rect{};
-    if constexpr (kDevClipPlanes != xdk::kUnknown) {
+    if (kDevClipPlanes != xdk::kUnknown) {
         for (uint32_t i = 0; i < 6; i++) {
             for (uint32_t k = 0; k < 4; k++) s.clip_planes[i][k] = GF(dev + kDevClipPlanes + (i * 4 + k) * 4);
         }
@@ -549,7 +553,7 @@ void LoadLiterals(uint32_t dev, uint32_t shader, uint32_t block_at, uint32_t bas
 
 // Constants the GPU loads from the title's memory as it runs the draws after the load. The title marks their
 // registers clean in the device's dirty bits; one it sets afterwards is dirty again and the device's copy wins.
-constexpr uint32_t kDevConstDirty = XDK_Device_ConstantsDirty;  // vertex then pixel, a bit per 4 registers, top first
+XDK_VALUE kDevConstDirty = XDK_Device_ConstantsDirty;  // vertex then pixel, a bit per 4 registers, top first
 constexpr uint32_t kStageRegs = 256;
 constexpr uint32_t kRegBytes = 16;
 
@@ -631,7 +635,7 @@ bool ReadShaders(uint32_t dev, gpu::State& s, ShaderEntry*& vs) {
 // the rest of a draw's state, read from the device alone
 void ReadDevice(uint32_t dev, gpu::State& s, uint32_t* raw, bool tiling) {
     ReadRegisters(dev, s, raw, tiling);
-    if constexpr (kLiterals) {
+    if (HasLiterals()) {
         LoadLiterals(dev, R32(dev + kDevVertexShader), kVsLiterals, kVsLiteralBase);
         LoadLiterals(dev, R32(dev + kDevPixelShader), kPsLiterals, kPsLiteralBase);
     }
@@ -670,7 +674,7 @@ void ReadRecordedDevice(uint32_t dev, gpu::State& s) {
 
 // Command buffers: the title records them on other threads, each with its own device, and runs them on its own later.
 // A recording device's draws, clears and resolves wait in the buffer's list until it runs, as the GPU runs them then.
-constexpr uint32_t kDevCommandBuffer = XDK_Device_CommandBuffer;  // the buffer being recorded, 0 for none
+XDK_VALUE kDevCommandBuffer = XDK_Device_CommandBuffer;  // the buffer being recorded, 0 for none
 constexpr size_t kConstBytes = 512 * 16;
 constexpr size_t kBoolBytes = 8 * 4;
 constexpr size_t kLoopBytes = 32 * 4;
@@ -770,7 +774,7 @@ RecordedList& ListOf(uint32_t buffer) {
 }
 
 uint32_t RecordingTo(uint32_t dev) {
-    if constexpr (kDevCommandBuffer == xdk::kUnknown) return 0;
+    if (kDevCommandBuffer == xdk::kUnknown) return 0;
     return R32(dev + kDevCommandBuffer);
 }
 
@@ -958,7 +962,7 @@ void RunRecorded(gpu::Backend* backend, Recorded& r, const RunTiling& tiling, ui
 
 // BeginVertices draws: the title writes the vertices after the call and ends it by setting the ring write pointer
 // to Device_VerticesEnd, no call the host sees, so each is drawn at its device's next call in its begin's state
-constexpr uint32_t kDevVerticesEnd = XDK_Device_VerticesEnd;
+XDK_VALUE kDevVerticesEnd = XDK_Device_VerticesEnd;
 
 struct PendingVertices {
     Recorded draw;
@@ -1312,7 +1316,7 @@ HLE_FUNC(D3DDevice_DrawIndexedVertices) {
     d.count = a[4];
     d.index32 = format >> 31 & 1;
     // the format's endian where the library keeps one, else the index size's
-    if constexpr (XDK_IndexBuffer_Endian != xdk::kUnknown) {
+    if (XDK_IndexBuffer_Endian != xdk::kUnknown) {
         d.index_endian = format >> XDK_IndexBuffer_Endian & 3;
     } else {
         d.index_endian = d.index32 ? 2 : 1;
@@ -1571,7 +1575,7 @@ HLE_FUNC(D3D_MakeSpace) {
     constexpr uint32_t kScratchRing = 0x10000;
     uint32_t dev = a[0];
     UseCpuFences(dev);
-    if constexpr (kDevRingBase != xdk::kUnknown) {
+    if (kDevRingBase != xdk::kUnknown) {
         // a device that only records command buffers has no ring: a scratch one, which nothing reads
         if (!R32(dev + kDevRingBase)) {
             W32(dev + kDevRingBase, mem::AllocSystem(kScratchRing));
@@ -1587,7 +1591,7 @@ HLE_FUNC(D3D_MakeSpace) {
         W32(dev + kDevRingWrite, R32(dev + kDevRingSegmentStart) - 4);
     }
     // the fence the library's kick would have written
-    if constexpr (XDK_Device_KickFences == 1) W32(dev + kDevFence, R32(dev + kDevFence) + 2);
+    if (XDK_Device_KickFences == 1) W32(dev + kDevFence, R32(dev + kDevFence) + 2);
     uint32_t writeback = R32(dev + kDevWriteback);
     if (writeback) PassFence(writeback, R32(dev + kDevFence) - 2);
     return R32(dev + kDevRingWrite);
@@ -1733,12 +1737,12 @@ PPC_EXTERN_FUNC(GUEST_ORIG(D3D_InterruptHandler));
 // (source, device): the host's interrupt 0 is always a vertical blank, so the display status register is not read
 PPC_FUNC(GUEST(D3D_InterruptHandler)) {
     constexpr uint32_t kVerticalBlank = 0;
-    constexpr uint32_t kCallback = XDK_Device_Vblank;  // the title's vertical blank callback
-    constexpr uint32_t kCount = kCallback + 4;         // vertical blanks so far
-    constexpr uint32_t kSwapAt = kCallback + 8;        // the count when the presentation wait ran out
-    constexpr uint32_t kWait = kCallback + 12;         // vertical blanks the presentation still waits
-    constexpr uint32_t kSwaps = kCallback + 16;
-    constexpr uint32_t kWaitFlag = kDevWriteback + 4;  // a block whose word 1 the wait clears
+    XDK_VALUE kCallback = XDK_Device_Vblank;       // the title's vertical blank callback
+    const uint32_t kCount = kCallback + 4;         // vertical blanks so far
+    const uint32_t kSwapAt = kCallback + 8;        // the count when the presentation wait ran out
+    const uint32_t kWait = kCallback + 12;         // vertical blanks the presentation still waits
+    const uint32_t kSwaps = kCallback + 16;
+    const uint32_t kWaitFlag = kDevWriteback + 4;  // a block whose word 1 the wait clears
     if (uint32_t(ctx.r[3]) != kVerticalBlank) {
         GUEST_ORIG(D3D_InterruptHandler)(ctx, base);
         return;

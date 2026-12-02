@@ -114,11 +114,11 @@ void Flip(bool& on, int step) {
     if (step) on = StepIndex(on, step, 2) != 0;
 }
 
-enum class Kind : uint8_t { Heading, Value, Bind, Mission };
+enum class Kind : uint8_t { Heading, Value, Bind, Mission, Cutscene };
 
 struct Row {
     Kind kind;
-    int id;  // a bind row's action, a mission row's index in g_missions
+    int id;  // a bind row's action, a mission or cutscene row's index in g_missions or g_cutscenes
     const char* label;
 };
 
@@ -249,10 +249,12 @@ constexpr int kControllerPage = 2;
 constexpr int kDebugPage = 3;  // F10 only
 
 std::vector<MissionEntry> g_missions;  // the debug page's, read again each frame it is drawn
+std::vector<CutsceneEntry> g_cutscenes;  // read with g_missions
 
 const std::vector<Row>& DebugRows() {
     static std::vector<Row> rows;
     g_missions = Missions();
+    g_cutscenes = Cutscenes();
     rows = {
         {Kind::Heading, -1, "CHEATS"},
         {Kind::Value, kInvincible, "INVINCIBILITY"},
@@ -263,6 +265,10 @@ const std::vector<Row>& DebugRows() {
         {Kind::Heading, -1, "MISSIONS"},
     };
     for (size_t i = 0; i < g_missions.size(); i++) rows.push_back({Kind::Mission, int(i), g_missions[i].label.c_str()});
+    rows.push_back({Kind::Heading, -1, "CUTSCENES"});
+    for (size_t i = 0; i < g_cutscenes.size(); i++) {
+        rows.push_back({Kind::Cutscene, int(i), g_cutscenes[i].label.c_str()});
+    }
     return rows;
 }
 
@@ -968,14 +974,14 @@ void Apply() {
     Changed(true);
 }
 
-// label left, the row is the nav stop; Enter or a click starts the mission and closes the panel
-void MissionRow(const Row& r) {
+// label left, the row is the nav stop; true for Enter or a click
+bool ActionRow(const Row& r, bool enabled) {
     float row_w = ImGui::GetContentRegionAvail().x;
     float row_h = ImGui::GetFrameHeight();
     float row_x = ImGui::GetCursorPosX();
     float row_y = ImGui::GetCursorPosY();
-    ImGui::PushID(r.id);
-    ImGui::BeginDisabled(!CanStartMission());
+    ImGui::PushID(r.label);
+    ImGui::BeginDisabled(!enabled);
     bool start = ImGui::Selectable("##row", false, 0, ImVec2(row_w, row_h));
     bool lit = ImGui::IsItemFocused();
     if (lit) {
@@ -991,9 +997,7 @@ void MissionRow(const Row& r) {
     ImGui::PopID();
     ImGui::SetCursorPos(ImVec2(row_x, row_y));
     ImGui::Dummy(ImVec2(row_w, row_h));
-    if (!start) return;
-    StartMission(g_missions[size_t(r.id)].hash);
-    ToggleMenu();
+    return start;
 }
 
 void DrawRows(int page) {
@@ -1007,7 +1011,15 @@ void DrawRows(int page) {
             continue;
         }
         if (r.kind == Kind::Mission) {
-            MissionRow(r);
+            if (!ActionRow(r, CanStartMission())) continue;
+            StartMission(g_missions[size_t(r.id)].hash);
+            ToggleMenu();
+            continue;
+        }
+        if (r.kind == Kind::Cutscene) {
+            if (!ActionRow(r, CanPlayCutscene())) continue;
+            PlayCutscene(g_cutscenes[size_t(r.id)].record);
+            ToggleMenu();
             continue;
         }
         bool held = g_display_held && DisplayRow(r.id);
@@ -1058,7 +1070,7 @@ void DrawFooter() {
     const char* hint = "Up and Down select, Left and Right change, Escape closes";
     if (g_capture >= 0) hint = "Press a key or mouse button to bind, Escape cancels";
     else if (g_page != kSettingsPage && g_hovered_box >= 0) hint = "Right click or Delete clears the key";
-    else if (g_page == kDebugPage) hint = "Enter or a click starts the mission, in game outside a mission";
+    else if (g_page == kDebugPage) hint = "Enter or a click plays it in game, a mission only outside a mission";
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
     ImGui::TextUnformatted(hint);
     ImGui::PopStyleColor();

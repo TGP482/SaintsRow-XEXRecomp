@@ -1,6 +1,7 @@
 // The F10 DEBUG page. A story mission starts as the script's mission_start does, on the game's
 // next frame. Invincibility runs each hit on the player through the game's own invulnerable path.
 // Infinite ammo holds the script's ammo_infinite on, the loadout gives weapons as inv_item_add does.
+// A cutscene plays as the pause menu's theater plays one, any the game lists.
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -47,7 +48,25 @@ constexpr uint32_t kMostCash = 2000000000;
 // one per inventory slot: melee, pistol, SMG, shotgun, rifle, launcher, thrown
 constexpr const char* kLoadout[] = {"nightstick", "desert_eagle_gold", "tec9b", "spas12b", "m16", "rpg_laser", "grenade"};
 
+// cutscene record, 0x764 apart from Cutscenes: +0 name
+constexpr uint32_t kCutsceneBytes = 0x764;
+constexpr uint32_t kMaxCutscenes = 256;
+constexpr size_t kMaxCutsceneName = 32;
+
+// human +0x14 position then rows, 12 words; Cutscene_End puts it back to the same at +0xFD4
+constexpr uint32_t kHumanPlace = 0x14;
+constexpr uint32_t kHumanReturn = 0xFD4;
+constexpr uint32_t kPlaceWords = 12;
+
+// the theater's fade (82307818): 1 s to black, played once past 0.85
+constexpr uint32_t kFadeMs = 1000;
+constexpr uint32_t kFading = 1;
+constexpr float kFadedEnough = 0.85f;
+
 std::atomic<uint32_t> g_queued{0};  // a mission's name hash, 0 for none
+std::atomic<uint32_t> g_cutscene_queued{0};  // a cutscene record, 0 for none
+uint32_t g_cutscene = 0;  // the record being faded to, on the game's thread
+uint32_t g_return[kPlaceWords];  // where the player stood when it was picked
 std::atomic<bool> g_script_ammo{false};  // what the scripts last set ammo_infinite to
 uint32_t g_loadout_for = 0;  // the player the loadout went to, 0 to give it again
 
@@ -116,6 +135,45 @@ void UpdateLoadout(PPCContext& ctx) {
     for (const char* name : kLoadout) GiveWeapon(ctx, player, name);
 }
 
+// the theater's pick (823068C8): a playing cutscene ends, where the player stands is kept
+void BeginCutscene(PPCContext& ctx, uint32_t player, uint32_t record) {
+    if (R8(SYM_CutsceneOn)) CallGuest(ctx, SYM_Cutscene_End, {});
+    for (uint32_t i = 0; i < kPlaceWords; i++) g_return[i] = R32(player + kHumanPlace + i * 4);
+    W8(SYM_TheaterCutscene, 1);
+    g_cutscene = record;
+}
+
+// the theater's frame: fades out while the cutscene loads, then plays it with the player put back after
+void UpdateCutscene(PPCContext& ctx) {
+    uint32_t player = R32(SYM_Player);
+    if (g_cutscene_queued && InPlay()) BeginCutscene(ctx, player, g_cutscene_queued.exchange(0));
+    if (g_cutscene && !player) {
+        W8(SYM_TheaterCutscene, 0);
+        g_cutscene = 0;
+    }
+    if (!g_cutscene || !InPlay()) return;
+    if (R32(SYM_FadeState) != kFading) {
+        CallGuest(ctx, SYM_Draw_SetColour, {0, 0, 0, 0});
+        ctx.f[1] = 1.0;
+        CallGuest(ctx, SYM_Screen_Fade, {kFadeMs, 0});
+        CallGuest(ctx, SYM_Cutscene_Load, {g_cutscene});
+        return;
+    }
+    if (GF(SYM_FadeAmount) <= kFadedEnough) return;
+    uint32_t before[kPlaceWords];
+    for (uint32_t i = 0; i < kPlaceWords; i++) {
+        uint32_t at = player + kHumanReturn + i * 4;
+        before[i] = R32(at);
+        W32(at, g_return[i]);
+    }
+    CallGuest(ctx, SYM_Cutscene_Play, {R32(g_cutscene), 1, 0, 1, 0});
+    g_cutscene = 0;
+    if (R8(SYM_CutsceneOn)) return;
+    // refused, so no cutscene end will undo these
+    for (uint32_t i = 0; i < kPlaceWords; i++) W32(player + kHumanReturn + i * 4, before[i]);
+    W8(SYM_TheaterCutscene, 0);
+}
+
 }  // namespace
 
 namespace sr {
@@ -139,6 +197,23 @@ bool CanStartMission() { return InPlay() && !R32(SYM_ActiveMission); }
 
 void StartMission(uint32_t hash) { g_queued = hash; }
 
+std::vector<CutsceneEntry> Cutscenes() {
+    std::vector<CutsceneEntry> out;
+    uint32_t records = R32(SYM_Cutscenes);
+    if (!R32(SYM_Player) || !records) return out;
+    uint32_t count = std::min(R32(SYM_CutsceneCount), kMaxCutscenes);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t record = records + i * kCutsceneBytes;
+        uint32_t name = R32(record);
+        if (name) out.push_back({record, Upper(ReadCString(name, kMaxCutsceneName))});
+    }
+    return out;
+}
+
+bool CanPlayCutscene() { return InPlay(); }
+
+void PlayCutscene(uint32_t record) { g_cutscene_queued = record; }
+
 }  // namespace sr
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Game_Frame));
@@ -151,6 +226,7 @@ PPC_FUNC(GUEST(Game_Frame)) {
     gpu::latency::SimulationStart();
     W8(SYM_AmmoInfinite, sr::Get().infinite_ammo || g_script_ammo);
     UpdateLoadout(ctx);
+    UpdateCutscene(ctx);
     if (g_queued && InPlay()) {
         uint32_t hash = g_queued.exchange(0);
         // a locked mission never starts (822157C8 progress bit 0x80)

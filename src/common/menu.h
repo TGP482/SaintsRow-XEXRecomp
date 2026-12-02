@@ -22,6 +22,15 @@ std::vector<MissionEntry> Missions();  // the story missions in the order the ga
 bool CanStartMission();  // in a game, unpaused, no mission running
 void StartMission(uint32_t hash);  // on the game's next frame
 
+// the DEBUG page's cutscenes (debug.cpp)
+struct CutsceneEntry {
+    uint32_t record;
+    std::string label;
+};
+std::vector<CutsceneEntry> Cutscenes();  // every one the game lists, side missions' too, none outside a game
+bool CanPlayCutscene();  // in a game, unpaused
+void PlayCutscene(uint32_t record);  // as the pause menu's theater plays one, the player back where they stood
+
 // noclip (noclip.cpp): port 0's pad, after the keys merged in
 void NoclipPad(input::Pad& pad);
 

@@ -1,0 +1,425 @@
+# Recompiler input for the demo's saintsrow.xex, a release of the game config/game.toml names: its names at the
+# demo's addresses, 0 for what the demo does not have
+
+[xex]
+path = "assets/saintsrow.xex"
+title = 0x545187E3
+entry = 0x825F7040
+xdk = 2920
+out = "generated/demo"
+partitions = 64
+code_sections = [".text", "BINK"]  # every executable section
+library = "SaintsRow.dll"  # the same executable's DLL
+release_of = "game.toml"
+
+# extra entry points: XDK library functions the host does not replace, by library
+[functions]
+"0x82555C20" = "D3D::SetFVF"
+"0x82554768" = "D3D::SetStreamSource"
+"0x82558830" = "D3D::ZPassReport"
+"0x82568B90" = "D3D::InitializeEngines"
+"0x82557830" = "D3D::SubmitIndirect"
+
+# functions the host replaces or calls by name, 0 where the demo has none
+[symbols]
+AimAssist_Apply                      = 0x8241EF78
+BasePass_Draw                        = 0x8217E840
+BasePass_Job                         = 0  # the base pass job records without recorders
+BasePass_Queue                       = 0x82180948
+Bitmap_Draw                          = 0x822565F0
+Bitmap_DrawFlipped                   = 0x82256920
+Camera_DrawnFov                      = 0x820FC0E0
+Camera_FollowsVehicle                = 0x820FFB68
+Camera_Pitch                         = 0x820FFEF0
+Camera_Yaw                           = 0x82100350
+Combo_DrawElement                    = 0x821CCB08
+Combo_Input                          = 0  # its combo input differs
+Console_Frame                        = 0x82177258
+Controls_Build                       = 0x82301828
+Controls_Input                       = 0x823020C0
+Crt_LongJmp                          = 0x8269AFC0
+Crt_SetJmp                           = 0x826E4530
+Customize_Zoom                       = 0x82260448
+Cutscene_End                         = 0x821D99E8
+Cutscene_Load                        = 0x821D78C0
+Cutscene_Play                        = 0x821D93E0
+D3DDevice_BeginCommandBuffer         = 0x8255E280
+D3DDevice_BeginIndexedVertices       = 0x825562F8
+D3DDevice_BeginTiling                = 0x8255D970
+D3DDevice_BeginVertices              = 0x82555E00
+D3DDevice_ClearF                     = 0x8255BC50
+D3DDevice_CreatePixelShader          = 0x82555720
+D3DDevice_CreateVertexShader         = 0x82555A00
+D3DDevice_DrawIndexedVertices        = 0x82556BF8
+D3DDevice_DrawVertices               = 0x825567F0
+D3DDevice_DrawVerticesUP             = 0x825562B0
+D3DDevice_EndTiling                  = 0x8255DD50
+D3DDevice_GpuLoadShaderConstantF4    = 0x8255EFB0
+D3DDevice_QueryBufferSpace           = 0x8255E838
+D3DDevice_Resolve                    = 0x8255CAC0
+D3DDevice_RunCommandBuffer           = 0x8255E970
+D3DDevice_SetDepthStencilSurface     = 0x82554C28
+D3DDevice_SetPredication             = 0x8255D810
+D3DDevice_SetRenderTarget            = 0x82554920
+D3DDevice_SetScissorRect             = 0x82554478
+D3DDevice_SetScissorTest             = 0x82552D00
+D3DDevice_SetViewport                = 0x82554540
+D3DDevice_Swap                       = 0x825693D0
+D3DQuery_GetData                     = 0x82558D60
+D3DQuery_Issue                       = 0
+D3D_InterruptHandler                 = 0x825581B8
+D3D_MakeSpace                        = 0x82557ED8
+D3D_WaitForGpu                       = 0x82562700
+Device_Create                        = 0  # takes other arguments
+Draw2D_Begin                         = 0x825D9250
+Draw2D_Clip                          = 0x825D6808
+Draw2D_End                           = 0x825D9320
+Draw2D_Record                        = 0x825E9638
+Draw2D_Recording                     = 0x825D6160
+Draw2D_ReplayClip                    = 0x825E65F0
+Draw2D_ReplayVertices                = 0x825E8658
+Draw_Rect                            = 0x825D7738
+Draw_SetColour                       = 0x825D6A40
+Frame_Build                          = 0x82177348
+Frame_Limit                          = 0x825CE698
+Game_Frame                           = 0x821758E0
+Havok_FrameTime                      = 0x82230790
+Hud_Draw                             = 0x822AC220
+Human_Move                           = 0x823D4B20
+Human_SetPosition                    = 0x823D8FB0
+Human_TakeDamage                     = 0x823E15E0
+Input_ActionAxis                     = 0x8215E1E8
+Input_Confirm                        = 0x8215EE78
+Input_Held                           = 0x8215DE10
+Input_JustPressed                    = 0x8215DD28
+Input_Pressed                        = 0x8215DF48
+Input_Stick                          = 0x8215DBB0
+IntroFirstMovie_return               = 0x8225A564
+IntroSecondMovie_return              = 0x8225A684
+Inventory_Add                        = 0x823E0278
+Inventory_InSlot                     = 0x8239AB80
+Inventory_Remove                     = 0x823E0630
+Items_Render                         = 0x823AB8F8
+Job_Init                             = 0x8211C000
+Jobs_NewGroup                        = 0x825D31E8
+Jobs_Queue                           = 0x825D3358
+Jobs_QueueFirst                      = 0x825D3460
+Jobs_Wait                            = 0x825D3558
+Keyboard_Poll                        = 0x825E5278
+Keyboard_Reset                       = 0x825E4D38
+Loading_Frame                        = 0x8225A2B0
+MainMenuPick_return                  = 0x8225E2D8
+MainMenuSelection_return             = 0x8225DCEC
+MainMenu_Draw                        = 0x8225E4E8
+Matrix_Turn                          = 0x825CBAC8
+MenuItemText_return                  = 0x822627EC
+Menu_AddItem                         = 0x82263AF0
+Menu_Down                            = 0x82264D80
+Menu_DrawTabs                        = 0x82268110
+Menu_Highlight                       = 0x82263758
+Menu_Init                            = 0x82263A10
+Menu_InputEnd                        = 0x82129D00
+Menu_InputReady                      = 0x822609F8
+Menu_Layout                          = 0x82264C08
+Menu_PlaySound                       = 0x822602B0
+Menu_ResetHints                      = 0x82266F88
+Menu_ResetPrompts                    = 0  # the menus set the prompt inline
+Menu_ResetTabs                       = 0x82267EB8
+Menu_ResetTitle                      = 0x82267738
+Menu_SetSelection                    = 0x82263ED8
+Menu_Title                           = 0x82267800
+Menu_Up                              = 0x82264C90
+MissionComplete_Draw                 = 0x8227DCD8
+MissionFailed_Draw                   = 0x8227E318
+MissionTitle_Draw                    = 0x821D6C30
+Mission_Start                        = 0x821F0090
+Mission_Unlock                       = 0x821F2468
+Movie_Play                           = 0x821DC140
+OptionsPick_return                   = 0x82304420
+OptionsSelection_return              = 0x82304168
+Options_Context                      = 0x82304600
+Physical_Alloc                       = 0x825F5AC8
+PlayerControls_Update                = 0x82159138
+PrePass_Draw                         = 0x8217E008
+Prompt_Draw                          = 0x82266AE0
+Prompt_Measure                       = 0x822669F0
+QuitBox_Result                       = 0x8228C560
+Radial_Update                        = 0x82275758
+Recorder_Find                        = 0  # no recorder pools
+Recorder_Init                        = 0  # no recorder pools
+Recorder_Run                         = 0  # no recorder pools
+Recorder_Select                      = 0  # no recorder pools
+Recorder_Take                        = 0  # no recorder pools
+Recording_Begin                      = 0  # no recorder pools
+Recording_End                        = 0  # no recorder pools
+RenderState                          = 0x825CBFE8
+Screen_Fade                          = 0x8213B568
+Screen_Push                          = 0x82273028
+Screen_SafeBottom                    = 0x825D65A8
+Screen_SafeX                         = 0x825D6628
+Screen_SafeY                         = 0x825D6530
+Screen_Size                          = 0x825D5D38
+Screens_Draw                         = 0x82273358
+Script_AmmoInfinite                  = 0x8245B020
+Shadow_CityDistance                  = 0  # no time of day shadow distance
+Shadow_LightJobs                     = 0  # no light shadow jobs
+Sky_Colours                          = 0x82143150
+Startup_Load                         = 0x821DED80
+State_Frame                          = 0x821E83D8
+Stencil_Clear                        = 0x825D6F38
+Strings_Find                         = 0x824B0830
+Strings_Get                          = 0x824AFF28
+TabLabel_return                      = 0  # the tab bar draws its labels inline
+Text_ButtonTag                       = 0x824AE918
+Text_Draw                            = 0x825E9B80
+Text_DrawCentred                     = 0  # the tab bar draws its labels inline
+Text_DrawTagged                      = 0x824AECA8
+Text_Measure                         = 0x825EA140
+Text_MeasureTagged                   = 0x824AF160
+Thread_Id                            = 0x825F5EE8
+Timer_Start                          = 0x825C5428
+View_Setup                           = 0x825CCA50
+Weapon_Slot                          = 0x8239AAE8
+XAudioCreateSourceVoice              = 0x8259B910
+XAudioCreateSubmixVoice              = 0x8259B970
+XAudioCreateSubmixVoiceInner         = 0x825A7DF0
+XAudioGetMasteringVoice              = 0x8259B790
+XAudioInitialize                     = 0x8259B600
+XAudioRegisterRenderCallback         = 0x8259B810
+XAudioShutDown                       = 0x8259B710
+XAudioSourceVoice_Discontinuity      = 0x8259B340
+XAudioSourceVoice_FlushPackets       = 0x8259B248
+XAudioSourceVoice_GetPacketPosition  = 0x8259B3A8
+XAudioSourceVoice_SetPacketLoopCount = 0x8259B458
+XAudioSourceVoice_SetPacketPosition  = 0x8259B400
+XAudioSourceVoice_SetPitch           = 0x8259B528
+XAudioSourceVoice_Start              = 0x8259B2A0
+XAudioSourceVoice_StartInner         = 0x825A6910
+XAudioSourceVoice_SubmitPacket       = 0x8259B1E8
+XAudioStartDeferredVoices            = 0x8259B9D0
+XAudioUnregisterRenderCallback       = 0x8259B890
+XAudioVoice_AddRef                   = 0x8259AFA0
+XAudioVoice_GetVoiceState            = 0x8259B190
+XAudioVoice_Release                  = 0x8259B008
+XAudioVoice_SetEffectParam           = 0x8259B070
+XAudioVoice_SetVoiceOutput           = 0x8259B0E0
+XAudioVoice_SetVoiceOutputVolume     = 0x8259B138
+XAudioVoice_SetVolume                = 0x8259B4B0
+XAudioVoice_Stop                     = 0x8259B2E8
+Xtbl_ReadInt                         = 0x8254A878
+
+[data]
+ActiveMission = 0x82ABBD58
+AimAssistSlow = 0x83762A30
+AimAssistSteer = 0x83762A31
+AmmoInfinite = 0x83762A1A
+AnimPlayers = 0x8277AFC8
+BackPromptKey = 0x82046D7C
+BackSound = 0x8273F1CC
+BasePassDrawn = 0  # no recorder pools
+BasePassGroup = 0  # no recorder pools
+BasePassSlot = 0  # no recorder pools
+BitmapSizes = 0x82F48E1C
+Bitmaps = 0x82758BE4
+Camera = 0x82748130
+CameraPosition = 0x8274815C
+CameraRows = 0x82748180
+CarShadowDist = 0x82745658
+CharShadowDist = 0x8274565C
+ChoiceVtable = 0x82062ED8
+CityShadowDist = 0x82745660
+ComboBitmaps = 0x82744EB0
+ComboElements = 0x82744B18
+ConsoleOpen = 0x8376348D
+ConsoleSliding = 0x8376348C
+ControlScheme = 0x829688F8
+CustomizeDistance = 0x82747D60
+CustomizeTurnLocked = 0x8273F200
+CutsceneCount = 0x82ABA040
+CutsceneOn = 0x83760D47
+Cutscenes = 0x82ABA044
+DepthFar = 0x8207FB50
+DepthNear = 0x8207FB44
+Draw2DImmediate = 0x8273A190
+Draw2DState = 0x82776680
+FadeAmount = 0x83760698
+FadeState = 0x83760694
+FloatOne = 0x8207FB54
+FloatZero = 0x8207FB48
+FogColour = 0x8274C6EC
+FogEnd = 0x82745718
+FogOn = 0x82745711
+FogStart = 0x83760C1C
+FogStrength = 0x82745714
+FrameCount = 0x837634A4
+FrameTime = 0x8273A3D8
+FrameTimeMin = 0x8273A3EC
+FrameTimeRaw = 0x8273A3DC
+FrameTimeUnscaled = 0x8273A3E0
+HudShown = 0x8273DAA3
+HumanVtable = 0x82058BC8
+ItemGlows = 0x8273CB89
+LegalBitmap = 0x82744A08
+LightCount = 0x837605D8
+LoadResult = 0x8273F5B8
+LookDelay = 0x82747D78
+LookDelaySlow = 0  # one look delay at every speed
+LookSlowSpeed = 0  # one look delay at every speed
+LookTimer = 0x82748C24
+MainMenuShown = 0x8273F51C
+MainRecorder = 0x83A0A930
+MenuBackPrompt = 0x82F50A00
+MenuFont = 0x82745770
+MenuList = 0x83761240
+MenuRebuild = 0x83761248
+MenuState = 0x8376122C
+MenuTextColour = 0x82758FCC
+MissionCount = 0x82ABBD70
+Missions = 0x82ABC098
+MovieHandle = 0x83760D94
+MovieMode = 0x83760E58
+NoText = 0x8273BF40
+Objects = 0x82FF47E4
+OpaqueCount = 0x83760C4C
+OpaqueList = 0x839657B8
+OpaqueQueries = 0x83760C32
+OptionsTitle = 0x84353420
+PadInvert = 0x829472B7
+PauseDepth = 0x83760EB8
+Player = 0x83008C14
+PromptIcons = 0x82F4E56C
+QuitBoxVtable = 0x8205C68C
+RecordFrame = 0  # no recorder pools
+RenderJobs = 0x83760C30
+Screen = 0x82776510
+ScreenCopies = 0x843507E0
+SelectSound = 0x8273F1C8
+ShadowFrustumDistances = 0  # no frustum split by distance
+ShadowJobInstances = 0  # no light shadow jobs
+SkyLight = 0x83863CE0
+SpareRecorders = 0  # no recorder pools
+StaticMeshShadowDist = 0x82745664
+TabCount = 0x8376127C
+TabIcons = 0x82F4E59C
+TabsShown = 0x8273EFEE
+TheaterCutscene = 0x83761996
+TreeShadowDist = 0x82745668
+UiCentreX = 0x82F4E438
+UiCentreY = 0x82F4E434
+UiScaleX = 0x82F4E430
+UiScaleY = 0x82F48E0C
+WeaponInfoCount = 0x82FF37BC
+WeaponInfos = 0x82FF2768
+WeaponTypeCount = 0x831FBA74
+WeaponTypes = 0x831FBA70
+Widescreen = 0x83760B75
+YesText = 0x8273BF3C
+
+[[hook]]  # the base pass (8217E840) with its fog range set
+at = 0x8217EA98
+call = "MotionPassStart"
+
+[[hook]]  # 82180B78 before 8217F9F0, the scene's first draws
+at = 0x82180CBC
+call = "MotionSceneBegin"
+
+[[hook]]  # 824A7390 once its distortion and particles are drawn, before 82171D20 resolves the scene
+at = 0x824A7460
+call = "MotionSceneEnd"
+
+[[hook]]  # 82180B78 after 824A7390, the scene's end when it drew no effects
+at = 0x82180D28
+call = "MotionSceneEnd"
+
+[[hook]]  # the render loop (82177A00) past the scene, before it draws the 2D the game queued
+at = 0x82177B70
+call = "MotionHudBegin"
+
+[[hook]]  # 8217F9F0 once the base pass is drawn; the renderer holds the clouds for the sky after it
+at = 0x8217FC00
+call = "SkyDrawn"
+
+[[hook]]  # 8217F9F0 once 8221B6F0 filled the stencil volumes' mask, before 82171890 resolves it for the scene
+at = 0x8217FB80
+call = "ShadowMaskDrawn"
+
+[[hook]]  # 8217F880, the same in the pass 8217F9F0 runs in its place
+at = 0x8217F9B4
+call = "ShadowMaskDrawn"
+
+[[hook]]  # Movie_Draw (820F92E0) before DrawVerticesUP, r6 the quad (src/common/aspect.cpp)
+at = 0x820F958C
+call = "MovieQuad"
+regs = ["r6"]
+
+[[hook]]  # 8211AD80 before a streamed chunk object's distance compare (src/game/draw_distance.cpp)
+at = 0x8211B148
+call = "ObjectDrawDistance"
+regs = ["f2"]
+
+[[hook]]  # 8220E720, the render item LOD pick, once f0 holds the view depth
+at = 0x8220E7C4
+call = "ItemLodDepth"
+regs = ["f0"]
+
+[[hook]]  # 8242DF08 once r27 holds the whole animation ticks of f31 the frame time
+at = 0x8242DFB8
+call = "MoverTicks"
+after = true
+regs = ["f31", "r27"]
+
+[[hook]]  # 8242DF08, a keyframed mover's velocity call with f1 one over its frame time; false skips it
+at = 0x8242E2E8
+call = "MoverVelocity"
+on_false = 0x8242E2EC
+
+# jump tables the scan cannot bound: the index's check is before a reload or a join
+
+[[switch]]
+at = 0x821CBD58  # halfword copy tail, the table after the bctr; index 0 to 4 as in the retail game
+targets = [0x821CBD70, 0x821CBD78, 0x821CBDA0, 0x821CBDBC, 0x821CBDD8]
+
+[[switch]]
+at = 0x822F4D9C  # index checked <= 5 before a reload
+targets = [0x822F4DB8, 0x822F4DDC, 0x822F4E20, 0x822F4F60, 0x822F5008, 0x822F5024]
+
+[[switch]]
+at = 0x823420E0  # index checked <= 8 before a reload
+targets = [0x82342108, 0x82342110, 0x82342108, 0x82342110, 0x82342110, 0x82342110, 0x82342108, 0x82342108, 0x82342108]
+
+[[switch]]
+at = 0x82344068  # index checked <= 22 before a reload
+targets = [0x823440C8, 0x8234505C, 0x8234505C, 0x8234505C, 0x8234505C, 0x8234505C, 0x82344100, 0x82344400, 0x82344174,
+           0x82344474, 0x823441E8, 0x823444E8, 0x82344698, 0x8234470C, 0x823442B0, 0x823445C0, 0x82344780, 0x823447F4,
+           0x8234437C, 0x82344868, 0x82344898, 0x823448C8, 0x823448F8]
+
+[[switch]]
+at = 0x82344984  # index checked <= 22 before a reload
+targets = [0x823449E4, 0x8234505C, 0x8234505C, 0x8234505C, 0x8234505C, 0x8234505C, 0x82344A1C, 0x82344BF0, 0x82344A4C,
+           0x82344C20, 0x82344A7C, 0x82344C50, 0x82344D68, 0x82344E78, 0x82344AF8, 0x82344CDC, 0x82344DF0, 0x82344F00,
+           0x82344B74, 0x82344F88, 0x82344FD4, 0x82345004, 0x82345034]
+
+[[switch]]
+at = 0x823FAB30  # index checked <= 124, a call's result
+targets = [0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD40, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD40, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD28, 0x823FAD30, 0x823FAD60, 0x823FAD28, 0x823FAD30, 0x823FAD38, 0x823FAD60, 0x823FAD28,
+           0x823FAD30, 0x823FAD38, 0x823FAD48, 0x823FAD50, 0x823FAD58, 0x823FAD40, 0x823FAD48, 0x823FAD50, 0x823FAD58,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60,
+           0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60, 0x823FAD60]
+
+[[switch]]
+at = 0x8215E8D8  # index checked <= 3, the scan missed it silently
+targets = [0x8215E8EC, 0x8215E900, 0x8215E914, 0x8215E928]
+
+[[switch]]
+at = 0x825C2434  # index checked <= 4, the scan missed it silently
+targets = [0x825C24B8, 0x825C244C, 0x825C2514, 0x825C2454, 0x825C24B8]

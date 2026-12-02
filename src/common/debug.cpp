@@ -2,7 +2,8 @@
 // next frame. Invincibility runs each hit on the player through the game's own invulnerable path.
 // Infinite ammo holds the script's ammo_infinite on, and keeps the player's rocket launcher loaded and firing while
 // held. The loadout gives weapons as inv_item_add does. Max police notoriety sets it as set_notoriety_police does.
-// A cutscene plays as the pause menu's theater plays one, any the game lists.
+// A cutscene plays as the pause menu's theater plays one, any the game lists. Time of day moves the game's clock
+// on as set_time_of_day does.
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -60,6 +61,13 @@ constexpr uint32_t kNotorietyBytes = 0x18;
 constexpr uint32_t kPoliceTeam = 4;
 constexpr uint32_t kMostNotoriety = 5;
 
+// GameClock: +4 hour, +5 minute
+constexpr uint32_t kClockHour = 4;
+constexpr uint32_t kClockMinute = 5;
+constexpr int kMinutesPerHour = 60;
+constexpr int kSecondsPerMinute = 60;
+constexpr int kMinutesPerDay = 24 * kMinutesPerHour;
+
 constexpr uint32_t kMostCash = 2000000000;
 
 // one per inventory slot: melee, pistol, SMG, shotgun, rifle, launcher, thrown
@@ -86,6 +94,7 @@ uint32_t g_cutscene = 0;  // the record being faded to, on the game's thread
 uint32_t g_return[kPlaceWords];  // where the player stood when it was picked
 std::atomic<bool> g_script_ammo{false};  // what the scripts last set ammo_infinite to
 uint32_t g_loadout_for = 0;  // the player the loadout went to, 0 to give it again
+std::atomic<int> g_hour_queued{-1};  // the hour the clock moves to next, -1 for none
 bool g_launcher_firing = false;  // inside Weapon_Fire for an infinite ammo launcher, on the game's thread
 
 std::string Utf8(uint32_t text) {
@@ -160,6 +169,18 @@ void UpdateNotoriety(PPCContext& ctx) {
     if (R32(notoriety + kPoliceTeam * kNotorietyBytes) >= kMostNotoriety) return;
     ctx.f[1] = kMostNotoriety;
     CallGuest(ctx, SYM_Notoriety_Set, {notoriety, kPoliceTeam});
+}
+
+int ClockMinutes() { return R8(SYM_GameClock + kClockHour) * kMinutesPerHour + R8(SYM_GameClock + kClockMinute); }
+
+// the clock only runs forward, so an earlier hour is reached the next day
+void UpdateClock(PPCContext& ctx) {
+    if (g_hour_queued < 0 || !R32(SYM_Player)) return;
+    int minutes = g_hour_queued.exchange(-1) * kMinutesPerHour - ClockMinutes();
+    if (minutes < 0) minutes += kMinutesPerDay;
+    if (!minutes) return;
+    ctx.f[1] = minutes * kSecondsPerMinute;
+    CallGuest(ctx, SYM_Clock_Advance, {1, 0, 1});
 }
 
 // the player's held rocket launcher while INFINITE AMMO is on, else 0
@@ -252,6 +273,14 @@ bool CanPlayCutscene() { return InPlay(); }
 
 void PlayCutscene(uint32_t record) { g_cutscene_queued = record; }
 
+int GameTime() {
+    if (!R32(SYM_Player)) return -1;
+    int hour = g_hour_queued;
+    return hour < 0 ? ClockMinutes() : hour * kMinutesPerHour;
+}
+
+void SetGameHour(int hour) { g_hour_queued = hour; }
+
 }  // namespace sr
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Game_Frame));
@@ -267,6 +296,7 @@ PPC_FUNC(GUEST(Game_Frame)) {
     W8(SYM_AmmoInfinite, sr::Get().infinite_ammo || g_script_ammo);
     UpdateLoadout(ctx);
     UpdateNotoriety(ctx);
+    UpdateClock(ctx);
     UpdateCutscene(ctx);
     if (g_queued && InPlay()) {
         uint32_t hash = g_queued.exchange(0);

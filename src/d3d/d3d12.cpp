@@ -38,9 +38,7 @@
 #include "d3d/motion.h"
 #include "d3d/occlusion.h"
 #include "d3d/pass_hlsl.h"
-#include "d3d/pipeline_list.h"
 #include "d3d/renderer_common.h"
-#include "d3d/shader_archive.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
 #include "backends/imgui_impl_dx12.h"
@@ -60,6 +58,7 @@ struct Variant {
     uint64_t key = 0;  // of the DXIL, so a cached pipeline of other DXIL never matches
     const Shader* source = nullptr;
     ShaderOptions opt;
+    std::atomic<bool> building{false};  // compiling on a build thread; dxil and key are read once it is done
 };
 
 // the variants this renderer built for a shader
@@ -75,28 +74,6 @@ using Microsoft::WRL::ComPtr;
 const wchar_t* Profile(ShaderStage stage) { return stage == ShaderStage::Vertex ? L"vs_6_0" : L"ps_6_0"; }
 
 uint64_t VariantKey(uint64_t shader, const ShaderOptions& opt) { return Hash64(&opt, sizeof(opt), shader); }
-
-// variants a recorded pipeline translated, so a draw's first use of one skips the translation
-struct Translated {
-    ShaderInfo info;
-    HlslKey hlsl;
-};
-std::mutex g_translated_lock;
-std::unordered_map<uint64_t, Translated> g_translated;
-
-// a recorded pipeline's translation and DXIL; false when it has none
-bool FindTranslated(uint64_t key, ShaderInfo& info, std::vector<uint8_t>& dxil) {
-    std::lock_guard lock(g_translated_lock);
-    auto it = g_translated.find(key);
-    if (it == g_translated.end() || !FindDxil(it->second.hlsl, dxil)) return false;
-    info = it->second.info;
-    return true;
-}
-
-void KeepTranslation(uint64_t key, const ShaderInfo& info, const HlslKey& hlsl) {
-    std::lock_guard lock(g_translated_lock);
-    g_translated.try_emplace(key, Translated{info, hlsl});
-}
 
 // what anti latency waits on: the frame fence
 class FenceWaiter final : public latency::FrameFence {
@@ -377,7 +354,7 @@ struct PipelineKey {
     uint32_t strip_cut = 0;
     uint32_t stream_out = 0;  // RTAO's
     uint32_t motion = 0;      // kMotionTarget's format, 0 none
-    uint32_t title_samples = 1;  // what samples came from, so a recorded list makes it at any MSAA
+    uint32_t title_samples = 1;  // what samples came from
 };
 
 // cache/pipelines.bin: the header, then per pipeline its record, the shaders' DXIL and the driver's blob
@@ -709,7 +686,6 @@ public:
     ~D3D12Backend() override;
     bool Init(uint32_t width, uint32_t height) override;
     void Adopt(Shader& s, const std::string& hlsl) override;
-    bool MakeListed(const PipelineKey& recorded, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps);
     void Draw(const State& s, const DrawArgs& a) override;
     // motion matches each draw to last frame's in draw order
     bool BatchesDraws() const override { return !ext_ && !cap_ && !open_queries_ && !ray_capture_ && !motion_.open; }
@@ -790,7 +766,9 @@ private:
     ID3D12PipelineState* EnsurePipeline(const PipelineKey& k, const Variant& vs, const Variant* ps);
     ID3D12PipelineState* FindPipeline(const PipelineKey& k, const Variant& vs, const Variant* ps);
     ComPtr<ID3D12PipelineState> MakePipeline(const BuiltPipeline& b) const;
+    void BuildPipeline(BuiltPipeline b);
     void TakeBuilt();
+    bool Async() const { return app::Get().async_shaders && !cap_; }
     void FillPipelineDesc(const PipelineKey& k, D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const;
     ID3D12PipelineState* EnsureResolvePipeline(DXGI_FORMAT rtv, bool ms, bool filter = false);
     uint32_t Samples(uint32_t want);
@@ -1212,10 +1190,8 @@ private:
     void ClearPrepared();
     std::ofstream pipeline_cache_;  // each pipeline appended as it is made
     std::mutex pipeline_cache_lock_;
-    std::unordered_set<uint64_t> cached_keys_;  // made from the cache at Init, read by the build threads
-    std::mutex listed_lock_;
-    std::unordered_set<uint64_t> listed_;  // recorded pipelines made this run, at the current MSAA
-    // recorded pipelines the build threads made
+    // pipelines on the build threads and those they made
+    std::unordered_set<uint64_t> building_;
     std::vector<BuiltPipeline> built_;
     std::mutex built_lock_;
     std::atomic<bool> built_ready_{false};
@@ -1330,7 +1306,7 @@ private:
 
 };
 
-// the renderer build threads make listed pipelines and store the cache with, held shared while one does
+// the renderer build threads make pipelines and store the cache with, held shared while one does
 std::shared_mutex g_d3d12_lock;
 D3D12Backend* g_d3d12 = nullptr;
 
@@ -1380,11 +1356,10 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     LOGR("D3D12: %ux%u title, %ux%u window, render scale %.3f", width, height, swap_w_, swap_h_, scale_);
     started_ = true;
     {
-        // listed pipelines from here, with the cache's keys and the MSAA set above
+        // the build threads reach it from here
         std::unique_lock lock(g_d3d12_lock);
         g_d3d12 = this;
     }
-    ListPipelinesFor(ShaderTarget::Dxil);
     return true;
 }
 
@@ -1663,7 +1638,6 @@ void D3D12Backend::LoadPipelineCache() {
         if (!made[i]) continue;
         uint64_t key = Hash64(&cached[i].key, sizeof(PipelineKey));
         pipelines_[key] = made[i];
-        cached_keys_.insert(key);
         if (rewrite) StorePipeline(cached[i].key, cached[i].vs, cached[i].ps, made[i].Get());
         count++;
     }
@@ -2042,7 +2016,6 @@ void D3D12Backend::Adopt(Shader& s, const std::string&) {
     auto dxil = std::make_unique<DxilShader>();
     if (s.stage == ShaderStage::Pixel) dxil->first_fetch = FindFirstFetch(s.code.data(), s.code.size());
     host = std::move(dxil);
-    QueueListed(s);
 }
 
 Variant* D3D12Backend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
@@ -2062,12 +2035,15 @@ Variant* D3D12Backend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
         last.shader = s;
         last.opt = opt;
     }
+    if (last.variant->building.load(std::memory_order_acquire)) return nullptr;
     return last.variant->dxil.empty() ? nullptr : last.variant;
 }
 
+// on a build thread when async
 void BuildVariant(Variant& v, const std::string& hlsl, const wchar_t* profile) {
     if (!CompileHlsl(hlsl, profile, v.dxil)) v.dxil.clear();
     v.key = Hash64(v.dxil.data(), v.dxil.size());
+    v.building.store(false, std::memory_order_release);
 }
 
 Variant* D3D12Backend::FindVariant(Shader* s, const ShaderOptions& opt) {
@@ -2077,15 +2053,14 @@ Variant* D3D12Backend::FindVariant(Shader* s, const ShaderOptions& opt) {
     v = std::make_unique<Variant>();
     v->source = s;
     v->opt = opt;
-    if (FindTranslated(key, v->info, v->dxil)) {
-        v->key = Hash64(v->dxil.data(), v->dxil.size());
-        return v.get();
-    }
     std::string hlsl = TranslateShader(s->stage, s->code.data(), s->code.size(), opt, v->info);
     const wchar_t* profile = Profile(s->stage);
     g_perf.shaders++;
     if (FindHlsl(hlsl, profile, v->dxil)) {
         v->key = Hash64(v->dxil.data(), v->dxil.size());
+    } else if (Async()) {
+        v->building = true;
+        Post([variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); });
     } else {
         BuildVariant(*v, hlsl, profile);
     }
@@ -2182,248 +2157,6 @@ void D3D12Backend::FillPipelineDesc(const PipelineKey& k, D3D12_GRAPHICS_PIPELIN
     if (k.stream_out) d.StreamOutput = RayOutput(k.stream_out);
 }
 
-// Recorded pipelines
-
-// a pipeline as a draw asked for it: its shaders by code hash, and their options
-struct ListedPipeline {
-    uint64_t vs_shader = 0;
-    uint64_t ps_shader = 0;  // 0 none
-    ShaderOptions vs_opt;
-    ShaderOptions ps_opt;
-    PipelineKey key;  // vs and ps 0, the DXIL's hashes once built
-};
-static_assert(sizeof(ListedPipeline) == 16 + 2 * sizeof(ShaderOptions) + sizeof(PipelineKey), "written as bytes");
-
-// pipeline_list.bin: the header, then whole entries
-constexpr uint32_t kPipelineListHeader[2] = {0x344C5058, sizeof(ListedPipeline)};
-
-// a cut off entry dropped
-std::vector<ListedPipeline> ParsePipelineList(const char* bytes, size_t size) {
-    std::vector<ListedPipeline> entries;
-    constexpr size_t kHeader = sizeof(kPipelineListHeader);
-    if (!bytes || size < kHeader || std::memcmp(bytes, kPipelineListHeader, kHeader) != 0) return entries;
-    entries.resize((size - kHeader) / sizeof(ListedPipeline));
-    std::memcpy(entries.data(), bytes + kHeader, entries.size() * sizeof(ListedPipeline));
-    return entries;
-}
-
-// the recorded list every build makes as its shaders are created, version.rc's PIPELINE_LIST
-const std::vector<ListedPipeline>& BuiltInPipelines() {
-    static const std::vector<ListedPipeline> list = [] {
-        HRSRC res = FindResourceW(nullptr, L"PIPELINE_LIST", MAKEINTRESOURCEW(10));
-        HGLOBAL data = res ? LoadResource(nullptr, res) : nullptr;
-        const char* bytes = data ? static_cast<const char*>(LockResource(data)) : nullptr;
-        return ParsePipelineList(bytes, res ? SizeofResource(nullptr, res) : 0);
-    }();
-    return list;
-}
-
-std::filesystem::path PipelineListPath() { return app::ExeDir() / "pipeline_list.bin"; }
-
-// what pipeline_list.bin holds so far, started from the built in list
-struct ListRecorder {
-    std::ofstream out;
-    std::unordered_set<uint64_t> recorded;
-};
-
-ListRecorder OpenRecorder() {
-    std::vector<char> file = ReadWhole(PipelineListPath());
-    std::vector<ListedPipeline> earlier = ParsePipelineList(file.data(), file.size());
-    if (earlier.empty()) earlier = BuiltInPipelines();
-    ListRecorder r;
-    r.out.open(PipelineListPath(), std::ios::binary | std::ios::trunc);
-    r.out.write(reinterpret_cast<const char*>(kPipelineListHeader), sizeof(kPipelineListHeader));
-    for (const ListedPipeline& e : earlier) {
-        if (r.recorded.insert(Hash64(&e, sizeof(e))).second) r.out.write(reinterpret_cast<const char*>(&e), sizeof(e));
-    }
-    r.out.flush();
-    return r;
-}
-
-// every pipeline a draw asks for, added to pipeline_list.bin beside the exe across runs; copied over
-// src/d3d/pipeline_list.bin to ship it
-// once per entry, across runs
-void WriteRecorded(const ListedPipeline& e) {
-    static ListRecorder r = OpenRecorder();
-    if (!r.recorded.insert(Hash64(&e, sizeof(e))).second) return;
-    r.out.write(reinterpret_cast<const char*>(&e), sizeof(e));
-    r.out.flush();
-}
-
-void RecordPipeline(const PipelineKey& k, const Variant& vs, const Variant* ps) {
-    static std::unordered_set<uint64_t> seen;  // this run's keys, so a pipeline drawn again costs one lookup
-    if (!seen.insert(Hash64(&k, sizeof(k))).second) return;
-    ListedPipeline e;
-    e.vs_shader = vs.source->hash;
-    e.vs_opt = vs.opt;
-    if (ps) {
-        e.ps_shader = ps->source->hash;
-        e.ps_opt = ps->opt;
-    }
-    e.key = k;
-    e.key.vs = 0;
-    e.key.ps = 0;
-    e.key.samples = 0;  // made at the current MSAA
-    WriteRecorded(e);
-}
-
-// a shader's microcode, the title's or the disc's
-struct ListedCode {
-    ShaderStage stage = ShaderStage::Vertex;
-    const uint32_t* code = nullptr;
-    size_t dwords = 0;
-};
-
-// a recorded variant translated and compiled as a draw does it, so its DXIL and hash match the draw's
-std::vector<uint8_t> ListedDxil(uint64_t hash, const ListedCode& s, const ShaderOptions& opt) {
-    uint64_t key = VariantKey(hash, opt);
-    ShaderInfo info;
-    std::vector<uint8_t> dxil;
-    if (FindTranslated(key, info, dxil)) return dxil;
-    std::string hlsl = TranslateShader(s.stage, s.code, s.dwords, opt, info);
-    if (!CompileHlsl(hlsl, Profile(s.stage), dxil)) return {};
-    KeepTranslation(key, info, KeyHlsl(hlsl, Profile(s.stage)));
-    return dxil;
-}
-
-// Direct3D 12's: made with the live renderer, while it is this one
-void MakeListedDxil(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code) {
-    {
-        std::shared_lock lock(g_d3d12_lock);
-        if (!g_d3d12) return;
-    }
-    std::vector<uint8_t> vs = ListedDxil(e.vs_shader, vs_code, e.vs_opt);
-    std::vector<uint8_t> ps;
-    if (ps_code) ps = ListedDxil(e.ps_shader, *ps_code, e.ps_opt);
-    if (vs.empty() || (ps_code && ps.empty())) return;
-    PipelineKey k = e.key;
-    k.vs = Hash64(vs.data(), vs.size());
-    k.ps = ps_code ? Hash64(ps.data(), ps.size()) : 0;
-    D3D12_SHADER_BYTECODE ps_bytes{};
-    if (ps_code) ps_bytes = {ps.data(), ps.size()};
-    std::shared_lock lock(g_d3d12_lock);
-    if (g_d3d12) g_d3d12->MakeListed(k, {vs.data(), vs.size()}, ps_bytes);
-}
-
-// the entry's state as Vulkan's draws key it: a colour slot only where the pixel shader writes it
-ListedState VulkanState(const PipelineKey& k, const ShaderInfo& ps, bool motion) {
-    ListedState s;
-    for (uint32_t i = 0; i < 4; i++) {
-        bool written = (ps.exports >> i & 1) && Bits(k.color_mask, 4 * i, 4);
-        s.rt_formats[i] = written ? k.rt_formats[i] : 0;
-    }
-    s.depth = k.ds_format != 0;
-    s.motion = k.motion && motion;
-    s.title_samples = k.title_samples;
-    std::copy(std::begin(k.blend), std::end(k.blend), s.blend);
-    s.color_mask = k.color_mask;
-    s.color_control = k.color_control;
-    s.su_mode = k.su_mode;
-    s.topology = k.topology;
-    return s;
-}
-
-// Direct3D 11's and Vulkan's: the entry's variants into target's shader cache as their draws ask for them; Direct3D
-// 11's state objects left to a first draw as they cost the driver little, Vulkan's pipelines made into its pipeline
-// cache as Direct3D 12's are. RTAO's streamed out draws wait for their first draw, and motion is drawn only with TAA
-// or, on Vulkan, FSR and frame generation
-void CompileListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
-    if (e.key.stream_out) return;
-    bool spirv_motion = target == ShaderTarget::Spirv && (sr::Get().fsr || sr::Get().frame_generation);
-    bool motion = sr::Get().taa || spirv_motion;
-    auto compile = [motion, target](const ListedCode& c, ShaderOptions opt, ShaderInfo& info,
-                                    std::vector<uint8_t>& out) {
-        opt.sampler_heap = false;
-        opt.motion = opt.motion && motion;
-        std::string hlsl = TranslateShader(c.stage, c.code, c.dwords, opt, info, target);
-        const wchar_t* profile = target == ShaderTarget::Spirv ? SpirvProfile(c.stage) : DxbcProfile(c.stage);
-        return CompileHlsl(hlsl, profile, out, target);
-    };
-    ShaderInfo vs_info;
-    ShaderInfo ps_info;
-    std::vector<uint8_t> vs;
-    std::vector<uint8_t> ps;
-    bool ok = compile(vs_code, e.vs_opt, vs_info, vs);
-    if (ps_code) ok = compile(*ps_code, e.ps_opt, ps_info, ps) && ok;
-    if (!ok || target != ShaderTarget::Spirv) return;
-    MakeListedVulkan(VulkanState(e.key, ps_info, motion), vs, ps_code ? &ps : nullptr);
-}
-
-void BuildListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
-    if (target == ShaderTarget::Dxil) {
-        MakeListedDxil(e, vs_code, ps_code);
-    } else {
-        CompileListed(e, vs_code, ps_code, target);
-    }
-}
-
-// on a build thread; false when the cache made it at Init or another entry did
-bool D3D12Backend::MakeListed(const PipelineKey& recorded, D3D12_SHADER_BYTECODE vs, D3D12_SHADER_BYTECODE ps) {
-    PipelineKey k = recorded;
-    k.samples = HostSamples(recorded.title_samples);
-    uint64_t key = Hash64(&k, sizeof(k));
-    if (cached_keys_.count(key)) return false;
-    {
-        std::lock_guard lock(listed_lock_);
-        if (!listed_.insert(key).second) return false;
-    }
-    BuiltPipeline b{k, vs, ps};
-    b.pso = MakePipeline(b);
-    if (!b.pso) return false;
-    StorePipeline(k, vs, ps, b.pso.Get());
-    std::lock_guard lock(built_lock_);
-    built_.push_back(std::move(b));
-    built_ready_.store(true, std::memory_order_release);
-    return true;
-}
-
-// the shaders known so far and which recorded pipelines use each; none are made before the first loading screen
-struct ListedShaders {
-    std::unordered_map<uint64_t, ListedCode> code;  // by Shader::hash
-    std::unordered_map<uint64_t, std::vector<size_t>> uses;
-    std::vector<bool> queued;
-    bool started = false;
-    bool live = false;  // a renderer listed for
-    ShaderTarget target = ShaderTarget::Dxil;  // its compiler
-};
-std::mutex g_listed_lock;
-std::atomic<uint32_t> g_listed_queued{0};
-std::atomic<uint32_t> g_listed_done{0};
-std::atomic<uint32_t> g_listed_generation{0};  // a build queued for a renderer gone since is left out
-
-ListedShaders& Listed() {
-    static ListedShaders l = [] {
-        ListedShaders made;
-        const std::vector<ListedPipeline>& list = BuiltInPipelines();
-        made.queued.resize(list.size());
-        for (size_t i = 0; i < list.size(); i++) {
-            made.uses[list[i].vs_shader].push_back(i);
-            if (list[i].ps_shader) made.uses[list[i].ps_shader].push_back(i);
-        }
-        return made;
-    }();
-    return l;
-}
-
-const ListedCode* FindCode(const ListedShaders& l, uint64_t hash) {
-    auto it = l.code.find(hash);
-    return it == l.code.end() ? nullptr : &it->second;
-}
-
-// on a build thread once both its shaders are known
-void QueueEntry(ListedShaders& l, size_t i) {
-    const ListedPipeline& e = BuiltInPipelines()[i];
-    const ListedCode* vs = FindCode(l, e.vs_shader);
-    const ListedCode* ps = e.ps_shader ? FindCode(l, e.ps_shader) : nullptr;
-    if (l.queued[i] || !vs || (e.ps_shader && !ps)) return;
-    l.queued[i] = true;
-    g_listed_queued++;
-    Post([&e, vs, ps, target = l.target, generation = g_listed_generation.load()] {
-        if (generation == g_listed_generation) BuildListed(e, *vs, ps, target);
-        g_listed_done++;
-    });
-}
-
 ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PipelineKey& k, const Variant& vs, const Variant* ps) {
     Lane& lane = L();
     if (lane.last_pso && std::memcmp(&k, &lane.last_key, sizeof(k)) == 0) return lane.last_pso;
@@ -2436,18 +2169,22 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PipelineKey& k, const Va
     }
     std::lock_guard lock(shared_lock_);
     lane.last_pso = FindPipeline(k, vs, ps);
-    lane.pipelines.emplace(key, lane.last_pso);
+    // a pipeline still building comes back null, so it is looked for again
+    if (lane.last_pso) lane.pipelines.emplace(key, lane.last_pso);
     return lane.last_pso;
 }
 
 ID3D12PipelineState* D3D12Backend::FindPipeline(const PipelineKey& k, const Variant& vs, const Variant* ps) {
-    RecordPipeline(k, vs, ps);
     if (built_ready_.load(std::memory_order_acquire)) TakeBuilt();
     uint64_t key = Hash64(&k, sizeof(k));
     auto it = pipelines_.find(key);
     if (it != pipelines_.end()) return it->second.Get();
     BuiltPipeline b{k, {vs.dxil.data(), vs.dxil.size()}};
     if (ps) b.ps = {ps->dxil.data(), ps->dxil.size()};
+    if (Async()) {
+        if (building_.insert(key).second) BuildPipeline(b);
+        return nullptr;
+    }
     g_perf.pipelines++;
     b.pso = MakePipeline(b);
     if (b.pso) {
@@ -2474,13 +2211,28 @@ ComPtr<ID3D12PipelineState> D3D12Backend::MakePipeline(const BuiltPipeline& b) c
     return pso;
 }
 
+// made and written to the cache on a build thread, its draws skipped until then
+void D3D12Backend::BuildPipeline(BuiltPipeline b) {
+    g_perf.pipelines++;
+    Post([this, b]() mutable {
+        // the cache file goes with the renderer
+        std::shared_lock lock(g_d3d12_lock);
+        if (g_d3d12 != this) return;
+        b.pso = MakePipeline(b);
+        if (b.pso) StorePipeline(b.key, b.vs, b.ps, b.pso.Get());
+        std::lock_guard built(built_lock_);
+        built_.push_back(std::move(b));
+        built_ready_.store(true, std::memory_order_release);
+    });
+}
+
 // what the build threads made and wrote to the cache, kept on the render thread
 void D3D12Backend::TakeBuilt() {
     std::lock_guard lock(built_lock_);
     built_ready_ = false;
     for (BuiltPipeline& b : built_) {
         uint64_t key = Hash64(&b.key, sizeof(b.key));
-        // a recorded pipeline and a draw's may both be made; the first stays
+        building_.erase(key);
         pipelines_.try_emplace(key, std::move(b.pso));
     }
     built_.clear();
@@ -6237,77 +5989,6 @@ bool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {
 }  // namespace
 
 std::unique_ptr<Backend> CreateBackend() { return std::make_unique<D3D12Backend>(); }
-
-ListedProgress ListedPipelines() { return {g_listed_done.load(), g_listed_queued.load()}; }
-
-// slots below a bound one get the null target format, as BindTargets gives them
-void RecordDraw(const RecordedDraw& d) {
-    ListedPipeline e;
-    e.vs_shader = d.vs_shader;
-    e.vs_opt = d.vs_opt;
-    e.vs_opt.sampler_heap = true;
-    if (d.ps_shader) {
-        e.ps_shader = d.ps_shader;
-        e.ps_opt = d.ps_opt;
-        e.ps_opt.sampler_heap = true;
-    }
-    PipelineKey& k = e.key;
-    for (uint32_t i = 0; i < 4; i++) {
-        if (!d.rt_formats[i]) continue;
-        for (uint32_t j = 0; j < i; j++) {
-            if (!k.rt_formats[j]) k.rt_formats[j] = kNullRtvFormat;
-        }
-        k.rt_formats[i] = d.rt_formats[i];
-    }
-    if (d.depth) k.ds_format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
-    k.samples = 0;
-    std::copy(std::begin(d.blend), std::end(d.blend), k.blend);
-    k.color_mask = d.color_mask;
-    k.color_control = d.color_control;
-    k.depth_control = d.depth_control;
-    k.stencil = d.stencil;
-    k.su_mode = d.su_mode;
-    std::copy(std::begin(d.poly_offset), std::end(d.poly_offset), k.poly_offset);
-    k.topology = d.topology;
-    if (d.strip_cut) k.strip_cut = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF;
-    k.stream_out = d.stream_out;
-    if (d.motion) k.motion = kMotionFormat;
-    k.title_samples = d.title_samples;
-    WriteRecorded(e);
-}
-
-// unordered_map nodes stay put, so the build threads keep pointers into code
-void StartListedPipelines() {
-    ListedShaders& l = Listed();
-    std::lock_guard lock(g_listed_lock);
-    if (l.started || !l.live) return;
-    l.started = true;
-    for (const d3d::ArchiveShader& a : d3d::ArchiveShaders()) {
-        l.code.try_emplace(a.hash, ListedCode{a.stage, a.code.data(), a.code.size()});
-    }
-    for (size_t i = 0; i < BuiltInPipelines().size(); i++) QueueEntry(l, i);
-}
-
-void QueueListed(const Shader& s) {
-    ListedShaders& l = Listed();
-    std::lock_guard lock(g_listed_lock);
-    if (!l.code.try_emplace(s.hash, ListedCode{s.stage, s.code.data(), s.code.size()}).second || !l.started) return;
-    auto uses = l.uses.find(s.hash);
-    if (uses == l.uses.end()) return;
-    for (size_t i : uses->second) QueueEntry(l, i);
-}
-
-// the next loading screen holds for what the last renderer's builds left
-void ListPipelinesFor(ShaderTarget target) {
-    ListedShaders& l = Listed();
-    std::lock_guard lock(g_listed_lock);
-    l.target = target;
-    l.live = true;
-    g_listed_generation++;
-    if (!l.started) return;
-    std::fill(l.queued.begin(), l.queued.end(), false);
-    for (size_t i = 0; i < BuiltInPipelines().size(); i++) QueueEntry(l, i);
-}
 
 }  // namespace gpu
 

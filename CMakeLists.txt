@@ -102,7 +102,7 @@ add_custom_target(build_info
     VERBATIM)
 set_source_files_properties(src/common/version.rc PROPERTIES
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_BINARY_DIR}
-    OBJECT_DEPENDS "${BUILD_INFO};${CMAKE_CURRENT_SOURCE_DIR}/src/d3d/pipeline_list.bin")
+    OBJECT_DEPENDS ${BUILD_INFO})
 target_sources(SaintsRow PRIVATE src/common/version.rc)
 add_dependencies(SaintsRow build_info)
 target_link_libraries(SaintsRow PRIVATE fidelityfx)

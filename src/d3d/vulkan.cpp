@@ -50,7 +50,6 @@
 #include "d3d/fsr_vulkan.h"
 #include "d3d/motion.h"
 #include "d3d/pass_hlsl.h"
-#include "d3d/pipeline_list.h"
 #include "d3d/renderer_common.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
@@ -594,6 +593,7 @@ struct Variant {
     std::vector<uint8_t> spirv;
     VkShaderModule module = VK_NULL_HANDLE;  // made on the render thread
     mutable uint64_t spirv_hash = 0;  // made on first use
+    std::atomic<bool> building{false};  // compiling on a build thread; spirv is read once it is done
 };
 
 // the variants this renderer built for a shader
@@ -604,8 +604,10 @@ struct SpirvShader final : ShaderHost {
 
 SpirvShader& Host(const Shader* s) { return static_cast<SpirvShader&>(*s->host[size_t(ShaderTarget::Spirv)]); }
 
+// on a build thread when async
 void BuildVariant(Variant& v, const std::string& hlsl, const wchar_t* profile) {
     if (!CompileHlsl(hlsl, profile, v.spirv, ShaderTarget::Spirv)) v.spirv.clear();
+    v.building.store(false, std::memory_order_release);
 }
 
 // the fixed function state a draw takes beyond its shaders
@@ -681,7 +683,7 @@ struct PipelineKey {
     uint32_t wireframe = 0;
 };
 
-// recorded pipelines know their shaders by SPIR-V alone
+// made once per variant
 uint64_t SpirvHash(const Variant& v) {
     if (!v.spirv_hash) v.spirv_hash = Hash64(v.spirv.data(), v.spirv.size());
     return v.spirv_hash;
@@ -933,7 +935,6 @@ class VulkanBackend final : public Backend {
 public:
     ~VulkanBackend() override;
     bool Init(uint32_t width, uint32_t height) override;
-    void MakeListed(const ListedState& s, const std::vector<uint8_t>& vs, const std::vector<uint8_t>* ps);
     void Adopt(Shader& s, const std::string& hlsl) override;
     void Draw(const State& s, const DrawArgs& a) override;
     void Clear(const State& s, uint32_t flags, const float color[4], float z, uint32_t stencil,
@@ -976,6 +977,7 @@ private:
     static PFN_vkVoidFunction UiFunction(const char* name, void* self);
     void LoadPipelineCache();
     void SavePipelineCache(bool wait);
+    void WritePipelineCache() const;
 
     // resources
     bool CreateImage(const ImageDesc& d, Image& out);
@@ -1036,9 +1038,11 @@ private:
     VkShaderModule Module(Variant& v);
     VkShaderModule Module(const std::vector<uint8_t>& spirv);
     VkPipeline EnsurePipeline(const PipelineKey& k);
-    VkPipeline TakeListed(uint64_t key);
-    VkPipeline MakePipeline(const PipelineKey& k);
-    VkPipeline CreatePipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule ps);
+    VkPipeline MakePipeline(const PipelineKey& k, uint64_t key);
+    VkPipeline CreatePipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule ps,
+                              VkPipelineCreateFlags flags = 0);
+    void TakeBuilt();
+    bool Async() const { return app::Get().async_shaders && !cap_; }
     VkPipeline EnsurePass(Pass p, VkFormat format, uint32_t samples = 1);
 
     // textures
@@ -1074,7 +1078,6 @@ private:
     bool BindTargets(const State& s, const ShaderInfo& ps, Bound& b, bool motion = false);
     void TitleDrawConstants(const State& s, const Bound& b, DrawConstants& c) const;
     void FillKeyStates(const State& s, float scale, StateKey& k) const;
-    RecordedDraw Recorded(const State& s, const StateKey& k, const Bound& b, VkPrimitiveTopology topo) const;
     bool UploadIndices(const DrawArgs& a, VkPrimitiveTopology& topo, uint32_t& count, uint32_t& min, uint32_t& max);
     bool UploadDirectIndices(const DrawArgs& a, uint32_t& min, uint32_t& max);
     void UploadStreams(const DrawArgs& a, const ShaderInfo& vs, uint32_t min, uint32_t max);
@@ -1408,10 +1411,12 @@ private:
     std::unordered_multimap<uint64_t, Resolved> spare_resolved_;  // earlier formats or sizes of a key
     std::unordered_map<uint32_t, CpuRead> cpu_reads_;  // by address
     std::unordered_map<uint64_t, VkPipeline> pipelines_;  // by PipelineHash
-    RecordedDraw recorded_;  // the last draw added to the recorded list
-    std::mutex listed_lock_;
-    std::unordered_map<uint64_t, VkPipeline> listed_;  // recorded pipelines no draw took yet, by PipelineHash
     std::vector<Variant*> moduled_;  // variants holding this device's modules
+    // pipelines the build threads made, by PipelineHash
+    std::vector<std::pair<uint64_t, VkPipeline>> built_;
+    std::mutex built_lock_;
+    std::atomic<bool> built_ready_{false};
+    bool cache_control_ = false;  // a pipeline can be asked of the cache alone
     uint64_t pipelines_made_ = 0;
     uint64_t pipelines_saved_ = 0;  // pipelines_made_ at the last cache write
     std::chrono::steady_clock::time_point cache_saved_ = std::chrono::steady_clock::now();
@@ -1508,7 +1513,7 @@ private:
     double fps_ = 0;
 };
 
-// the renderer build threads make listed pipelines with, held shared while one does
+// the renderer build threads make pipelines and save the cache with, held shared while one does
 std::shared_mutex g_vulkan_lock;
 VulkanBackend* g_vulkan = nullptr;
 
@@ -1581,7 +1586,7 @@ VulkanBackend::~VulkanBackend() {
             v->module = VK_NULL_HANDLE;
         }
         for (auto& [key, p] : pipelines_) vkDestroyPipeline(device_, p, nullptr);
-        for (auto& [key, p] : listed_) vkDestroyPipeline(device_, p, nullptr);
+        for (auto& [key, p] : built_) vkDestroyPipeline(device_, p, nullptr);
         for (auto& [key, p] : pass_pipelines_) vkDestroyPipeline(device_, p, nullptr);
         for (auto& [key, m] : pass_modules_) vkDestroyShaderModule(device_, m, nullptr);
         for (auto& [key, s] : samplers_) vkDestroySampler(device_, s, nullptr);
@@ -1640,7 +1645,6 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
         std::unique_lock lock(g_vulkan_lock);
         g_vulkan = this;
     }
-    ListPipelinesFor(ShaderTarget::Spirv);
     return true;
 }
 
@@ -1736,11 +1740,13 @@ bool VulkanBackend::CreateDevice() {
     precise_ = has.features.occlusionQueryPrecise;
     robust_ = has.features.robustBufferAccess;
     mirror_once_ = has12.samplerMirrorClampToEdge;
+    cache_control_ = has13.pipelineCreationCacheControl;
 
     std::vector<const char*> names = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
     if (HasExtension(ext, VK_EXT_HDR_METADATA_EXTENSION_NAME)) names.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     f13.dynamicRendering = f13.synchronization2 = VK_TRUE;
+    f13.pipelineCreationCacheControl = cache_control_;
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &f13};
     f12.timelineSemaphore = VK_TRUE;
     f12.samplerMirrorClampToEdge = mirror_once_;
@@ -2128,34 +2134,39 @@ void VulkanBackend::LoadPipelineCache() {
     if (vkCreatePipelineCache(device_, &ci, nullptr, &cache_) != VK_SUCCESS) cache_ = VK_NULL_HANDLE;
 }
 
-// written whole through a temporary file, so a crash mid write keeps the last one; on a build thread unless waited
-// for, one write at a time as the build threads may hold two
+// on a build thread unless waited for, as the cache's copy is tens of MB
 void VulkanBackend::SavePipelineCache(bool wait) {
-    size_t size = 0;
-    if (!cache_ || vkGetPipelineCacheData(device_, cache_, &size, nullptr) != VK_SUCCESS || !size) return;
-    auto data = std::make_shared<std::vector<char>>(size);
-    if (vkGetPipelineCacheData(device_, cache_, &size, data->data()) != VK_SUCCESS) return;
     pipelines_saved_ = pipelines_made_;
     cache_saved_ = std::chrono::steady_clock::now();
-    auto write = [data, size] {
-        static std::mutex writing;
-        std::lock_guard lock(writing);
-        std::filesystem::path dir = app::ExeDir() / "cache";
-        std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
-        std::filesystem::path tmp = dir / "pipelines_vulkan.tmp";
-        {
-            std::ofstream out{tmp, std::ios::binary};
-            out.write(data->data(), std::streamsize(size));
-            if (!out) return;
-        }
-        std::filesystem::rename(tmp, dir / "pipelines_vulkan.bin", ec);
-    };
     if (wait) {
-        write();
-    } else {
-        Post(write);
+        WritePipelineCache();
+        return;
     }
+    Post([this] {
+        std::shared_lock lock(g_vulkan_lock);
+        if (g_vulkan == this) WritePipelineCache();
+    });
+}
+
+// written whole through a temporary file, so a crash mid write keeps the last one; one write at a time as the build
+// threads may hold two
+void VulkanBackend::WritePipelineCache() const {
+    static std::mutex writing;
+    std::lock_guard lock(writing);
+    size_t size = 0;
+    if (!cache_ || vkGetPipelineCacheData(device_, cache_, &size, nullptr) != VK_SUCCESS || !size) return;
+    std::vector<char> data(size);
+    if (vkGetPipelineCacheData(device_, cache_, &size, data.data()) != VK_SUCCESS) return;
+    std::filesystem::path dir = app::ExeDir() / "cache";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::filesystem::path tmp = dir / "pipelines_vulkan.tmp";
+    {
+        std::ofstream out{tmp, std::ios::binary};
+        out.write(data.data(), std::streamsize(size));
+        if (!out) return;
+    }
+    std::filesystem::rename(tmp, dir / "pipelines_vulkan.bin", ec);
 }
 
 // Resources
@@ -2834,7 +2845,6 @@ void VulkanBackend::Adopt(Shader& s, const std::string&) {
         if (s.stage == ShaderStage::Pixel) spirv->first_fetch = FindFirstFetch(s.code.data(), s.code.size());
         host = std::move(spirv);
     }
-    QueueListed(s);
 }
 
 Variant* VulkanBackend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
@@ -2844,6 +2854,7 @@ Variant* VulkanBackend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
         last.shader = s;
         last.opt = opt;
     }
+    if (last.variant->building.load(std::memory_order_acquire)) return nullptr;
     return last.variant->spirv.empty() ? nullptr : last.variant;
 }
 
@@ -2856,7 +2867,12 @@ Variant* VulkanBackend::FindVariant(Shader* s, const ShaderOptions& opt) {
     const wchar_t* profile = SpirvProfile(s->stage);
     g_perf.shaders++;
     if (FindHlsl(hlsl, profile, v->spirv, ShaderTarget::Spirv)) return v.get();
-    BuildVariant(*v, hlsl, profile);
+    if (Async()) {
+        v->building = true;
+        Post([variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); });
+    } else {
+        BuildVariant(*v, hlsl, profile);
+    }
     return v.get();
 }
 
@@ -2877,26 +2893,16 @@ VkShaderModule VulkanBackend::Module(Variant& v) {
     return v.module;
 }
 
-// a draw's pipeline, made once; null when the driver refuses it
+// a draw's pipeline, made once; null while it builds or when the driver refuses it
 VkPipeline VulkanBackend::EnsurePipeline(const PipelineKey& k) {
     if (last_pipeline_ && std::memcmp(&last_key_, &k, sizeof(k)) == 0) return last_pipeline_;
+    if (built_ready_.load(std::memory_order_acquire)) TakeBuilt();
     uint64_t key = PipelineHash(k, SpirvHash(*k.vs), k.ps ? SpirvHash(*k.ps) : 0);
     auto [it, added] = pipelines_.try_emplace(key, VK_NULL_HANDLE);
-    if (added) it->second = TakeListed(key);
-    if (added && !it->second) it->second = MakePipeline(k);
+    if (added) it->second = MakePipeline(k, key);
     last_key_ = k;
     last_pipeline_ = it->second;
     return it->second;
-}
-
-// a recorded pipeline a build thread made, handed to the draw that wants it
-VkPipeline VulkanBackend::TakeListed(uint64_t key) {
-    std::lock_guard lock(listed_lock_);
-    auto it = listed_.find(key);
-    if (it == listed_.end()) return VK_NULL_HANDLE;
-    VkPipeline p = it->second;
-    listed_.erase(it);
-    return p;
 }
 
 // the state draws change without a new pipeline
@@ -2912,18 +2918,45 @@ constexpr VkDynamicState kDrawDynamic[] = {
     VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
 };
 
-VkPipeline VulkanBackend::MakePipeline(const PipelineKey& k) {
+// one the pipeline cache holds is made at once; any other on a build thread when async, its draws skipped until then
+VkPipeline VulkanBackend::MakePipeline(const PipelineKey& k, uint64_t key) {
     VkShaderModule vs = Module(*const_cast<Variant*>(k.vs));
     VkShaderModule ps = k.ps ? Module(*const_cast<Variant*>(k.ps)) : VK_NULL_HANDLE;
     if (!vs || (k.ps && !ps)) return VK_NULL_HANDLE;
-    VkPipeline out = CreatePipeline(k, vs, ps);
     g_perf.pipelines++;
-    pipelines_made_++;
-    return out;
+    if (!Async()) {
+        pipelines_made_++;
+        return CreatePipeline(k, vs, ps);
+    }
+    if (cache_control_) {
+        VkPipeline cached = CreatePipeline(k, vs, ps, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+        if (cached) return cached;
+    }
+    Post([this, k, vs, ps, key] {
+        std::shared_lock lock(g_vulkan_lock);
+        if (g_vulkan != this) return;
+        VkPipeline made = CreatePipeline(k, vs, ps);
+        std::lock_guard built(built_lock_);
+        built_.emplace_back(key, made);
+        built_ready_.store(true, std::memory_order_release);
+    });
+    return VK_NULL_HANDLE;
+}
+
+// what the build threads made, kept on the render thread
+void VulkanBackend::TakeBuilt() {
+    std::lock_guard lock(built_lock_);
+    built_ready_ = false;
+    for (auto [key, made] : built_) {
+        pipelines_[key] = made;
+        if (made) pipelines_made_++;
+    }
+    built_.clear();
 }
 
 // k's state over the modules, ps null for none; any thread, its variants unread
-VkPipeline VulkanBackend::CreatePipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule ps) {
+VkPipeline VulkanBackend::CreatePipeline(const PipelineKey& k, VkShaderModule vs, VkShaderModule ps,
+                                         VkPipelineCreateFlags flags) {
     VkPipelineShaderStageCreateInfo stages[2] = {};
     uint32_t n = 0;
     auto stage = [&](VkShaderStageFlagBits bit, VkShaderModule m) {
@@ -2982,6 +3015,7 @@ VkPipeline VulkanBackend::CreatePipeline(const PipelineKey& k, VkShaderModule vs
     ri.pColorAttachmentFormats = k.colors;
     ri.depthAttachmentFormat = ri.stencilAttachmentFormat = k.depth;
     VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &ri};
+    gi.flags = flags;
     gi.stageCount = n;
     gi.pStages = stages;
     gi.pVertexInputState = &input;
@@ -2994,40 +3028,12 @@ VkPipeline VulkanBackend::CreatePipeline(const PipelineKey& k, VkShaderModule vs
     gi.pDynamicState = &dy;
     gi.layout = draw_layout_;
     VkPipeline out = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(device_, cache_, 1, &gi, nullptr, &out) != VK_SUCCESS) {
+    VkResult r = vkCreateGraphicsPipelines(device_, cache_, 1, &gi, nullptr, &out);
+    if (r == VK_SUCCESS) return out;
+    if (r != VK_PIPELINE_COMPILE_REQUIRED) {
         LOGE("Vulkan: pipeline %016llx failed", static_cast<unsigned long long>(Hash64(&k, sizeof(k))));
-        out = VK_NULL_HANDLE;
     }
-    return out;
-}
-
-// a recorded pipeline kept for the draw that wants it
-void VulkanBackend::MakeListed(const ListedState& s, const std::vector<uint8_t>& vs, const std::vector<uint8_t>* ps) {
-    PipelineKey k;
-    std::copy(std::begin(s.blend), std::end(s.blend), k.blend);
-    k.color_mask = s.color_mask;
-    k.alpha_to_coverage = Bits(s.color_control, 4, 1);
-    for (uint32_t i = 0; i < 4; i++) k.colors[i] = Vk(DXGI_FORMAT(s.rt_formats[i]));
-    if (s.motion) k.colors[kMotionTarget] = kMotionFormat;
-    k.depth = s.depth ? kDepthFormat : VK_FORMAT_UNDEFINED;
-    k.samples = HostSamples(s.title_samples);
-    // D3D12_PRIMITIVE_TOPOLOGY_TYPE point 1, line 2, triangle 3
-    VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    if (s.topology == 1) topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
-    if (s.topology == 2) topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
-    k.topology = uint32_t(topology);
-    k.wireframe = wireframe_ && Bits(s.su_mode, 3, 2) && Bits(s.su_mode, 5, 3) == 1;
-    VkShaderModule vm = Module(vs);
-    VkShaderModule pm = ps ? Module(*ps) : VK_NULL_HANDLE;
-    VkPipeline made = VK_NULL_HANDLE;
-    if (vm && (!ps || pm)) made = CreatePipeline(k, vm, pm);
-    vkDestroyShaderModule(device_, vm, nullptr);
-    vkDestroyShaderModule(device_, pm, nullptr);
-    if (!made) return;
-    uint64_t ps_hash = ps ? Hash64(ps->data(), ps->size()) : 0;
-    uint64_t key = PipelineHash(k, Hash64(vs.data(), vs.size()), ps_hash);
-    std::lock_guard lock(listed_lock_);
-    if (!listed_.try_emplace(key, made).second) vkDestroyPipeline(device_, made, nullptr);
+    return VK_NULL_HANDLE;
 }
 
 // kPassHlsl's vertex shader and the pass's pixel shader into format, made once; null when they can't be
@@ -3879,37 +3885,6 @@ VkPrimitiveTopology TopologyClass(VkPrimitiveTopology t) {
     return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 }
 
-// the draw's state for the recorded list, Direct3D 12's formats and topology types
-RecordedDraw VulkanBackend::Recorded(const State& s, const StateKey& k, const Bound& b,
-                                     VkPrimitiveTopology topo) const {
-    RecordedDraw r;
-    r.vs_shader = s.vs->hash;
-    r.ps_shader = s.ps ? s.ps->hash : 0;
-    for (uint32_t i = 0; i < 4; i++) {
-        if (b.colors[i] == VK_FORMAT_UNDEFINED) continue;
-        r.rt_formats[i] = ColorFormat(EdramColorFormat(Bits(ColorInfo(s, i), 16, 4)));
-    }
-    r.depth = b.ds != nullptr;
-    r.motion = b.motion;
-    r.title_samples = SurfaceSamples(s);
-    // D3D12_PRIMITIVE_TOPOLOGY_TYPE point 1, line 2, triangle 3
-    VkPrimitiveTopology type = TopologyClass(topo);
-    r.topology = 3;
-    if (type == VK_PRIMITIVE_TOPOLOGY_POINT_LIST) r.topology = 1;
-    if (type == VK_PRIMITIVE_TOPOLOGY_LINE_LIST) r.topology = 2;
-    bool strip = topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
-    // PA_SU_SC_MODE_CNTL multi_prim_ib_ena: strips restart at an all ones index
-    r.strip_cut = strip && Bits(s.Reg(kPaSuScModeCntl), 21, 1);
-    std::copy(std::begin(k.blend), std::end(k.blend), r.blend);
-    r.color_mask = k.color_mask;
-    r.color_control = k.color_control;
-    r.depth_control = k.depth_control;
-    r.stencil = k.stencil;
-    r.su_mode = k.su_mode;
-    std::copy(std::begin(k.poly_offset), std::end(k.poly_offset), r.poly_offset);
-    return r;
-}
-
 void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
     if (!s.vs || !s.consts || !s.fetch || !a.count) return;
     if (SkyDraw(s)) sky_drawn_ = true;
@@ -3991,16 +3966,6 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
         Variant* streamed = RayVariant(s.vs, ray_opt, ray.stream);
         if (streamed) pk.vs = streamed;
         else ray_vertices = 0;
-    }
-    RecordedDraw recorded = Recorded(s, k, bound, topo);
-    recorded.vs_opt = vs_opt;
-    recorded.ps_opt = ps_opt;
-    recorded.vs_opt.motion = bound.motion;
-    recorded.ps_opt.motion = bound.motion;
-    if (ray_vertices) recorded.stream_out = ray.stream;
-    if (std::memcmp(&recorded, &recorded_, sizeof(recorded)) != 0) {
-        recorded_ = recorded;
-        RecordDraw(recorded);
     }
     VkPipeline pipeline = EnsurePipeline(pk);
     if (!pipeline) return;
@@ -4582,8 +4547,8 @@ void VulkanBackend::Present(const uint32_t front[6]) {
         fps_start_ = now;
     }
     if (diag::Perf()) LogPerf();
-    // new pipelines reach the cache file within a minute, the game may quit without the renderer going
-    if (pipelines_made_ != pipelines_saved_ && now - cache_saved_ > std::chrono::seconds(60)) SavePipelineCache(false);
+    // new pipelines reach the cache file within seconds, the game may quit without the renderer going
+    if (pipelines_made_ != pipelines_saved_ && now - cache_saved_ > std::chrono::seconds(10)) SavePipelineCache(false);
     ApplySettings();
 }
 
@@ -6070,10 +6035,5 @@ bool VulkanBackend::QueryResult(uint32_t q, uint32_t& samples) {
 }  // namespace
 
 std::unique_ptr<Backend> CreateVulkanBackend() { return std::make_unique<VulkanBackend>(); }
-
-void MakeListedVulkan(const ListedState& s, const std::vector<uint8_t>& vs, const std::vector<uint8_t>* ps) {
-    std::shared_lock lock(g_vulkan_lock);
-    if (g_vulkan) g_vulkan->MakeListed(s, vs, ps);
-}
 
 }  // namespace gpu

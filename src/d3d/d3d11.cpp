@@ -579,6 +579,7 @@ private:
     void Occlusion(const State& s, const OcclusionArgs& a);
     void ShadowMask(const State& s, const OcclusionArgs& a);
     void ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]);
+    void TakeCascades(const SunCascades& c);
     ID3D11BlendState* OcclusionBlend();
     // the volumetric clouds over the sky's pixels
     void VolumetricClouds(const State& s, const OcclusionArgs& a);
@@ -706,6 +707,11 @@ private:
     PassTarget sky_mask_;  // 1 where the sky draws, at the scene's samples
     bool sky_drawn_ = false;       // since the last colour or stencil clear
     bool clouds_pending_ = false;  // a marker came, the sky still to draw
+    // the sun shadow cascades the sun map's receivers read, and their rows
+    uint32_t cascade_count_ = 0;
+    uint32_t cascade_bases_[kSunCascades] = {};
+    ComPtr<ID3D11Buffer> cascade_rows_;
+    ComPtr<ID3D11ShaderResourceView> cascade_rows_view_;
     OcclusionArgs clouds_args_;
 
     // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
@@ -1687,6 +1693,13 @@ void D3D11Backend::BindTextures(const State& s, const ShaderInfo& info, ShaderSt
         uint32_t slot = i < info.sampler_slots.size() ? info.sampler_slots[i] : i;
         if (slot < kDxbcSamplers && !samplers[slot]) samplers[slot] = Sampler(b, fetch);
     }
+    if (side == 1 && cascade_count_ && used <= kCascadeSlot) {
+        views[kCascadeSlot] = cascade_rows_view_.Get();
+        for (uint32_t i = 0; i < cascade_count_; i++) {
+            auto map = resolved_.find(ResolvedKey(cascade_bases_[i], 0));
+            if (map != resolved_.end()) views[kCascadeSlot + 1 + i] = map->second.srv.Get();
+        }
+    }
     Binds& last = binds_;
     if (!last.valid || std::memcmp(last.views[side], views, sizeof(views)) != 0) {
         std::memcpy(last.views[side], views, sizeof(views));
@@ -2001,7 +2014,9 @@ void D3D11Backend::Draw(const State& s, const DrawArgs& a) {
     ps_opt.alpha_test = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
     FlatFetches(s, s.vs->info, vs_opt.flat);
     if (s.ps) FlatFetches(s, s.ps->info, ps_opt.flat);
-    if (s.ps && sr::Get().shadow_filter != sr::kFilterSharp) ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
+    if (s.ps && (sr::Get().shadow_filter != sr::kFilterSharp || cascade_count_)) {
+        ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
+    }
     Variant* vs = EnsureVariant(s.vs, vs_opt);
     // no pixel shader: a depth only draw
     Variant* ps = s.ps ? EnsureVariant(s.ps, ps_opt) : nullptr;
@@ -2115,8 +2130,10 @@ void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
-    // the cascades are read by Direct3D 12 alone so far
-    if (flags & kClearSunCascades) return;
+    if (flags & kClearSunCascades) {
+        if (rect) TakeCascades(SunCascadesAt(UnpackOcclusion(color, z, stencil, *rect).method));
+        return;
+    }
     // the sky draws after the clouds' marker: they go in before the scene's next resolve
     if (flags & kClearClouds) {
         clouds_pending_ = rect != nullptr;
@@ -2874,7 +2891,10 @@ bool D3D11Backend::SkyDraw(const State& s) {
 
 // SHADOW FILTERING's flag on each depth resolve the pixel shader samples
 void D3D11Backend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]) {
-    uint8_t mode = sr::Get().shadow_filter == sr::kFilterPcss ? kShadowPcss : kShadowSoft;
+    uint32_t filter = sr::Get().shadow_filter;
+    uint8_t mode = filter == sr::kFilterPcss ? kShadowPcss : filter == sr::kFilterSoft ? kShadowSoft : 0;
+    if (cascade_count_ && info.textures.size() <= kCascadeSlot) mode |= kShadowCascades;
+    if (!mode) return;
     for (uint32_t i = 0; i < info.textures.size() && i < 32; i++) {
         uint32_t fetch[6];
         ReadFetch(s, info.textures[i].fetch, fetch);
@@ -2882,6 +2902,32 @@ void D3D11Backend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t f
         bool depth = t.format == xenos::TexFormat::k_24_8 || t.format == xenos::TexFormat::k_24_8_FLOAT;
         if (depth && FindResolved(t, info.textures[i])) flags[i] |= mode;
     }
+}
+
+// the cascades the marker names, from the receivers' next draw on: their maps resolved before it
+void D3D11Backend::TakeCascades(const SunCascades& c) {
+    cascade_count_ = 0;
+    float rows[kCascadeRows][4] = {};
+    if (!c.count || !CascadeRows(c, rows)) return;
+    uint32_t count = 0;
+    for (; count < std::min(c.count, kSunCascades); count++) {
+        auto map = resolved_.find(ResolvedKey(c.bases[count], 0));
+        if (map == resolved_.end() || !map->second.srv) break;
+        cascade_bases_[count] = c.bases[count];
+    }
+    rows[kCascadeRows - 1][0] = std::bit_cast<float>(count);
+    if (!cascade_rows_) {
+        D3D11_BUFFER_DESC d{sizeof(rows), D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0,
+                            D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16};
+        if (FAILED(dev_->CreateBuffer(&d, nullptr, &cascade_rows_))) return;
+        if (FAILED(dev_->CreateShaderResourceView(cascade_rows_.Get(), nullptr, &cascade_rows_view_))) {
+            cascade_rows_.Reset();
+            return;
+        }
+    }
+    ctx_->UpdateSubresource(cascade_rows_.Get(), 0, nullptr, rows, 0, 0);
+    cascade_count_ = count;
+    Unbind();
 }
 
 // Motion vectors

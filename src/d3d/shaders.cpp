@@ -528,6 +528,8 @@ private:
     std::string body_;
     int indent_ = 0;
     bool index_written_ = false;  // vertex: r0.x, where the vertex's index arrives, written
+    bool straight_ = true;        // no jumps, calls or loops: emitted in the order it runs
+    bool own_fetches_ = false;    // vertex: a fetch at the vertex's own index, read from g_fetched
     // pixel: per register the flagged texture plus one its last 2D fetch read, 0 none (CompareSite)
     uint8_t fetched_[64] = {};
     uint32_t coords_kept_ = 0;  // textures whose fetches keep their coordinates in g_tc<i>
@@ -802,7 +804,11 @@ void Translator::EmitVertexFetch(const Fetch& f, uint32_t address) {
     info_.fetches.push_back({uint16_t(address), uint8_t(f.VertexConst()), uint8_t(f.Dst())});
     Open(f.Predicated() ? (f.PredCondition() ? "if (p)" : "if (!p)") : "");
     std::string index = Reg(f.Src(), f.SrcRel()) + "." + kComp[f.IndexComponent()];
-    Line(F("float4 fv = VertexFetch(%u, %s);", k, index.c_str()));
+    // past a jump r0.x may have changed since Run started
+    bool fetched = own_index && straight_;
+    own_fetches_ = own_fetches_ || fetched;
+    if (fetched) Line(F("float4 fv = g_fetched[%u];", k));
+    else Line(F("float4 fv = VertexFetch(%u, %s);", k, index.c_str()));
     EmitWrite(Reg(f.Dst(), f.DstRel()), f.DstSwizzle(), "fv");
     NoteWrite(f.Dst(), f.DstRel(), Bits(f.DstSwizzle(), 0, 3) != 7);
     Close();
@@ -1278,11 +1284,20 @@ std::string Translator::Translate() {
     std::vector<Cf> cfs = ParseControlFlow(code_, dwords_);
     bool branches = std::any_of(cfs.begin(), cfs.end(), [](const Cf& cf) { return cf.Branches(); });
     indent_ = 1;
+    straight_ = !branches;
     if (branches) EmitDispatch(cfs);
     else EmitStraight(cfs);
     info_.kills = body_.find("Kill(") != std::string::npos;
     std::string prev = opt_.motion && !Pixel() ? "\nvoid RunPrev() {\n" + PrevBody(body_) + "}\n" : "";
-    return Head() + "\nvoid Run() {\n" + body_ + "}\n" + prev + Entry();
+    // one VertexFetch in a loop instead of one inlined per fetch, which made FXC take seconds a vertex shader
+    std::string fetched;
+    std::string fetch;
+    if (own_fetches_) {
+        size_t n = info_.fetches.size();
+        fetched = F("static float4 g_fetched[%zu];\n", n);
+        fetch = F("    [loop] for (uint k = 0; k < %zu; k++) g_fetched[k] = VertexFetch(k, r[0].x);\n", n);
+    }
+    return Head() + fetched + "\nvoid Run() {\n" + fetch + body_ + "}\n" + prev + Entry();
 }
 
 }  // namespace

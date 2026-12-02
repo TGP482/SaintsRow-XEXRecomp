@@ -1269,6 +1269,27 @@ void ShadowMask(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView&
 
 namespace {
 
+constexpr uint32_t kCascadeSets = 8;  // one a frame, read by the render thread frames later
+gpu::SunCascades g_cascade_sets[kCascadeSets];
+uint32_t g_cascade_next = 0;
+
+}  // namespace
+
+// with or without targets bound, as the sun map binds its own
+void SunCascadesDrawn(uint32_t dev, const gpu::SunCascades& c) {
+    gpu::OcclusionArgs a;
+    a.method = g_cascade_next++ % kCascadeSets;
+    g_cascade_sets[a.method] = c;
+    float color[4];
+    float z = 0;
+    uint32_t stencil = 0;
+    gpu::Rect rect{};
+    gpu::PackOcclusion(a, color, z, stencil, rect);
+    ClearNow(dev, gpu::kClearSunCascades, color, z, stencil, &rect);
+}
+
+namespace {
+
 constexpr uint32_t kMotionCameras = 16;  // a few a frame, read by the render thread frames later
 gpu::MotionCamera g_motion_cameras[kMotionCameras];
 uint32_t g_motion_next = 0;
@@ -1867,4 +1888,5 @@ PPC_FUNC(GUEST(D3DQuery_GetData)) {
 }  // namespace d3d
 
 gpu::CloudView gpu::CloudViewAt(uint32_t slot) { return d3d::g_cloud_views[slot % d3d::kCloudViews]; }
+gpu::SunCascades gpu::SunCascadesAt(uint32_t slot) { return d3d::g_cascade_sets[slot % d3d::kCascadeSets]; }
 gpu::MotionCamera gpu::MotionCameraAt(uint32_t slot) { return d3d::g_motion_cameras[slot % d3d::kMotionCameras]; }

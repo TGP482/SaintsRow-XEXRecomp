@@ -1,13 +1,15 @@
 // Sun shadow cascades past 1x DRAW DISTANCE. The sun map is fitted to every shadow caster in view out to the draw
 // distance, so far ones resize it as the view turns. Sharper maps are drawn first at 1x, 2x and 4x the stock reach
 // while below the distance: each run leaves out the casters further across the sun than its reach, fits the map to
-// the rest and draws them into its own resolve. The game's own run comes last, so its matrices stay the receivers'.
+// the rest and draws them into its own resolve. The game's own run comes last, so its matrices stay the receivers',
+// which the renderer reprojects into the sharper maps.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vector>
 
 #include "common/settings.h"
+#include "game/render_state.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
@@ -30,7 +32,7 @@ constexpr uint32_t kDepthRangeBytes = 8;
 constexpr uint32_t kFetchBase = 4;  // the texture's fetch constant dword 1, the base from bit 12
 constexpr uint32_t kBaseMask = 0xFFFFF000;
 constexpr float kStockReach = 60;  // R_tree_shadow_dist
-constexpr uint32_t kMaxCascades = 3;
+constexpr uint32_t kMaxCascades = gpu::kSunCascades;
 constexpr uint32_t kMapBytes = 960 * 960 * 4;
 
 struct Vec {
@@ -85,6 +87,10 @@ void ShowAgain(const std::vector<Hidden>& hidden) {
     for (const Hidden& h : hidden) W32(h.entry + kCasterSkip, h.flags);
 }
 
+void ReadMatrix(uint32_t va, float (&out)[16]) {
+    for (uint32_t i = 0; i < 16; i++) out[i] = GF(va + i * 4);
+}
+
 uint32_t CascadeBase(uint32_t i) {
     if (!g_bases[i]) g_bases[i] = mem::PhysicalFromVirtual(mem::AllocPhysical(kMapBytes, 0, 0, 0xFFFFFFFF, 4096));
     return g_bases[i];
@@ -101,6 +107,7 @@ PPC_FUNC(GUEST(ShadowMap_Draw)) {
     Vec eye = GV(state);
     Vec sun = GV(SYM_SunLightDir);
     float length = std::sqrt(Dot(sun, sun));
+    gpu::SunCascades drawn;
     if (mult > 1 && length > 0) {
         sun = {sun.x / length, sun.y / length, sun.z / length};
         Saved camera(base, SYM_SunCamera, kMatrixBytes);
@@ -118,10 +125,15 @@ PPC_FUNC(GUEST(ShadowMap_Draw)) {
             GUEST_ORIG(ShadowMap_Draw)(ctx, base);
             W32(fetch, stock);
             ShowAgain(hidden);
+            ReadMatrix(context + kContextSunMatrix, drawn.uv[i]);
+            drawn.bases[i] = at;
+            drawn.count = i + 1;
         }
         camera.Restore(base);
         matrix.Restore(base);
         range.Restore(base);
+        ReadMatrix(context + kContextSunMatrix, drawn.uv[kMaxCascades]);
     }
+    d3d::SunCascadesDrawn(sr::ThreadDevice(ctx), drawn);
     GUEST_ORIG(ShadowMap_Draw)(ctx, base);
 }

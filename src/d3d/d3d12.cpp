@@ -800,6 +800,8 @@ private:
     Resolved* FindResolved(const xenos::TextureFetch& t, const TextureBinding& b, ShaderStage stage, uint32_t slot);
     void TexFlags(const State& s, const ShaderInfo& info, ShaderStage stage, uint8_t flags[32]);
     void ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]);
+    void TakeCascades(const SunCascades& c);
+    void CascadeViews(uint32_t table);
     Shown FillTextureView(const TextureBinding& b, const uint32_t fetch[6], D3D12_CPU_DESCRIPTOR_HANDLE at,
                           ShaderStage stage, uint32_t slot);
     uint32_t MakeTextureView(const ViewKey& key, const D3D12_SHADER_RESOURCE_VIEW_DESC& v);
@@ -1072,6 +1074,11 @@ private:
     uint32_t sky_mask_samples_ = 0;
     std::atomic<bool> sky_drawn_{false};  // since the last colour or stencil clear
     bool clouds_pending_ = false;  // a marker came, the sky still to draw
+    // the sun shadow cascades the sun map's receivers read, and their rows per frame in flight
+    uint32_t cascade_count_ = 0;
+    uint32_t cascade_bases_[kSunCascades] = {};
+    ComPtr<ID3D12Resource> cascade_rows_[kFrames];
+    float* cascade_mapped_[kFrames] = {};
     OcclusionArgs clouds_args_;
     // motion vectors: as the scene's draws wrote them, then completed by reprojecting the depth where none did
     struct Motion {
@@ -2888,15 +2895,66 @@ void D3D12Backend::TexFlags(const State& s, const ShaderInfo& info, ShaderStage 
     }
 }
 
-// SHADOW FILTERING's flag on each depth resolve the pixel shader samples
+// SHADOW FILTERING's and the cascades' flags on each depth resolve the pixel shader samples
 void D3D12Backend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]) {
-    uint8_t mode = sr::Get().shadow_filter == sr::kFilterPcss ? kShadowPcss : kShadowSoft;
+    uint32_t filter = sr::Get().shadow_filter;
+    uint8_t mode = filter == sr::kFilterPcss ? kShadowPcss : filter == sr::kFilterSoft ? kShadowSoft : 0;
+    if (cascade_count_ && info.textures.size() <= kCascadeSlot) mode |= kShadowCascades;
+    if (!mode) return;
     for (uint32_t i = 0; i < info.textures.size() && i < 32; i++) {
         uint32_t fetch[6];
         ReadFetch(s, info.textures[i].fetch, fetch);
         xenos::TextureFetch t = xenos::DecodeTextureFetch(fetch);
         bool depth = t.format == xenos::TexFormat::k_24_8 || t.format == xenos::TexFormat::k_24_8_FLOAT;
         if (depth && FindResolved(t, info.textures[i], ShaderStage::Pixel, i)) flags[i] |= mode;
+    }
+}
+
+// the cascades the marker names, from the receivers' next draw on: their maps resolved before it, their rows in this
+// frame's buffer
+void D3D12Backend::TakeCascades(const SunCascades& c) {
+    cascade_count_ = 0;
+    float rows[kCascadeRows][4] = {};
+    if (!c.count || !CascadeRows(c, rows)) return;
+    uint32_t count = 0;
+    for (; count < std::min(c.count, kSunCascades); count++) {
+        auto map = resolved_.find(ResolvedKey(c.bases[count], 0));
+        if (map == resolved_.end() || !map->second.res) break;
+        Resolved& r = map->second;
+        Transition(r.res.Get(), r.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        cascade_bases_[count] = c.bases[count];
+    }
+    rows[kCascadeRows - 1][0] = std::bit_cast<float>(count);
+    uint32_t f = uint32_t(frame_ % kFrames);
+    if (!cascade_rows_[f]) {
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
+        D3D12_RESOURCE_DESC d = BufferDesc(sizeof(rows));
+        HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                   nullptr, IID_PPV_ARGS(&cascade_rows_[f]));
+        D3D12_RANGE none{0, 0};
+        if (FAILED(hr) || FAILED(cascade_rows_[f]->Map(0, &none, reinterpret_cast<void**>(&cascade_mapped_[f])))) {
+            cascade_rows_[f].Reset();
+            return;
+        }
+    }
+    std::memcpy(cascade_mapped_[f], rows, sizeof(rows));
+    cascade_count_ = count;
+    Unbind();
+}
+
+// a pixel table's cascade rows and maps, null views past the cascades drawn
+void D3D12Backend::CascadeViews(uint32_t table) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC v{};
+    v.Format = DXGI_FORMAT_UNKNOWN;
+    v.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    v.Buffer.NumElements = kCascadeRows;
+    v.Buffer.StructureByteStride = 16;
+    dev_->CreateShaderResourceView(cascade_rows_[frame_ % kFrames].Get(), &v, ViewCpu(table + kCascadeSlot));
+    for (uint32_t i = 0; i < kSunCascades; i++) {
+        auto map = i < cascade_count_ ? resolved_.find(ResolvedKey(cascade_bases_[i], 0)) : resolved_.end();
+        Resolved* r = map != resolved_.end() ? &map->second : nullptr;
+        ShaderView(r ? r->res.Get() : nullptr, r ? r->format : DXGI_FORMAT_UNKNOWN, table + kCascadeSlot + 1 + i);
     }
 }
 
@@ -3104,6 +3162,7 @@ uint32_t D3D12Backend::BindTextures(const State& s, const ShaderInfo& info, Shad
             t.samplers[i] = SamplerRun(&d, 1);
         }
         NullViews(t.table + first + used, slots - used);
+        if (stage == ShaderStage::Pixel && cascade_count_ && used <= kCascadeSlot) CascadeViews(t.table + first);
         if (!ext_) L().tables[side][key] = t;
     }
     kept.info = &info;
@@ -3792,7 +3851,9 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
         TexFlags(s, s.vs->info, ShaderStage::Vertex, vs_opt.tex_flags);
         if (s.ps) TexFlags(s, s.ps->info, ShaderStage::Pixel, ps_opt.tex_flags);
     }
-    if (s.ps && sr::Get().shadow_filter != sr::kFilterSharp) ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
+    if (s.ps && (sr::Get().shadow_filter != sr::kFilterSharp || cascade_count_)) {
+        ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
+    }
     Variant* vs = EnsureVariant(s.vs, vs_opt);
     // no pixel shader: a depth only draw
     Variant* ps = s.ps ? EnsureVariant(s.ps, ps_opt) : nullptr;
@@ -3926,6 +3987,10 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
     }
     if (flags & kClearShadowMask) {
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
+        return;
+    }
+    if (flags & kClearSunCascades) {
+        if (rect) TakeCascades(SunCascadesAt(UnpackOcclusion(color, z, stencil, *rect).method));
         return;
     }
     // the sky draws after the clouds' marker: they go in before the scene's next resolve

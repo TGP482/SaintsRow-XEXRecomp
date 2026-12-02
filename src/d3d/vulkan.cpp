@@ -4065,6 +4065,8 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
+    // the cascades are read by Direct3D 12 alone so far
+    if (flags & kClearSunCascades) return;
     // the sky draws after the clouds' marker: they go in before the scene's next resolve
     if (flags & kClearClouds) {
         clouds_pending_ = rect != nullptr;

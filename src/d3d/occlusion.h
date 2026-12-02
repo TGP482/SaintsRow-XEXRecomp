@@ -15,6 +15,8 @@ constexpr uint32_t kClearOcclusionScene = 0x200;  // RTAO traces the world drawn
 constexpr uint32_t kClearClouds = 0x800000;
 // SHADOW FILTERING on the bound stencil volume mask, its method the CloudViewAt slot whose sun is in view space
 constexpr uint32_t kClearShadowMask = 0x400000;
+// the sun shadow cascades of the SunCascadesAt slot its method names: the sun map's receivers read them from here
+constexpr uint32_t kClearSunCascades = 0x200000;
 
 // the AMBIENT OCCLUSION setting
 enum : uint32_t { kAoOff = 0, kAoSsao = 1, kAoGtao = 2, kAoRtao = 3 };
@@ -39,6 +41,16 @@ struct CloudView {
 };
 // render thread: the view a kClearClouds marker names
 CloudView CloudViewAt(uint32_t slot);
+
+constexpr uint32_t kSunCascades = 3;
+// the sharper sun maps drawn before the game's own, sharpest first
+struct SunCascades {
+    uint32_t count = 0;
+    uint32_t bases[kSunCascades] = {};  // each map's resolve
+    float uv[kSunCascades + 1][16] = {};  // each map's uv matrix as the game keeps it, the game's own map last
+};
+// render thread: the cascades a kClearSunCascades marker names
+SunCascades SunCascadesAt(uint32_t slot);
 
 inline void PackOcclusion(const OcclusionArgs& a, float color[4], float& z, uint32_t& stencil, Rect& r) {
     for (int i = 0; i < 4; i++) color[i] = a.proj[i];
@@ -71,4 +83,6 @@ void OcclusionScene(uint32_t dev);
 void VolumetricClouds(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v);
 // on the title's thread once the stencil volumes' mask is filled, before its resolve; only v.sun is read
 void ShadowMask(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v);
+// on the title's thread once the cascades are resolved, before the game's own sun map
+void SunCascadesDrawn(uint32_t dev, const gpu::SunCascades& c);
 }  // namespace d3d

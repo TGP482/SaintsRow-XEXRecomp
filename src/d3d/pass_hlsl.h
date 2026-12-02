@@ -724,6 +724,47 @@ float ShadowPcss(Texture2D<float4> map, SamplerState s, float2 uv, float z, floa
     float radius = clamp((b.x - z) * spread, radii.x, radii.y);
     return ShadowSoft(map, s, uv, z, slope, radius, turn);
 }
+
+// the share of a bilinear depth compare lit
+float ShadowPcf(Texture2D<float4> map, SamplerState s, float2 uv, float z) {
+    float2 size;
+    map.GetDimensions(size.x, size.y);
+    float4 c = float4(map.GatherRed(s, uv) <= z);
+    float2 f = frac(uv * size - 0.5);
+    return lerp(lerp(c.w, c.z, f.x), lerp(c.x, c.y, f.x), f.y);
+}
+
+// sun shadow cascades at kCascadeSlot: per cascade four rows taking the game's own map's uv, depth and 1 to its own,
+// then the count
+#ifdef __spirv__
+StructuredBuffer<float4> t_cascade_rows : register(t28, space2);
+Texture2D<float4> t_cascades[3] : register(t29, space2);
+#else
+StructuredBuffer<float4> t_cascade_rows : register(t28);
+Texture2D<float4> t_cascades[3] : register(t29);
+#endif
+
+// lit from the sharpest cascade holding the receiver, faded into the next over its outer tenth; z the compared depth
+float SunCascades(SamplerState s, float3 tc, float z, float lit) {
+    uint count = asuint(t_cascade_rows[12].x);
+    [unroll] for (int i = 2; i >= 0; i--) {
+        if (uint(i) >= count) continue;
+        float4 x = t_cascade_rows[i * 4];
+        float4 y = t_cascade_rows[i * 4 + 1];
+        float4 d = t_cascade_rows[i * 4 + 2];
+        float4 w = t_cascade_rows[i * 4 + 3];
+        float4 p = float4(tc, 1);
+        float pw = dot(w, p);
+        float2 uv = float2(dot(x, p), dot(y, p)) / pw;
+        float4 q = float4(tc.xy, z, 1);
+        float depth = dot(d, q) / dot(w, q);
+        float2 edge = abs(uv - 0.5) * 2;
+        float inside = saturate((1 - max(edge.x, edge.y)) * 10);
+        if (pw <= 0 || inside <= 0) continue;
+        lit = lerp(lit, ShadowPcf(t_cascades[i], s, uv, depth), inside);
+    }
+    return lit;
+}
 )";
 
 // the motion vectors the scene's draws left, with the depth reprojected from last frame's camera where none did.

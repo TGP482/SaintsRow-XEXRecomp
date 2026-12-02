@@ -3,6 +3,8 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -41,17 +43,21 @@ float Channel(uint32_t rgb, uint32_t shift) { return float(rgb >> shift & 0xFF) 
 struct ShadowHooks final : ShaderHooks {
     std::string Compare(const CompareSite& c) const override {
         uint8_t mode = c.flags & (kShadowSoft | kShadowPcss);
-        if (!mode) return {};
+        if (!mode && !(c.flags & kShadowCascades)) return {};
         std::string at = c.coords + ".xy, " + c.value + ", ShadowSlope(float3(" + c.coords + ".xy, " + c.value + "))";
         char lit[320];
         if (mode == kShadowPcss) {
             std::snprintf(lit, sizeof(lit), "ShadowPcss(t%u, %s, %s, %.9g, float2(%.9g, %.9g))", c.texture,
                           c.sampler.c_str(), at.c_str(), kPcssSpread, kPcssMin, kPcssMax);
-        } else {
+        } else if (mode == kShadowSoft) {
             std::snprintf(lit, sizeof(lit), "ShadowSoft(t%u, %s, %s, %.9g, 0)", c.texture, c.sampler.c_str(),
                           at.c_str(), kSoftRadius);
+        } else {
+            std::snprintf(lit, sizeof(lit), "ShadowPcf(t%u, %s, %s.xy, %s)", c.texture, c.sampler.c_str(),
+                          c.coords.c_str(), c.value.c_str());
         }
-        return std::string(lit) + ".xxxx";
+        if (!(c.flags & kShadowCascades)) return std::string(lit) + ".xxxx";
+        return "SunCascades(" + c.sampler + ", " + c.coords + ", " + c.value + ", " + lit + ").xxxx";
     }
     std::string Helpers() const override { return kShadowHlsl; }
 };
@@ -141,6 +147,67 @@ void OcclusionConstants(const OcclusionArgs& a, const DrawConstants& d, const RE
 }
 
 const ShaderHooks& ShadowFilterHooks() { return g_shadow_hooks; }
+
+namespace {
+
+// m^-1 by Gauss Jordan, row major; false when singular
+bool Invert(const double m[4][4], double out[4][4]) {
+    double a[4][8];
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            a[r][c] = m[r][c];
+            a[r][c + 4] = r == c ? 1 : 0;
+        }
+    }
+    for (int c = 0; c < 4; c++) {
+        int pivot = c;
+        for (int r = c + 1; r < 4; r++) {
+            if (std::abs(a[r][c]) > std::abs(a[pivot][c])) pivot = r;
+        }
+        if (std::abs(a[pivot][c]) < 1e-12) return false;
+        std::swap(a[c], a[pivot]);
+        double inv = 1 / a[c][c];
+        for (double& v : a[c]) v *= inv;
+        for (int r = 0; r < 4; r++) {
+            if (r == c) continue;
+            double f = a[r][c];
+            for (int k = 0; k < 8; k++) a[r][k] -= f * a[c][k];
+        }
+    }
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) out[r][c] = a[r][c + 4];
+    }
+    return true;
+}
+
+// the game keeps row vector matrices, p * m: the receivers' rows are its columns
+void Columns(const float m[16], double out[4][4]) {
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) out[r][c] = m[c * 4 + r];
+    }
+}
+
+}  // namespace
+
+bool CascadeRows(const SunCascades& c, float rows[kCascadeRows][4]) {
+    double own[4][4];
+    double inverse[4][4];
+    Columns(c.uv[kSunCascades], own);
+    if (!Invert(own, inverse)) return false;
+    for (uint32_t i = 0; i < kSunCascades; i++) {
+        double m[4][4];
+        Columns(c.uv[i], m);
+        for (int r = 0; r < 4; r++) {
+            for (int k = 0; k < 4; k++) {
+                double v = 0;
+                for (int j = 0; j < 4; j++) v += m[r][j] * inverse[j][k];
+                rows[i * 4 + r][k] = float(v);
+            }
+        }
+    }
+    rows[kCascadeRows - 1][0] = std::bit_cast<float>(c.count);
+    return true;
+}
 
 float TargetScale(bool depth, uint32_t width, float scale) {
     if (!depth || width != kSunMapSide) return scale;

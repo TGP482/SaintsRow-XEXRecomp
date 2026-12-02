@@ -49,6 +49,7 @@ constexpr float kMaskSoftRadius = 0.1f;  // world units, SHADOW FILTERING's soft
 // SHADOW FILTERING: tex_flags on a pixel shader's fetch of a depth resolve, which the sun's shadow map is
 constexpr uint8_t kShadowSoft = 1;
 constexpr uint8_t kShadowPcss = 2;
+constexpr uint8_t kShadowCascades = 4;  // the sun map's receivers read the sharper maps too
 // radii in uv, the same world size at every resolution: metres over the map's 960 texels of about 6.5 cm by the player
 constexpr double kMetresToUv = 1 / (0.065 * 960);
 constexpr double kSoftRadius = 0.022 * kMetresToUv;
@@ -63,6 +64,13 @@ const ShaderHooks& ShadowFilterHooks();
 constexpr uint32_t kSunMapSide = 960;
 // SHADOW RESOLUTION: a target's host scale, the sun map's raised to the chosen side
 float TargetScale(bool depth, uint32_t width, float scale);
+
+// sun shadow cascades in the pixel shader's views: kShadowHlsl's rows, then a map per cascade
+constexpr uint32_t kCascadeSlot = 28;
+constexpr uint32_t kCascadeRows = kSunCascades * 4 + 1;  // four per cascade, then the count
+static_assert(kSunCascades == 3 && kCascadeRows == 13, "kShadowHlsl's cascades");
+// per cascade the rows taking the game's own map's uv, depth and 1 to its own, w last; false when it has no inverse
+bool CascadeRows(const SunCascades& c, float rows[kCascadeRows][4]);
 
 constexpr float kNoMotion = 32768;  // the drawn motion's clear, and an unmatched draw's: the depth is reprojected there
 constexpr uint32_t kJitterPhases = 8;  // Halton 2 and 3, per output pixel a scene pixel covers

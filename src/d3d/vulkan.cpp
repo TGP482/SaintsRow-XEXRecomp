@@ -1354,6 +1354,7 @@ private:
         bool reset = true;  // nothing carries over from the last frame
     } taa_;
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
+    float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
     MotionCamera motion_camera_;  // the open motion's
     // FSR: the scene's own targets between kClearSceneBegin and kClearSceneEnd, and its upscaled colour
     struct SceneUpscale {
@@ -3568,6 +3569,10 @@ void VulkanBackend::TitleDrawConstants(const State& s, const Bound& b, DrawConst
     if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
         c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
+    } else if (b.ds && b.w == motion_.width && Bits(s.Reg(kRbDepthControl), 1, 1)) {
+        // the glow's redraw of the buildings ties with their depth, so it lands where they did
+        c.ndc_offset[0] += after_jitter_[0];
+        c.ndc_offset[1] -= after_jitter_[1];
     }
 }
 
@@ -4534,6 +4539,8 @@ void VulkanBackend::Present(const uint32_t front[6]) {
     latency::Submitted(latency_fence_, value_);
     presents_++;
     frame_++;
+    after_jitter_[0] = 0;
+    after_jitter_[1] = 0;
     HashAhead();
     frame_textures_.clear();
     RecycleFrame(CurrentFrame());
@@ -5480,6 +5487,8 @@ void VulkanBackend::BeginMotion(const State& s, const MotionCamera& camera) {
         jitter_[0] = Halton(i, 2) - 0.5f;
         jitter_[1] = Halton(i, 3) - 0.5f;
     }
+    after_jitter_[0] = 2 * jitter_[0] / rt->w;
+    after_jitter_[1] = 2 * jitter_[1] / rt->h;
     motion_.open = true;
 }
 

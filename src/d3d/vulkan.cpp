@@ -1150,6 +1150,7 @@ private:
     void GlobalBarrier(VkPipelineStageFlags2 src, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst,
                        VkAccessFlags2 dst_access);
     void ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]);
+    void TakeCascades(const SunCascades& c);
 
     // the volumetric clouds over the sky's pixels
     void VolumetricClouds(const State& s, const OcclusionArgs& a);
@@ -1314,6 +1315,10 @@ private:
     PassTarget sky_mask_;  // 1 where the sky draws, at the scene's samples
     bool sky_drawn_ = false;       // since the last colour or stencil clear
     bool clouds_pending_ = false;  // a marker came, the sky still to draw
+    // the sun shadow cascades the sun map's receivers read, and their rows, a texel each
+    uint32_t cascade_count_ = 0;
+    uint32_t cascade_bases_[kSunCascades] = {};
+    Image cascade_rows_;
     OcclusionArgs clouds_args_;
     // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
     struct Motion {
@@ -1558,6 +1563,7 @@ VulkanBackend::~VulkanBackend() {
         vkDestroyDescriptorPool(device_, ray_pool_, nullptr);
         vkDestroySampler(device_, wrap_, nullptr);
         DestroyImage(smaa_area_);
+        DestroyImage(cascade_rows_);
         DestroyImage(smaa_search_);
         for (auto& [key, p] : full_passes_) vkDestroyPipeline(device_, p, nullptr);
         for (Frame& f : frames_) {
@@ -3444,6 +3450,15 @@ VkDescriptorSet VulkanBackend::BindTextures(const State& s, const ShaderInfo& in
         views[i] = view;
         samplers[i] = Sampler(b, fetch);
     }
+    if (side == 1 && cascade_count_ && used <= kCascadeSlot) {
+        views[kCascadeSlot] = cascade_rows_.view;
+        for (uint32_t i = 0; i < cascade_count_; i++) {
+            auto map = resolved_.find(ResolvedKey(cascade_bases_[i], 0));
+            if (map == resolved_.end() || !map->second.img.image) continue;
+            Transition(map->second.img, kReadOnly);
+            views[kCascadeSlot + 1 + i] = map->second.img.view;
+        }
+    }
     StageSet& last = stage_sets_[side];
     bool same = last.set && last.frame == frame_ && std::memcmp(last.views, views, sizeof(views)) == 0 &&
                 std::memcmp(last.samplers, samplers, sizeof(samplers)) == 0;
@@ -3905,7 +3920,9 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
     ps_opt.alpha_test = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
     FlatFetches(s, s.vs->info, vs_opt.flat);
     if (s.ps) FlatFetches(s, s.ps->info, ps_opt.flat);
-    if (s.ps && sr::Get().shadow_filter != sr::kFilterSharp) ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
+    if (s.ps && (sr::Get().shadow_filter != sr::kFilterSharp || cascade_count_)) {
+        ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
+    }
     Variant* vs = EnsureVariant(s.vs, vs_opt);
     // no pixel shader: a depth only draw
     Variant* ps = s.ps ? EnsureVariant(s.ps, ps_opt) : nullptr;
@@ -4065,8 +4082,10 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
-    // the cascades are read by Direct3D 12 alone so far
-    if (flags & kClearSunCascades) return;
+    if (flags & kClearSunCascades) {
+        if (rect) TakeCascades(SunCascadesAt(UnpackOcclusion(color, z, stencil, *rect).method));
+        return;
+    }
     // the sky draws after the clouds' marker: they go in before the scene's next resolve
     if (flags & kClearClouds) {
         clouds_pending_ = rect != nullptr;
@@ -5337,7 +5356,10 @@ void VulkanBackend::ShadowMask(const State& s, const OcclusionArgs& a) {
 
 // SHADOW FILTERING's flag on each depth resolve the pixel shader samples
 void VulkanBackend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t flags[32]) {
-    uint8_t mode = sr::Get().shadow_filter == sr::kFilterPcss ? kShadowPcss : kShadowSoft;
+    uint32_t filter = sr::Get().shadow_filter;
+    uint8_t mode = filter == sr::kFilterPcss ? kShadowPcss : filter == sr::kFilterSoft ? kShadowSoft : 0;
+    if (cascade_count_ && info.textures.size() <= kCascadeSlot) mode |= kShadowCascades;
+    if (!mode) return;
     for (uint32_t i = 0; i < info.textures.size() && i < 32; i++) {
         uint32_t fetch[6];
         ReadFetch(s, info.textures[i].fetch, fetch);
@@ -5345,6 +5367,29 @@ void VulkanBackend::ShadowFlags(const State& s, const ShaderInfo& info, uint8_t 
         bool depth = t.format == xenos::TexFormat::k_24_8 || t.format == xenos::TexFormat::k_24_8_FLOAT;
         if (depth && FindResolved(t, info.textures[i])) flags[i] |= mode;
     }
+}
+
+// the cascades the marker names, from the receivers' next draw on: their maps resolved before it, their rows uploaded
+// ahead of the frame's draws, which read none before the marker
+void VulkanBackend::TakeCascades(const SunCascades& c) {
+    cascade_count_ = 0;
+    float rows[kCascadeRows][4] = {};
+    if (!c.count || !CascadeRows(c, rows)) return;
+    uint32_t count = 0;
+    for (; count < std::min(c.count, kSunCascades); count++) {
+        auto map = resolved_.find(ResolvedKey(c.bases[count], 0));
+        if (map == resolved_.end() || !map->second.img.image) break;
+        cascade_bases_[count] = c.bases[count];
+    }
+    rows[kCascadeRows - 1][0] = std::bit_cast<float>(count);
+    if (!cascade_rows_.image && !CreateImage(ImageDesc{VK_FORMAT_R32G32B32A32_SFLOAT, kCascadeRows, 1}, cascade_rows_)) {
+        return;
+    }
+    UploadTransition(cascade_rows_, kCopyDest);
+    UploadLevel(cascade_rows_, 0, 0, reinterpret_cast<const uint8_t*>(rows), sizeof(rows[0]) * kCascadeRows,
+                sizeof(rows), 1);
+    UploadTransition(cascade_rows_, kReadOnly);
+    cascade_count_ = count;
 }
 
 // Volumetric clouds

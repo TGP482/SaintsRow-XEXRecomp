@@ -737,22 +737,24 @@ float ShadowPcf(Texture2D<float4> map, SamplerState s, float2 uv, float z) {
 // sun shadow cascades at kCascadeSlot: per cascade four rows taking the game's own map's uv, depth and 1 to its own,
 // then the count
 #ifdef __spirv__
-StructuredBuffer<float4> t_cascade_rows : register(t28, space2);
+Texture2D<float4> t_cascade_rows : register(t28, space2);
 Texture2D<float4> t_cascades[3] : register(t29, space2);
+float4 CascadeRow(int i) { return t_cascade_rows.Load(int3(i, 0, 0)); }
 #else
 StructuredBuffer<float4> t_cascade_rows : register(t28);
 Texture2D<float4> t_cascades[3] : register(t29);
+float4 CascadeRow(int i) { return t_cascade_rows[i]; }
 #endif
 
 // lit from the sharpest cascade holding the receiver, faded into the next over its outer tenth; z the compared depth
 float SunCascades(SamplerState s, float3 tc, float z, float lit) {
-    uint count = asuint(t_cascade_rows[12].x);
+    uint count = asuint(CascadeRow(12).x);
     [unroll] for (int i = 2; i >= 0; i--) {
         if (uint(i) >= count) continue;
-        float4 x = t_cascade_rows[i * 4];
-        float4 y = t_cascade_rows[i * 4 + 1];
-        float4 d = t_cascade_rows[i * 4 + 2];
-        float4 w = t_cascade_rows[i * 4 + 3];
+        float4 x = CascadeRow(i * 4);
+        float4 y = CascadeRow(i * 4 + 1);
+        float4 d = CascadeRow(i * 4 + 2);
+        float4 w = CascadeRow(i * 4 + 3);
         float4 p = float4(tc, 1);
         float pw = dot(w, p);
         float2 uv = float2(dot(x, p), dot(y, p)) / pw;

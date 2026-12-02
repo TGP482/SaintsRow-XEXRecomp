@@ -105,6 +105,7 @@ bool MakeAll(PPCContext& ctx) {
 uint32_t SpareRecorder(uint32_t chunk) { return SYM_SpareRecorders + (chunk - 1) * kRecorderSize; }
 
 bool SplitsThisFrame(PPCContext& ctx) {
+    if (!SYM_SpareRecorders) return false;  // the demo has no recorder pools
     if (!R32(SYM_OpaqueCount) || !R32(SYM_LightCount) || !R8(SYM_RenderJobs)) return false;
     if (sr::Get().ambient_occlusion != gpu::kAoOff) return false;
     if (!g_tried) {

@@ -179,7 +179,7 @@ void Build(PPCContext& ctx, int selected) {
         Call(ctx, SYM_Menu_ResetTitle, {});
         Call(ctx, SYM_Menu_ResetTabs, {});
         Call(ctx, SYM_Menu_ResetHints, {});
-        Call(ctx, SYM_Menu_ResetPrompts, {});
+        if (SYM_Menu_ResetPrompts) Call(ctx, SYM_Menu_ResetPrompts, {});  // the demo's menus set the prompt inline
         W32(SYM_MenuBackPrompt, uint32_t(Call(ctx, SYM_Strings_Get, {SYM_BackPromptKey})));
         W32(SYM_MenuBackPrompt - 4, 0);
         Call(ctx, SYM_Menu_Title, {0xFFFFFFFFu, options_title});

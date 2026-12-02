@@ -191,6 +191,7 @@ void Select(PPCContext& ctx, const Extra& e) {
 }
 
 bool Splits(PPCContext& ctx) {
+    if (!SYM_Device_Create) return false;  // the demo has no recorder pools
     if (R8(SYM_OpaqueQueries) || int32_t(R32(SYM_OpaqueCount)) <= 0) return false;
     if (R8(R32(ThreadBlock(ctx) + kThreadDevice) + XDK_Device_TilingFlags) & XDK_Device_TilingOn) return false;
     if (!g_tried) {

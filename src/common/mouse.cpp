@@ -300,7 +300,8 @@ void MarkLook(PPCContext& ctx, uint32_t velocity) {
         float x = GF(velocity);
         float y = GF(velocity + 4);
         float z = GF(velocity + 8);
-        bool slow = x * x + y * y + z * z < GF(SYM_LookSlowSpeed);
+        // the demo has one delay at every speed
+        bool slow = SYM_LookSlowSpeed && x * x + y * y + z * z < GF(SYM_LookSlowSpeed);
         float delay = slow ? GF(SYM_LookDelaySlow) : GF(SYM_LookDelay);
         kernel::CallGuest(ctx, SYM_Timer_Start, {SYM_LookTimer, uint32_t(int32_t(delay * 1000.0f))});
     }

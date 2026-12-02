@@ -52,6 +52,9 @@ void Merge(input::Pad& pad);
 // in play, the action's key or its alternate held
 bool ActionHeld(int action);
 
+// a film plays, a menu's background loop aside; any thread
+bool MoviePlaying();
+
 // TOGGLE HUD has hidden the HUD; any thread
 bool HudHidden();
 

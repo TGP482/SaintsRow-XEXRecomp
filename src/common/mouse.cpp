@@ -138,6 +138,12 @@ bool StickShown() { return g_radial.Now() || g_combo.Now(); }
 
 HWND Hwnd() { return static_cast<HWND>(app::Window()); }
 
+// a film or an in game cutscene has the screen with no menu over it, nothing to point at
+bool CutsceneShown() { return sr::keys::MoviePlaying() || (kernel::R8(SYM_CutsceneOn) && !g_menu.Recent()); }
+
+// window thread: the cursor shows over the window; the panel keeps it through a cutscene
+bool CursorShown() { return !g_captured && (sr::MenuOpen() || !CutsceneShown()); }
+
 // the cursor held on one pixel, hidden by WM_SETCURSOR
 void Capture(POINT at) {
     if (g_captured) return;
@@ -166,7 +172,7 @@ void Release() {
     if (!g_captured) return;
     g_captured = false;
     ClipCursor(nullptr);
-    SetCursor(Pointer());
+    SetCursor(CursorShown() ? Pointer() : nullptr);
     g_dx = 0;
     g_dy = 0;
 }
@@ -185,6 +191,11 @@ void UpdateCapture() {
     } else {
         Release();
     }
+    // WM_SETCURSOR only comes with a move, so a cutscene starting or ending under a still cursor is caught here
+    static bool was_shown = true;
+    bool shown = CursorShown();
+    if (foreground && shown != was_shown) SetCursor(shown ? Pointer() : nullptr);
+    was_shown = shown;
 }
 
 // the window gets no WM_MOUSEWHEEL, so notches come from raw input; motion only while the cursor is held
@@ -275,7 +286,7 @@ bool MouseMessage(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
             return false;
         case WM_SETCURSOR: {
             if (LOWORD(lp) != HTCLIENT || sr::MenuOpen()) return false;
-            SetCursor(g_captured ? nullptr : Pointer());
+            SetCursor(CursorShown() ? Pointer() : nullptr);
             *result = TRUE;
             return true;
         }

@@ -245,11 +245,6 @@ bool Held(int action, bool play) { return BindDown(Key(action, 0), play) || Bind
 // a film skips on A; these keys skip it as they come up, so the key that skips presses nothing after it
 constexpr uint8_t kSkipKeys[] = {VK_SHIFT, VK_RETURN, VK_SPACE, VK_ESCAPE, VK_LBUTTON};
 
-// a menu's background loop is no film
-constexpr uint32_t kMenuBackground = 1;
-
-bool MoviePlaying() { return kernel::R32(SYM_MovieHandle) != 0 && kernel::R32(SYM_MovieMode) != kMenuBackground; }
-
 // guest thread: A held for kTapPolls once a skip key comes up while a film plays, never past the film's end
 bool UpdateMovieSkip() {
     static uint8_t was_down = 0;
@@ -347,6 +342,12 @@ void UpdateWheel() {
 }  // namespace
 
 const char* Label(int action) { return kActions[action].label; }
+
+bool MoviePlaying() {
+    // a menu's background loop is no film
+    constexpr uint32_t kMenuBackground = 1;
+    return kernel::R32(SYM_MovieHandle) != 0 && kernel::R32(SYM_MovieMode) != kMenuBackground;
+}
 
 bool ActionHeld(int action) { return Held(action, true); }
 

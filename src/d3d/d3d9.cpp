@@ -1288,6 +1288,17 @@ void SunCascadesDrawn(uint32_t dev, const gpu::SunCascades& c) {
     ClearNow(dev, gpu::kClearSunCascades, color, z, stencil, &rect);
 }
 
+void SunMapRun(uint32_t dev, uint32_t level) {
+    gpu::OcclusionArgs a;
+    a.method = level;
+    float color[4];
+    float z = 0;
+    uint32_t stencil = 0;
+    gpu::Rect rect{};
+    gpu::PackOcclusion(a, color, z, stencil, rect);
+    ClearNow(dev, gpu::kClearSunMapRun, color, z, stencil, &rect);
+}
+
 namespace {
 
 constexpr uint32_t kMotionCameras = 16;  // a few a frame, read by the render thread frames later

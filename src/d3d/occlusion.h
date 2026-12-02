@@ -17,6 +17,8 @@ constexpr uint32_t kClearClouds = 0x800000;
 constexpr uint32_t kClearShadowMask = 0x400000;
 // the sun shadow cascades of the SunCascadesAt slot its method names: the sun map's receivers read them from here
 constexpr uint32_t kClearSunCascades = 0x200000;
+// a sun map run begins, its method the level its resolution is halved by
+constexpr uint32_t kClearSunMapRun = 0x100000;
 
 // the AMBIENT OCCLUSION setting
 enum : uint32_t { kAoOff = 0, kAoSsao = 1, kAoGtao = 2, kAoRtao = 3 };
@@ -85,4 +87,6 @@ void VolumetricClouds(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::Clou
 void ShadowMask(uint32_t dev, const gpu::OcclusionArgs& a, const gpu::CloudView& v);
 // on the title's thread once the cascades are resolved, before the game's own sun map
 void SunCascadesDrawn(uint32_t dev, const gpu::SunCascades& c);
+// on the title's thread before a sun map run binds its target
+void SunMapRun(uint32_t dev, uint32_t level);
 }  // namespace d3d

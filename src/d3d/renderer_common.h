@@ -62,8 +62,11 @@ const ShaderHooks& ShadowFilterHooks();
 
 // the sun shadow map's side, the game's only depth surface this wide (82186038)
 constexpr uint32_t kSunMapSide = 960;
-// SHADOW RESOLUTION: a target's host scale, the sun map's raised to the chosen side
-float TargetScale(bool depth, uint32_t width, float scale);
+// SHADOW RESOLUTION: a target's host scale, the sun map's raised to the chosen side and halved level times, never
+// below the stock side
+float TargetScale(bool depth, uint32_t width, float scale, uint32_t level = 0);
+// the sun map's target, one per level
+inline bool SunMapTarget(bool depth, uint32_t width) { return depth && width == kSunMapSide; }
 
 // sun shadow cascades in the pixel shader's views: kShadowHlsl's rows, then a map per cascade
 constexpr uint32_t kCascadeSlot = 28;

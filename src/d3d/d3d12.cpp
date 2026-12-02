@@ -1077,6 +1077,7 @@ private:
     // the sun shadow cascades the sun map's receivers read, and their rows per frame in flight
     uint32_t cascade_count_ = 0;
     uint32_t cascade_bases_[kSunCascades] = {};
+    uint32_t sun_level_ = 0;  // the sun map run's, its target's resolution halved by it
     ComPtr<ID3D12Resource> cascade_rows_[kFrames];
     float* cascade_mapped_[kFrames] = {};
     OcclusionArgs clouds_args_;
@@ -1843,7 +1844,7 @@ DXGI_FORMAT ReadFormat(const Target& t) {
 
 Target* D3D12Backend::EnsureTarget(const Surface& sf, bool depth, uint32_t width, uint32_t height) {
     if (width == 0) return nullptr;
-    uint64_t key = 0;
+    uint64_t key = SunMapTarget(depth, width) ? sun_level_ : 0;
     if (ext_ && !ext_->TargetKey(sf, depth, key)) return nullptr;
     bool scene = SceneScaled(width);
     uint64_t map_key = TargetMapKey(sf, depth, width, key) | (scene ? kSceneTarget : 0);
@@ -1862,7 +1863,7 @@ Target* D3D12Backend::EnsureTarget(const Surface& sf, bool depth, uint32_t width
     t.key = key;
     t.width = width;
     t.height = std::max(height, old.height);
-    t.scale = TargetScale(depth, width, scene ? scene_scale_ : scale_);
+    t.scale = TargetScale(depth, width, scene ? scene_scale_ : scale_, sun_level_);
     t.fmt = depth ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : ColorFormat(sf.format);
     if (ext_) ext_->MakeTarget(sf, depth, t.width, t.height, t.scale, t.fmt);
     t.w = uint32_t(std::ceil(t.width * t.scale));
@@ -3989,6 +3990,10 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
         return;
     }
+    if (flags & kClearSunMapRun) {
+        if (rect) sun_level_ = UnpackOcclusion(color, z, stencil, *rect).method;
+        return;
+    }
     if (flags & kClearSunCascades) {
         if (rect) TakeCascades(SunCascadesAt(UnpackOcclusion(color, z, stencil, *rect).method));
         return;
@@ -5210,8 +5215,11 @@ void D3D12Backend::Resolve(const State& s, const ResolveArgs& r) {
     if (src && fi.block == 1 && fi.convert != xenos::Convert::Unsupported) {
         uint32_t w = std::max(r.dst_pitch, 1u);
         uint32_t h = std::max(r.dst_height, 1u);
-        float scale = TargetScale(src->depth, src->width, scale_);
-        Resolved& dst = EnsureResolved(ResolvedKey(r.dst_base, src->key), fi.host, w, h, scale, r.dst_faces);
+        // a sun map level's resolve is read as the one sun map
+        bool sun = SunMapTarget(src->depth, src->width);
+        float scale = sun ? src->scale : scale_;
+        uint64_t key = sun ? 0 : src->key;
+        Resolved& dst = EnsureResolved(ResolvedKey(r.dst_base, key), fi.host, w, h, scale, r.dst_faces);
         dst.copied = -1;
         if (dst.res) CopyResolve(*src, dst, r);
         auto read = cpu_reads_.find(r.dst_base);

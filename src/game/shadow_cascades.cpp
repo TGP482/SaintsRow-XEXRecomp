@@ -2,7 +2,7 @@
 // distance, so far ones resize it as the view turns. Sharper maps are drawn first at 1x, 2x and 4x the stock reach
 // while below the distance: each run leaves out the casters further across the sun than its reach, fits the map to
 // the rest and draws them into its own resolve. The game's own run comes last, so its matrices stay the receivers',
-// which the renderer reprojects into the sharper maps.
+// which the renderer reprojects into the sharper maps. Each map past the first is drawn at half the last's side.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -122,6 +122,7 @@ PPC_FUNC(GUEST(ShadowMap_Draw)) {
             HideBeyond(kStockReach * float(reach), eye, sun, hidden);
             CallGuest(ctx, SYM_ShadowMap_Fit, {});
             W32(fetch, (stock & ~kBaseMask) | at);
+            d3d::SunMapRun(sr::ThreadDevice(ctx), i);
             GUEST_ORIG(ShadowMap_Draw)(ctx, base);
             W32(fetch, stock);
             ShowAgain(hidden);
@@ -135,5 +136,6 @@ PPC_FUNC(GUEST(ShadowMap_Draw)) {
         ReadMatrix(context + kContextSunMatrix, drawn.uv[kMaxCascades]);
     }
     d3d::SunCascadesDrawn(sr::ThreadDevice(ctx), drawn);
+    d3d::SunMapRun(sr::ThreadDevice(ctx), drawn.count);
     GUEST_ORIG(ShadowMap_Draw)(ctx, base);
 }

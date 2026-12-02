@@ -1318,6 +1318,7 @@ private:
     // the sun shadow cascades the sun map's receivers read, and their rows, a texel each
     uint32_t cascade_count_ = 0;
     uint32_t cascade_bases_[kSunCascades] = {};
+    uint32_t sun_level_ = 0;  // the sun map run's, its target's resolution halved by it
     Image cascade_rows_;
     OcclusionArgs clouds_args_;
     // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on
@@ -2614,7 +2615,8 @@ VkDescriptorSet VulkanBackend::NewSet(VkDescriptorSetLayout layout) {
 Target* VulkanBackend::EnsureTarget(const Edram& sf, bool depth, uint32_t width, uint32_t height) {
     if (width == 0) return nullptr;
     bool scene = SceneScaled(width);
-    uint64_t map_key = TargetMapKey(sf.base, sf.format, sf.samples, depth, width, 0) | (scene ? kSceneTarget : 0);
+    uint64_t level = SunMapTarget(depth, width) ? sun_level_ : 0;
+    uint64_t map_key = TargetMapKey(sf.base, sf.format, sf.samples, depth, width, level) | (scene ? kSceneTarget : 0);
     Target& t = targets_[map_key];
     if (t.img.image && t.height >= height) return &t;
     Target old = std::move(t);
@@ -2624,7 +2626,7 @@ Target* VulkanBackend::EnsureTarget(const Edram& sf, bool depth, uint32_t width,
     t.samples = HostSamples(sf.samples);
     t.width = width;
     t.height = std::max(height, old.height);
-    t.scale = EdgeScale(TargetScale(depth, width, scene ? scene_scale_ : scale_), t.width, t.height);
+    t.scale = EdgeScale(TargetScale(depth, width, scene ? scene_scale_ : scale_, sun_level_), t.width, t.height);
     t.key = map_key;
     t.w = uint32_t(std::ceil(t.width * t.scale));
     t.h = uint32_t(std::ceil(t.height * t.scale));
@@ -4080,6 +4082,10 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
     }
     if (flags & kClearShadowMask) {
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
+        return;
+    }
+    if (flags & kClearSunMapRun) {
+        if (rect) sun_level_ = UnpackOcclusion(color, z, stencil, *rect).method;
         return;
     }
     if (flags & kClearSunCascades) {

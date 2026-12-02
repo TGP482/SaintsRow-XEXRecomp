@@ -218,10 +218,10 @@ bool CascadeRows(const SunCascades& c, float rows[kCascadeRows][4]) {
     return true;
 }
 
-float TargetScale(bool depth, uint32_t width, float scale) {
-    if (!depth || width != kSunMapSide) return scale;
-    float sun = scale * float(sr::Get().shadow_resolution) / float(kSunMapSide);
-    return std::min(sun, kMaxTextureEdge / float(kSunMapSide));
+float TargetScale(bool depth, uint32_t width, float scale, uint32_t level) {
+    if (!SunMapTarget(depth, width)) return scale;
+    float sun = scale * float(sr::Get().shadow_resolution) / float(kSunMapSide) / float(1u << level);
+    return std::min(std::max(sun, scale), kMaxTextureEdge / float(kSunMapSide));
 }
 
 float Halton(uint32_t i, uint32_t b) {

@@ -710,6 +710,7 @@ private:
     // the sun shadow cascades the sun map's receivers read, and their rows
     uint32_t cascade_count_ = 0;
     uint32_t cascade_bases_[kSunCascades] = {};
+    uint32_t sun_level_ = 0;  // the sun map run's, its target's resolution halved by it
     ComPtr<ID3D11Buffer> cascade_rows_;
     ComPtr<ID3D11ShaderResourceView> cascade_rows_view_;
     OcclusionArgs clouds_args_;
@@ -1024,7 +1025,8 @@ void D3D11Backend::Unmap() {
 
 Target* D3D11Backend::EnsureTarget(const Edram& sf, bool depth, uint32_t width, uint32_t height) {
     if (width == 0) return nullptr;
-    uint64_t map_key = TargetMapKey(sf.base, sf.format, sf.samples, depth, width, 0);
+    uint64_t level = SunMapTarget(depth, width) ? sun_level_ : 0;
+    uint64_t map_key = TargetMapKey(sf.base, sf.format, sf.samples, depth, width, level);
     Target& t = targets_[map_key];
     if (t.tex && t.height >= height) return &t;
     Target old = std::move(t);
@@ -1034,7 +1036,7 @@ Target* D3D11Backend::EnsureTarget(const Edram& sf, bool depth, uint32_t width, 
     t.samples = HostSamples(sf.samples);
     t.width = width;
     t.height = std::max(height, old.height);
-    t.scale = EdgeScale(TargetScale(depth, width, scale_), t.width, t.height);
+    t.scale = EdgeScale(TargetScale(depth, width, scale_, sun_level_), t.width, t.height);
     t.fmt = depth ? kDepthFormat : ColorFormat(sf.format);
     t.key = map_key;
     t.w = uint32_t(std::ceil(t.width * t.scale));
@@ -2128,6 +2130,10 @@ void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], f
     }
     if (flags & kClearShadowMask) {
         if (rect) ShadowMask(s, UnpackOcclusion(color, z, stencil, *rect));
+        return;
+    }
+    if (flags & kClearSunMapRun) {
+        if (rect) sun_level_ = UnpackOcclusion(color, z, stencil, *rect).method;
         return;
     }
     if (flags & kClearSunCascades) {

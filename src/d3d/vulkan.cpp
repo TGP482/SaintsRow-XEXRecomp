@@ -2869,7 +2869,9 @@ Variant* VulkanBackend::FindVariant(Shader* s, const ShaderOptions& opt) {
     if (FindHlsl(hlsl, profile, v->spirv, ShaderTarget::Spirv)) return v.get();
     if (Async()) {
         v->building = true;
-        Post([variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); });
+        // a draw shows without motion while its motion variants build, so those wait behind the rest
+        auto build = [variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); };
+        Post(std::move(build), !opt.motion);
     } else {
         BuildVariant(*v, hlsl, profile);
     }

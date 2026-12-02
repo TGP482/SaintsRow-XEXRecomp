@@ -2060,7 +2060,9 @@ Variant* D3D12Backend::FindVariant(Shader* s, const ShaderOptions& opt) {
         v->key = Hash64(v->dxil.data(), v->dxil.size());
     } else if (Async()) {
         v->building = true;
-        Post([variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); });
+        // a draw shows without motion while its motion variants build, so those wait behind the rest
+        auto build = [variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); };
+        Post(std::move(build), !opt.motion);
     } else {
         BuildVariant(*v, hlsl, profile);
     }

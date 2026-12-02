@@ -169,6 +169,7 @@ enum RowId {
     kGyroCalibrate,
     kInvincible,
     kInfiniteAmmo,
+    kMaxNotoriety,
     kLoadout,
     kNoclip,
     kRenderer,
@@ -264,6 +265,7 @@ const std::vector<Row>& DebugRows() {
         {Kind::Heading, -1, "CHEATS"},
         {Kind::Value, kInvincible, "INVINCIBILITY"},
         {Kind::Value, kInfiniteAmmo, "INFINITE AMMO"},
+        {Kind::Value, kMaxNotoriety, "MAX POLICE NOTORIETY"},
         {Kind::Value, kLoadout, "LOADOUT"},
         {Kind::Value, kNoclip, "NOCLIP"},
         {Kind::Bind, keys::kNoclip, keys::Label(keys::kNoclip)},
@@ -697,6 +699,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().infinite_ammo, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().infinite_ammo));
             break;
+        case kMaxNotoriety:
+            Flip(Get().max_notoriety, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().max_notoriety));
+            break;
         case kLoadout:
             Flip(Get().loadout, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().loadout));
@@ -737,6 +743,7 @@ void RestoreDefaults(int page) {
     if (page == kDebugPage) {
         Get().invincible = defaults.invincible;
         Get().infinite_ammo = defaults.infinite_ammo;
+        Get().max_notoriety = defaults.max_notoriety;
         Get().loadout = defaults.loadout;
         Get().noclip = defaults.noclip;
         Changed(false);

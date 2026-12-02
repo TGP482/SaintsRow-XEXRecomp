@@ -86,6 +86,7 @@ Game_Frame                           = 0x821758E0
 Havok_FrameTime                      = 0x82230790
 Hud_Draw                             = 0x822AC220
 Human_Move                           = 0x823D4B20
+Human_PlayAction                     = 0  # only Weapon_Fire's, not matched in the demo
 Human_SetPosition                    = 0x823D8FB0
 Human_TakeDamage                     = 0x823E15E0
 Input_ActionAxis                     = 0x8215E1E8
@@ -134,6 +135,7 @@ MissionFailed_Draw                   = 0x8227E318
 MissionTitle_Draw                    = 0x821D6C30
 Mission_Start                        = 0x821F0090
 Mission_Unlock                       = 0x821F2468
+Notoriety_Set                        = 0x821BA128
 Movie_Play                           = 0x821DC140
 OptionsPick_return                   = 0x82304420
 OptionsSelection_return              = 0x82304168
@@ -179,8 +181,10 @@ Text_DrawTagged                      = 0x824AECA8
 Text_Measure                         = 0x825EA140
 Text_MeasureTagged                   = 0x824AF160
 Thread_Id                            = 0x825F5EE8
+Timer_Due                            = 0x825C5510
 Timer_Start                          = 0x825C5428
 View_Setup                           = 0x825CCA50
+Weapon_Fire                          = 0  # not matched in the demo
 Weapon_Slot                          = 0x8239AAE8
 XAudioCreateSourceVoice              = 0x8259B910
 XAudioCreateSubmixVoice              = 0x8259B970
@@ -325,6 +329,7 @@ YesText = 0x8273BF3C
 
 [layout]
 Human_Cash = 0x8A4
+Human_Notoriety = 0xE60  # (821BA128)
 WeaponType_Bytes = 0x200  # (82549660)
 
 [[hook]]  # the base pass (8217E840) with its fog range set

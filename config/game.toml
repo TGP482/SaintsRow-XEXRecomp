@@ -198,6 +198,10 @@ Human_TakeDamage                     = 0x824470D0  # (human, attacker, f1 damage
 Human_Move                           = 0x82439B78  # (human, f1 seconds) walks it and steps its character proxy, gravity included
 Human_SetPosition                    = 0x8243E6F8  # (human, position, 0, -1) moves it and its proxy without a collision check
 Script_AmmoInfinite                  = 0x824C6E08  # the script's ammo_infinite (bool), sets AmmoInfinite
+Weapon_Fire                          = 0x82470A50  # (human, target, aim point, 0) fires its held weapon once the next shot's time came
+Human_PlayAction                     = 0x82444F88  # (human, action, 0, play now, f1, f2 rate, f3 blend) Weapon_Fire's fire animation
+Timer_Due                            = 0x82629278  # (timer) 1 once the game's clock reached it, 0 for a cleared (negative) one
+Notoriety_Set                        = 0x821D2F50  # (notoriety, team, f1 level) as set_notoriety_police (821D1188) does for team 4
 Weapon_Slot                          = 0x823F7958  # (weapon type) the inventory slot it fills, -1 for none
 Inventory_InSlot                     = 0x823F79F0  # (human, slot) its item whose weapon fills that slot, 0 for none
 Inventory_Remove                     = 0x82446038  # (human, item, 0) unequips the item if held and frees it
@@ -356,6 +360,7 @@ SunMapTexture = 0x829D4F28  # pointer to the sun map's texture (829D4EF4)
 # game structures a release lays out differently, read as XDK_<name>
 Human_Cash = 0x910       # cash in cents, which cash_add (824C8B00) keeps within 2,000,000,000
 WeaponType_Bytes = 0x208  # WeaponTypes entry size (825BEC40)
+Human_Notoriety = 0xF1C  # notoriety per team, 0x18 apart: +0 level (821D2F50)
 
 [[hook]]  # the render loop (82188FB8) once it reset the game's recorders
 at = 0x82189168

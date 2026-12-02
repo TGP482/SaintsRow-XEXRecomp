@@ -1,6 +1,7 @@
 // The F10 DEBUG page. A story mission starts as the script's mission_start does, on the game's
 // next frame. Invincibility runs each hit on the player through the game's own invulnerable path.
-// Infinite ammo holds the script's ammo_infinite on, the loadout gives weapons as inv_item_add does.
+// Infinite ammo holds the script's ammo_infinite on, and keeps the player's rocket launcher loaded and firing while
+// held. The loadout gives weapons as inv_item_add does. Max police notoriety sets it as set_notoriety_police does.
 // A cutscene plays as the pause menu's theater plays one, any the game lists.
 #include <algorithm>
 #include <atomic>
@@ -40,6 +41,25 @@ constexpr uint32_t kItemInfo = 0x08;
 constexpr uint32_t kItemWeapon = 0x10;
 constexpr uint32_t kWeaponRounds = 0x14;
 
+// the human's held item, and on its weapon object: +8 type, +0xC flags, +0x10 rounds loaded, +0x18 next shot time
+constexpr uint32_t kHumanHeldItem = 0xDDC;
+constexpr uint32_t kWeaponType = 0x08;
+constexpr uint32_t kWeaponFlags = 0x0C;
+constexpr uint8_t kTriggerHeld = 0x80;  // a single shot weapon fires again only once this clears
+constexpr uint32_t kWeaponLoaded = 0x10;
+constexpr uint32_t kWeaponNextShot = 0x18;
+
+// weapon type: +0x14 class (825BC290's names), +0x68 magazine size
+constexpr uint32_t kTypeClass = 0x14;
+constexpr uint32_t kLauncherClass = 4;
+constexpr uint32_t kTypeMagazine = 0x68;
+constexpr uint32_t kLauncherRefireMs = 250;  // the rpg's own is 2000, the length of its fire animation
+
+// notoriety per team, 0x18 apart from XDK_Human_Notoriety: +0 level
+constexpr uint32_t kNotorietyBytes = 0x18;
+constexpr uint32_t kPoliceTeam = 4;
+constexpr uint32_t kMostNotoriety = 5;
+
 constexpr uint32_t kMostCash = 2000000000;
 
 // one per inventory slot: melee, pistol, SMG, shotgun, rifle, launcher, thrown
@@ -66,6 +86,7 @@ uint32_t g_cutscene = 0;  // the record being faded to, on the game's thread
 uint32_t g_return[kPlaceWords];  // where the player stood when it was picked
 std::atomic<bool> g_script_ammo{false};  // what the scripts last set ammo_infinite to
 uint32_t g_loadout_for = 0;  // the player the loadout went to, 0 to give it again
+bool g_launcher_firing = false;  // inside Weapon_Fire for an infinite ammo launcher, on the game's thread
 
 std::string Utf8(uint32_t text) {
     std::string out;
@@ -131,6 +152,26 @@ void UpdateLoadout(PPCContext& ctx) {
     W32(player + XDK_Human_Cash, kMostCash);
     for (const char* name : kLoadout) GiveWeapon(ctx, player, name);
 }
+
+// held at the top level, set again once it decays
+void UpdateNotoriety(PPCContext& ctx) {
+    if (!sr::Get().max_notoriety || !InPlay()) return;
+    uint32_t notoriety = R32(SYM_Player) + XDK_Human_Notoriety;
+    if (R32(notoriety + kPoliceTeam * kNotorietyBytes) >= kMostNotoriety) return;
+    ctx.f[1] = kMostNotoriety;
+    CallGuest(ctx, SYM_Notoriety_Set, {notoriety, kPoliceTeam});
+}
+
+// the player's held rocket launcher while INFINITE AMMO is on, else 0
+uint32_t InfiniteLauncher(uint32_t human) {
+    if (!sr::Get().infinite_ammo || !human || human != R32(SYM_Player)) return 0;
+    uint32_t item = R32(human + kHumanHeldItem);
+    uint32_t weapon = item ? R32(item + kItemWeapon) : 0;
+    uint32_t type = weapon ? R32(weapon + kWeaponType) : 0;
+    return type && R32(type + kTypeClass) == kLauncherClass ? weapon : 0;
+}
+
+void KeepLoaded(uint32_t weapon) { W32(weapon + kWeaponLoaded, R16(R32(weapon + kWeaponType) + kTypeMagazine)); }
 
 // the theater's pick (823068C8): a playing cutscene ends, where the player stands is kept
 void BeginCutscene(PPCContext& ctx, uint32_t player, uint32_t record) {
@@ -216,6 +257,8 @@ void PlayCutscene(uint32_t record) { g_cutscene_queued = record; }
 PPC_EXTERN_FUNC(GUEST_ORIG(Game_Frame));
 PPC_EXTERN_FUNC(GUEST_ORIG(Human_TakeDamage));
 PPC_EXTERN_FUNC(GUEST_ORIG(Script_AmmoInfinite));
+PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_Fire));
+PPC_EXTERN_FUNC(GUEST_ORIG(Human_PlayAction));
 
 // the main loop's frame, where anti latency starts it; a queued mission waits out a pause and is dropped once
 // another one runs
@@ -223,6 +266,7 @@ PPC_FUNC(GUEST(Game_Frame)) {
     gpu::latency::SimulationStart();
     W8(SYM_AmmoInfinite, sr::Get().infinite_ammo || g_script_ammo);
     UpdateLoadout(ctx);
+    UpdateNotoriety(ctx);
     UpdateCutscene(ctx);
     if (g_queued && InPlay()) {
         uint32_t hash = g_queued.exchange(0);
@@ -256,3 +300,32 @@ PPC_FUNC(GUEST(Script_AmmoInfinite)) {
     GUEST_ORIG(Script_AmmoInfinite)(ctx, base);
     g_script_ammo = R8(SYM_AmmoInfinite) != 0;
 }
+
+// (r3 human, r4 target, r5 aim point, r6) an infinite ammo launcher fires again while held once its next shot is due,
+// never empties and plays no fire animation, which shows loading the next rocket
+PPC_FUNC(GUEST(Weapon_Fire)) {
+    uint32_t weapon = InfiniteLauncher(uint32_t(ctx.r[3]));
+    if (!weapon) {
+        GUEST_ORIG(Weapon_Fire)(ctx, base);
+        return;
+    }
+    uint32_t next_shot = weapon + kWeaponNextShot;
+    bool due = int32_t(R32(next_shot)) < 0 || CallGuest(ctx, SYM_Timer_Due, {next_shot});
+    if (due) W8(weapon + kWeaponFlags, R8(weapon + kWeaponFlags) & ~kTriggerHeld);
+    KeepLoaded(weapon);
+    uint32_t loaded = R32(weapon + kWeaponLoaded);
+    g_launcher_firing = true;
+    GUEST_ORIG(Weapon_Fire)(ctx, base);
+    g_launcher_firing = false;
+    if (R32(weapon + kWeaponLoaded) < loaded) CallGuest(ctx, SYM_Timer_Start, {next_shot, kLauncherRefireMs});
+    KeepLoaded(weapon);
+}
+
+PPC_FUNC(GUEST(Human_PlayAction)) {
+    if (g_launcher_firing) {
+        ctx.r[3] = 0;
+        return;
+    }
+    GUEST_ORIG(Human_PlayAction)(ctx, base);
+}
+

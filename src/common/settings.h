@@ -34,6 +34,7 @@ struct Settings {
     gyro::Settings gyro;  // the controller's gyro turns the view, beside the right stick
     bool invincible = false;  // the player takes no damage
     bool infinite_ammo = false;  // weapons fire without taking rounds
+    bool max_notoriety = false;  // the police's notoriety held at its top level
     bool loadout = false;  // the best weapons and the most cash, given once in each game
     bool noclip = false;  // the noclip key flies the player
 };

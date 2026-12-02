@@ -65,6 +65,7 @@ void LoadSettings(const void* table) {
     s.gyro.recenter_button = std::min(t["gyro_recenter_button"].value_or(s.gyro.recenter_button), last_button);
     s.invincible = t["invincibility"].value_or(s.invincible);
     s.infinite_ammo = t["infinite_ammo"].value_or(s.infinite_ammo);
+    s.max_notoriety = t["max_police_notoriety"].value_or(s.max_notoriety);
     s.loadout = t["loadout"].value_or(s.loadout);
     s.noclip = t["noclip"].value_or(s.noclip);
     keys::Load(table);
@@ -105,6 +106,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("gyro_recenter_button", int64_t(s.gyro.recenter_button));
     t.insert_or_assign("invincibility", s.invincible);
     t.insert_or_assign("infinite_ammo", s.infinite_ammo);
+    t.insert_or_assign("max_police_notoriety", s.max_notoriety);
     t.insert_or_assign("loadout", s.loadout);
     t.insert_or_assign("noclip", s.noclip);
     keys::Save(table);

@@ -58,6 +58,11 @@ constexpr double kPcssMax = 12.0 / 960;
 // the soft and PCSS filters in place of the game's compare on a fetch flagged kShadowSoft or kShadowPcss
 const ShaderHooks& ShadowFilterHooks();
 
+// the sun shadow map's side, the game's only depth surface this wide (82186038)
+constexpr uint32_t kSunMapSide = 960;
+// SHADOW RESOLUTION: a target's host scale, the sun map's raised to the chosen side
+float TargetScale(bool depth, uint32_t width, float scale);
+
 constexpr float kNoMotion = 32768;  // the drawn motion's clear, and an unmatched draw's: the depth is reprojected there
 constexpr uint32_t kJitterPhases = 8;  // Halton 2 and 3, per output pixel a scene pixel covers
 

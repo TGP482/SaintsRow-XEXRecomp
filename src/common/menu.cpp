@@ -59,6 +59,7 @@ const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO", "RTAO"};
 const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
 constexpr app::Renderer kRenderers[] = {app::Renderer::D3D12, app::Renderer::D3D11, app::Renderer::Vulkan};
 const char* const kRendererNames[] = {"DIRECTX 12", "DIRECTX 11", "VULKAN"};
+constexpr uint32_t kShadowSizes[] = {960, 1024, 2048, 3072, 4096, 6144, 8192};
 constexpr uint32_t kDistances[] = {1, 2, 4, 6, 8};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
@@ -139,6 +140,7 @@ enum RowId {
     kFrameGeneration,
     kSmaa,
     kAniso,
+    kShadowResolution,
     kShadowFilter,
     kDrawDistance,
     kItemGlow,
@@ -192,6 +194,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kFrameGeneration, "FRAME GENERATION"},
     {Kind::Value, kSmaa, "SMAA"},
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
+    {Kind::Value, kShadowResolution, "SHADOW RESOLUTION"},
     {Kind::Value, kShadowFilter, "SHADOW FILTERING"},
     {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Value, kItemGlow, "ITEM GLOW"},
@@ -584,6 +587,11 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().volumetric_clouds, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().volumetric_clouds));
             break;
+        case kShadowResolution: {
+            uint32_t size = kShadowSizes[StepTable(kShadowSizes, Get().shadow_resolution, step)];
+            std::snprintf(text, sizeof(text), size == 960 ? "%ux%u (DEFAULT)" : "%ux%u", size, size);
+            break;
+        }
         case kShadowFilter:
             StepName(Get().shadow_filter, kShadowFilterNames, step, text);
             break;
@@ -759,6 +767,7 @@ void RestoreDefaults(int page) {
     s.renderer = def.renderer;
     Get().ambient_occlusion = Settings{}.ambient_occlusion;
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
+    Get().shadow_resolution = Settings{}.shadow_resolution;
     Get().shadow_filter = Settings{}.shadow_filter;
     Get().draw_distance = Settings{}.draw_distance;
     Get().item_glow = Settings{}.item_glow;

@@ -17,6 +17,7 @@ struct Settings {
     uint32_t frame_generation = 0;  // AMD FSR frames generated between each two rendered, 0 off to 3 (4X)
     uint32_t ambient_occlusion = 0;  // 0 off, 1 SSAO, 2 GTAO, 3 RTAO
     bool volumetric_clouds = false;  // cumulus over the sky, lit by the sun or the moon
+    uint32_t shadow_resolution = 960;  // the sun shadow map's side at the render scale, 960 as the game
     uint32_t shadow_filter = 0;  // the sun shadow map's edges, kFilterSharp as the game
     uint32_t draw_distance = 1;  // multiplier on the game's object draw, LOD and shadow distances, 1 is stock
     bool item_glow = true;  // the glow on dropped cash and weapons

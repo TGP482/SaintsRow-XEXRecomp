@@ -1376,8 +1376,9 @@ private:
     uint64_t presents_ = 0;
     uint32_t guest_w_ = 0, guest_h_ = 0;
     float scale_ = 1;
-    uint32_t msaa_ = 1;      // host samples of the title's multisampled targets
-    uint32_t msaa_set_ = 0;  // app::Settings::msaa they came from
+    uint32_t msaa_ = 1;         // host samples of the title's multisampled targets
+    uint32_t msaa_set_ = 0;     // app::Settings::msaa they came from
+    uint32_t shadow_side_ = 0;  // sr::Settings::shadow_resolution they came from
 
     std::unordered_map<uint64_t, Target> targets_;
     // a clear of a target's EDRAM range, held until the target is next drawn to, read or cleared
@@ -1624,6 +1625,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     latency::Enable(false);
     msaa_set_ = app::Get().msaa;
     msaa_ = Samples(msaa_set_);
+    shadow_side_ = sr::Get().shadow_resolution;
     Unbind();
     LOGR("Vulkan: %ux%u title, %ux%u window, render scale %.3f", width, height, swap_w_, swap_h_, scale_);
     started_ = true;
@@ -2616,7 +2618,7 @@ Target* VulkanBackend::EnsureTarget(const Edram& sf, bool depth, uint32_t width,
     t.samples = HostSamples(sf.samples);
     t.width = width;
     t.height = std::max(height, old.height);
-    t.scale = EdgeScale(scene ? scene_scale_ : scale_, t.width, t.height);
+    t.scale = EdgeScale(TargetScale(depth, width, scene ? scene_scale_ : scale_), t.width, t.height);
     t.key = map_key;
     t.w = uint32_t(std::ceil(t.width * t.scale));
     t.h = uint32_t(std::ceil(t.height * t.scale));
@@ -4558,7 +4560,7 @@ void VulkanBackend::Present(const uint32_t front[6]) {
     ApplySettings();
 }
 
-// a render scale or MSAA setting changed: every target made again
+// a render scale, MSAA or shadow resolution setting changed: every target made again
 void VulkanBackend::ApplySettings() {
     if (BaseScale() != scale_ || SceneScale() != scene_scale_) {
         DropTargets();
@@ -4566,6 +4568,10 @@ void VulkanBackend::ApplySettings() {
         scene_scale_ = SceneScale();
         taa_.reset = true;
         LOGR("Vulkan: render scale %.3f", scale_);
+    }
+    if (sr::Get().shadow_resolution != shadow_side_) {
+        DropTargets();
+        shadow_side_ = sr::Get().shadow_resolution;
     }
     if (app::Get().msaa != msaa_set_) {
         DropTargets();

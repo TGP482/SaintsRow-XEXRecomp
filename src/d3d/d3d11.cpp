@@ -635,8 +635,9 @@ private:
     uint32_t swap_w_ = 0, swap_h_ = 0;
     uint32_t guest_w_ = 0, guest_h_ = 0;
     float scale_ = 1;
-    uint32_t msaa_ = 1;      // host samples of the title's multisampled targets
-    uint32_t msaa_set_ = 0;  // app::Settings::msaa they came from
+    uint32_t msaa_ = 1;         // host samples of the title's multisampled targets
+    uint32_t msaa_set_ = 0;     // app::Settings::msaa they came from
+    uint32_t shadow_side_ = 0;  // sr::Settings::shadow_resolution they came from
     uint32_t max_size_ = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
 
     Ring data_;    // indices and vertex bytes
@@ -819,6 +820,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
     scale_ = std::min(app::RenderScale(guest_h_), float(max_size_) / float(std::max(guest_w_, guest_h_)));
     msaa_set_ = app::Get().msaa;
     msaa_ = Samples(msaa_set_);
+    shadow_side_ = sr::Get().shadow_resolution;
     ctx_->IASetInputLayout(nullptr);
     ctx_->VSSetShaderResources(kDxbcVertexSlot, 1, vertices_view_.GetAddressOf());
     Unbind();
@@ -1026,7 +1028,7 @@ Target* D3D11Backend::EnsureTarget(const Edram& sf, bool depth, uint32_t width, 
     t.samples = HostSamples(sf.samples);
     t.width = width;
     t.height = std::max(height, old.height);
-    t.scale = EdgeScale(scale_, t.width, t.height);
+    t.scale = EdgeScale(TargetScale(depth, width, scale_), t.width, t.height);
     t.fmt = depth ? kDepthFormat : ColorFormat(sf.format);
     t.key = map_key;
     t.w = uint32_t(std::ceil(t.width * t.scale));
@@ -2579,7 +2581,7 @@ void D3D11Backend::Present(const uint32_t front[6]) {
     ApplySettings();
 }
 
-// a render scale or MSAA setting changed: every target made again
+// a render scale, MSAA or shadow resolution setting changed: every target made again
 void D3D11Backend::ApplySettings() {
     float scale = std::min(app::RenderScale(guest_h_), float(max_size_) / float(std::max(guest_w_, guest_h_)));
     if (scale != scale_) {
@@ -2587,6 +2589,10 @@ void D3D11Backend::ApplySettings() {
         scale_ = scale;
         taa_.reset = true;
         LOGR("D3D11: render scale %.3f", scale_);
+    }
+    if (sr::Get().shadow_resolution != shadow_side_) {
+        DropTargets();
+        shadow_side_ = sr::Get().shadow_resolution;
     }
     if (app::Get().msaa != msaa_set_) {
         DropTargets();

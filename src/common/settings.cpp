@@ -44,6 +44,7 @@ void LoadSettings(const void* table) {
     s.frame_generation = std::min(t["frame_generation"].value_or(s.frame_generation), fsr::kMaxGenerated);
     s.ambient_occlusion = std::min(t["ambient_occlusion"].value_or(s.ambient_occlusion), 3u);
     s.volumetric_clouds = t["volumetric_clouds"].value_or(s.volumetric_clouds);
+    s.shadow_resolution = std::clamp(t["shadow_resolution"].value_or(s.shadow_resolution), 960u, 8192u);
     s.shadow_filter = std::min(t["shadow_filter"].value_or(s.shadow_filter), uint32_t(kFilterPcss));
     s.draw_distance = std::clamp(t["draw_distance"].value_or(s.draw_distance), 1u, 8u);
     s.item_glow = t["item_glow"].value_or(s.item_glow);
@@ -84,6 +85,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("frame_generation", int64_t(s.frame_generation));
     t.insert_or_assign("ambient_occlusion", int64_t(s.ambient_occlusion));
     t.insert_or_assign("volumetric_clouds", s.volumetric_clouds);
+    t.insert_or_assign("shadow_resolution", int64_t(s.shadow_resolution));
     t.insert_or_assign("shadow_filter", int64_t(s.shadow_filter));
     t.insert_or_assign("draw_distance", int64_t(s.draw_distance));
     t.insert_or_assign("item_glow", s.item_glow);

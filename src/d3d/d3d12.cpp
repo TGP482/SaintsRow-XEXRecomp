@@ -955,7 +955,8 @@ private:
     void LatchCpuRead(const uint32_t fetch[6]);
     void ReadBackResolve(CpuRead& read, Resolved& from);
     void LandCpuReads();
-    Resolved& EnsureResolved(uint64_t key, DXGI_FORMAT format, uint32_t w, uint32_t h, uint32_t faces = 1);
+    Resolved& EnsureResolved(uint64_t key, DXGI_FORMAT format, uint32_t w, uint32_t h, float scale,
+                             uint32_t faces = 1);
     void DropSpare(std::unordered_multimap<uint64_t, Resolved>::iterator it);
     void DropResolved(uint32_t base);
     void CopyResolved(Resolved& from, Resolved& to, const Rect& src, const Rect& dst);
@@ -1137,8 +1138,9 @@ private:
     float scene_scale_ = 1;
     uint32_t guest_w_ = 0, guest_h_ = 0;
     float scale_ = 1;
-    uint32_t msaa_ = 1;      // host samples of the title's multisampled targets
-    uint32_t msaa_set_ = 0;  // app::Settings::msaa they came from
+    uint32_t msaa_ = 1;         // host samples of the title's multisampled targets
+    uint32_t msaa_set_ = 0;     // app::Settings::msaa they came from
+    uint32_t shadow_side_ = 0;  // sr::Settings::shadow_resolution they came from
     Extension* ext_ = nullptr;
 
     std::unordered_map<uint64_t, Target> targets_;
@@ -1360,6 +1362,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     scene_scale_ = SceneScale();
     msaa_set_ = app::Get().msaa;
     msaa_ = Samples(msaa_set_);
+    shadow_side_ = sr::Get().shadow_resolution;
     ext_ = g_extension.get();
     if (ext_) {
         ext_->Settings();
@@ -1852,7 +1855,7 @@ Target* D3D12Backend::EnsureTarget(const Surface& sf, bool depth, uint32_t width
     t.key = key;
     t.width = width;
     t.height = std::max(height, old.height);
-    t.scale = scene ? scene_scale_ : scale_;
+    t.scale = TargetScale(depth, width, scene ? scene_scale_ : scale_);
     t.fmt = depth ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : ColorFormat(sf.format);
     if (ext_) ext_->MakeTarget(sf, depth, t.width, t.height, t.scale, t.fmt);
     t.w = uint32_t(std::ceil(t.width * t.scale));
@@ -5142,7 +5145,8 @@ void D3D12Backend::Resolve(const State& s, const ResolveArgs& r) {
     if (src && fi.block == 1 && fi.convert != xenos::Convert::Unsupported) {
         uint32_t w = std::max(r.dst_pitch, 1u);
         uint32_t h = std::max(r.dst_height, 1u);
-        Resolved& dst = EnsureResolved(ResolvedKey(r.dst_base, src->key), fi.host, w, h, r.dst_faces);
+        float scale = TargetScale(src->depth, src->width, scale_);
+        Resolved& dst = EnsureResolved(ResolvedKey(r.dst_base, src->key), fi.host, w, h, scale, r.dst_faces);
         dst.copied = -1;
         if (dst.res) CopyResolve(*src, dst, r);
         auto read = cpu_reads_.find(r.dst_base);
@@ -5168,15 +5172,16 @@ bool Fits(const Resolved& r, DXGI_FORMAT format, uint32_t w, uint32_t h, uint32_
 
 // the host texture read in place of guest memory; an address taking turns between formats or sizes (a depth and a
 // colour resolve to one address each frame) keeps its other textures instead of making them every time
-Resolved& D3D12Backend::EnsureResolved(uint64_t key, DXGI_FORMAT format, uint32_t w, uint32_t h, uint32_t faces) {
+Resolved& D3D12Backend::EnsureResolved(uint64_t key, DXGI_FORMAT format, uint32_t w, uint32_t h, float scale,
+                                       uint32_t faces) {
     constexpr size_t kSpares = 2;
     Resolved& dst = resolved_[key];
-    if (Fits(dst, format, w, h, faces, scale_)) return dst;
+    if (Fits(dst, format, w, h, faces, scale)) return dst;
     for (auto it = spare_resolved_.find(key); it != spare_resolved_.end() && it->first == key;) {
         auto next = std::next(it);
-        if (it->second.scale != scale_) {
+        if (it->second.scale != scale) {
             DropSpare(it);
-        } else if (Fits(it->second, format, w, h, faces, scale_)) {
+        } else if (Fits(it->second, format, w, h, faces, scale)) {
             std::swap(dst, it->second);
             return dst;
         }
@@ -5195,9 +5200,9 @@ Resolved& D3D12Backend::EnsureResolved(uint64_t key, DXGI_FORMAT format, uint32_
     dst.width = w;
     dst.height = h;
     dst.faces = faces;
-    dst.scale = scale_;
-    uint32_t hw = uint32_t(std::ceil(w * scale_));
-    uint32_t hh = uint32_t(std::ceil(h * scale_));
+    dst.scale = scale;
+    uint32_t hw = uint32_t(std::ceil(w * scale));
+    uint32_t hh = uint32_t(std::ceil(h * scale));
     D3D12_RESOURCE_DESC d = TextureDesc(format, hw, hh, faces);
     d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
@@ -5259,7 +5264,7 @@ void D3D12Backend::Copy(const CopyArgs& c) {
     Rect to = c.dst_rect;
     if (to.x2 <= to.x1 || to.y2 <= to.y1) to = {0, 0, int32_t(dst.width), int32_t(dst.height)};
     for (uint64_t key : keys) {
-        Resolved& out = EnsureResolved(ResolvedKey(dst.base, key), host, dst.width, dst.height);
+        Resolved& out = EnsureResolved(ResolvedKey(dst.base, key), host, dst.width, dst.height, scale_);
         out.copied = int32_t(dst.format);
         if (out.res) CopyResolved(resolved_[ResolvedKey(src.base, key)], out, from, to);
     }
@@ -5377,12 +5382,12 @@ void D3D12Backend::CopyResolve(Target& src, Resolved& dst, const ResolveArgs& r)
     Transition(dst.res.Get(), dst.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     // source in its own host pixels; destination in whole host pixels by HostRect's rule, so tiled resolves meet
     float ss = src.scale;
-    float k = ss / scale_;
+    float k = ss / dst.scale;
     Rect span{r.dst_x, r.dst_y, r.dst_x + r.rect.x2 - r.rect.x1, r.dst_y + r.rect.y2 - r.rect.y1};
-    D3D12_RECT to = HostRect(span, scale_);
+    D3D12_RECT to = HostRect(span, dst.scale);
     float bias = src.depth ? 1.0f : std::exp2(float(r.exp_bias));
-    float sx = r.rect.x1 * ss + (to.left - r.dst_x * scale_) * k;
-    float sy = r.rect.y1 * ss + (to.top - r.dst_y * scale_) * k;
+    float sx = r.rect.x1 * ss + (to.left - r.dst_x * dst.scale) * k;
+    float sy = r.rect.y1 * ss + (to.top - r.dst_y * dst.scale) * k;
     float sw = (to.right - to.left) * k;
     float sh = (to.bottom - to.top) * k;
     float cb[kResolveConsts] = {sx, sy, sw, sh, float(src.samples), src.depth ? 1.0f : 0.0f, 0, bias};
@@ -5398,7 +5403,7 @@ void D3D12Backend::CopyResolve(Target& src, Resolved& dst, const ResolveArgs& r)
     }
     L().cl->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     D3D12_VIEWPORT vp{float(to.left), float(to.top), float(to.right - to.left), float(to.bottom - to.top), 0, 1};
-    D3D12_RECT sc{0, 0, LONG(std::ceil(dst.width * scale_)), LONG(std::ceil(dst.height * scale_))};
+    D3D12_RECT sc{0, 0, LONG(std::ceil(dst.width * dst.scale)), LONG(std::ceil(dst.height * dst.scale))};
     L().cl->RSSetViewports(1, &vp);
     L().cl->RSSetScissorRects(1, &sc);
     L().cl->SetPipelineState(pso);
@@ -5757,6 +5762,11 @@ void D3D12Backend::Present(const uint32_t front[6]) {
         taa_.reset = true;
         if (ext_) ext_->Reset(*this);
         LOGR("D3D12: render scale %.3f", scale_);
+    }
+    if (sr::Get().shadow_resolution != shadow_side_) {
+        Submit(true);
+        DropTargets();
+        shadow_side_ = sr::Get().shadow_resolution;
     }
     if (app::Get().msaa != msaa_set_) {
         Submit(true);

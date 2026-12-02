@@ -19,6 +19,7 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 constexpr float kSdrWhiteUnit = 0.08f;  // Windows' SDR white level: 1000 is 80 nits
+constexpr float kMaxTextureEdge = 16384;  // Direct3D 12's and 11's
 
 // Colour blind modes: Machado 2009 simulation at full severity, then Fidaner's daltonize, which moves the difference
 // the eye loses into channels it still sees. Rows of protanopia, deuteranopia, tritanopia.
@@ -140,6 +141,12 @@ void OcclusionConstants(const OcclusionArgs& a, const DrawConstants& d, const RE
 }
 
 const ShaderHooks& ShadowFilterHooks() { return g_shadow_hooks; }
+
+float TargetScale(bool depth, uint32_t width, float scale) {
+    if (!depth || width != kSunMapSide) return scale;
+    float sun = scale * float(sr::Get().shadow_resolution) / float(kSunMapSide);
+    return std::min(sun, kMaxTextureEdge / float(kSunMapSide));
+}
 
 float Halton(uint32_t i, uint32_t b) {
     float f = 1;

@@ -1,4 +1,5 @@
-// Recomp Settings, Mouse and Keyboard and Controller in the game's OPTIONS menu, after CONTROLS, DISPLAY and AUDIO.
+// Recomp Settings, Mouse and Keyboard and Controller in the game's OPTIONS menu, after CONTROLS, DISPLAY and AUDIO,
+// and in the pause menu's OPTIONS tab between AUDIO and QUIT GAME.
 // Each opens on a list of its categories, then a category's rows, the F10 panel's own; Left and Right change a
 // value, A on a bind waits for the key, B goes back up. The pages run in the CONTROLS page's menu state (0x16) with
 // its build and input replaced, so the game draws them as any options page, a value in a one choice widget.
@@ -29,12 +30,19 @@ namespace O = sr::options;
 
 namespace {
 
-// menu list: +0x3E u16 selected item, +0x188 the scroll arrows' flag the pages clear
+// menu list: +0 the first item's node, +0x3A u16 item count, +0x3E u16 selected item, +0x188 the scroll arrows'
+// flag the pages clear; its items are a ring of nodes, +0 the one before, +4 the one after
+constexpr uint32_t kListCount = 0x3A;
 constexpr uint32_t kListSelected = 0x3E;
 constexpr uint32_t kListArrows = 0x188;
+constexpr uint32_t kNodePrev = 0;
+constexpr uint32_t kNodeNext = 4;
 constexpr uint32_t kOptionsItems = 3;  // CONTROLS, DISPLAY, AUDIO
 constexpr uint32_t kControlsState = 0x16;
 constexpr uint32_t kOptionsState = 0x15;
+constexpr uint32_t kPauseContext = 2;  // Options_Context in the pause menu
+constexpr uint32_t kPauseOptionsState = 0x2B;
+constexpr uint16_t kPastPauseCases = 4;  // the pause tab's A switch knows items 0 to 3, QUIT GAME 3
 // the input actions the options pages read
 constexpr uint32_t kUp = 0x25;
 constexpr uint32_t kDown = 0x26;
@@ -70,6 +78,7 @@ int g_page = -1;
 int g_category = -1;  // its heading's index in the page's rows, -1 for the categories
 std::vector<O::Row> g_rows;  // the rows on the list now, in list order
 int g_capture = -1;  // the list item of the bind waiting for a key
+int g_pause_item = -1;  // the pause tab's item A picked, while its switch sees the item it knows
 bool g_capture_armed = false;
 constexpr char kResetLabel[] = "Reset to Default";
 
@@ -253,7 +262,8 @@ void Back(PPCContext& ctx) {
     }
     g_page = -1;
     W32(SYM_MenuRebuild, 1);
-    W32(SYM_MenuState, kOptionsState);
+    bool pause = Call(ctx, SYM_Options_Context, {}) == kPauseContext;
+    W32(SYM_MenuState, pause ? kPauseOptionsState : kOptionsState);
 }
 
 void Confirm(PPCContext& ctx, uint32_t item) {
@@ -328,6 +338,50 @@ void sr::PickOptionsItem(PPCContext&) {
     g_category = -1;
     W32(SYM_MenuRebuild, 1);
     W32(SYM_MenuState, kControlsState);
+}
+
+// the pause tab's build (822B7328) before its layout: the pages go on the end, then QUIT GAME moves after them
+void PauseOptionsItems(PPCContext& ctx, uint8_t*) {
+    uint32_t list = R32(SYM_MenuList);
+    uint32_t head = R32(list);
+    if (!head || R16(list + kListCount) != kOptionsItems + 1) return;
+    uint32_t quit = R32(head + kNodePrev);
+    sr::AddOptionsItems(ctx);
+    uint32_t before = R32(quit + kNodePrev);
+    uint32_t after = R32(quit + kNodeNext);
+    W32(before + kNodeNext, after);
+    W32(after + kNodePrev, before);
+    uint32_t last = R32(head + kNodePrev);
+    W32(quit + kNodePrev, last);
+    W32(quit + kNodeNext, head);
+    W32(last + kNodeNext, quit);
+    W32(head + kNodePrev, quit);
+}
+
+// the pause tab's input (822B7D68) once A is pressed, before its switch on the item
+void PauseOptionsPick(PPCContext&, uint8_t*) {
+    uint32_t list = R32(SYM_MenuList);
+    uint32_t item = R16(list + kListSelected);
+    uint32_t quit = kOptionsItems + uint32_t(O::PageCount());
+    if (item < kOptionsItems || item > quit) return;
+    g_pause_item = int(item);
+    if (item == quit) {
+        W16(list + kListSelected, kOptionsItems);
+        return;
+    }
+    // past the switch's cases A only plays the select sound
+    W16(list + kListSelected, kPastPauseCases);
+    g_page = int(item - kOptionsItems);
+    g_category = -1;
+    W32(SYM_MenuRebuild, 1);
+    W32(SYM_MenuState, kControlsState);
+}
+
+// after the switch, the item picked selected again
+void PauseOptionsPicked(PPCContext&, uint8_t*) {
+    if (g_pause_item < 0) return;
+    W16(R32(SYM_MenuList) + kListSelected, uint16_t(g_pause_item));
+    g_pause_item = -1;
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Controls_Build));

@@ -436,6 +436,18 @@ call = "ShadowMaskDrawn"
 at = 0x82192998
 call = "ShadowMaskDrawn"
 
+[[hook]]  # the pause menu's OPTIONS build (822B7328) before its layout (src/common/options_menu.cpp)
+at = 0x822B7BF0
+call = "PauseOptionsItems"
+
+[[hook]]  # the pause menu's OPTIONS input (822B7D68) once A is pressed, before its switch on the item
+at = 0x822B7D9C
+call = "PauseOptionsPick"
+
+[[hook]]  # 822B7D68 after its switch
+at = 0x822B7E94
+call = "PauseOptionsPicked"
+
 [[hook]]  # Movie_Draw (82107768) before DrawVerticesUP, r6 the quad (src/common/aspect.cpp)
 at = 0x82107A14
 call = "MovieQuad"

@@ -12,6 +12,7 @@
 
 # user's own game files
 /assets/
+/demo/
 
 # runtime files
 settings.toml

@@ -2,7 +2,7 @@
 # demo's addresses, 0 for what the demo does not have
 
 [xex]
-path = "assets/saintsrow.xex"
+path = "demo/Demo/saintsrow.xex"
 title = 0x545187E3
 entry = 0x825F7040
 xdk = 2920
@@ -314,6 +314,10 @@ WeaponTypeCount = 0x831FBA74
 WeaponTypes = 0x831FBA70
 Widescreen = 0x83760B75
 YesText = 0x8273BF3C
+
+[layout]
+Human_Cash = 0x8A4
+WeaponType_Bytes = 0x200  # (82549660)
 
 [[hook]]  # the base pass (8217E840) with its fog range set
 at = 0x8217EA98

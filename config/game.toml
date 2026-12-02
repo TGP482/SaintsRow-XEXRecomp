@@ -343,6 +343,11 @@ TreeShadowDist = 0x827D6BF4  # float, R_tree_shadow_dist, 60, the view the sun m
 ShadowFrustumDistances = 0x827D9238  # s32 x4 metres, 82127B00 cuts the view at each: 125 (time of day), 60, 50, 30
 ShadowJobInstances = 0x827D6CB8  # u32, Num_insts_per_shadow_job, 2: casters per light shadow job
 
+[layout]
+# game structures a release lays out differently, read as XDK_<name>
+Human_Cash = 0x910       # cash in cents, which cash_add (824C8B00) keeps within 2,000,000,000
+WeaponType_Bytes = 0x208  # WeaponTypes entry size (825BEC40)
+
 [[hook]]  # the render loop (82188FB8) once it reset the game's recorders
 at = 0x82189168
 call = "PrePassReset"

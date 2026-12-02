@@ -30,10 +30,9 @@ constexpr uint32_t kInvulnerable = 0x1;
 constexpr uint32_t kHumanFlags2 = 0xD8;
 constexpr uint32_t kHurtByPlayer = 0x100000;
 
-// weapon info 0x4C and weapon type 0x208 apart, both +0 name
+// weapon info 0x4C and weapon type XDK_WeaponType_Bytes apart, both +0 name
 constexpr uint32_t kWeaponInfoBytes = 0x4C;
 constexpr uint32_t kWeaponInfoMaxRounds = 0x3C;
-constexpr uint32_t kWeaponTypeBytes = 0x208;
 constexpr size_t kMaxWeaponName = 32;
 
 // inventory item: +8 weapon info, +0x10 weapon object, whose +0x14 holds its rounds
@@ -41,8 +40,6 @@ constexpr uint32_t kItemInfo = 0x08;
 constexpr uint32_t kItemWeapon = 0x10;
 constexpr uint32_t kWeaponRounds = 0x14;
 
-// human +0x910 cash in cents, which cash_add (824C8B00) keeps within 2,000,000,000
-constexpr uint32_t kHumanCash = 0x910;
 constexpr uint32_t kMostCash = 2000000000;
 
 // one per inventory slot: melee, pistol, SMG, shotgun, rifle, launcher, thrown
@@ -109,7 +106,7 @@ uint32_t FindNamed(uint32_t table, uint32_t count, uint32_t stride, const char* 
 // the player's path of inv_item_add (824CF900): the slot's other weapon goes, the rounds go on the weapon
 void GiveWeapon(PPCContext& ctx, uint32_t player, const char* name) {
     uint32_t info = FindNamed(SYM_WeaponInfos, R32(SYM_WeaponInfoCount), kWeaponInfoBytes, name);
-    uint32_t type = FindNamed(R32(SYM_WeaponTypes), R32(SYM_WeaponTypeCount), kWeaponTypeBytes, name);
+    uint32_t type = FindNamed(R32(SYM_WeaponTypes), R32(SYM_WeaponTypeCount), XDK_WeaponType_Bytes, name);
     if (!info || !type) return;
     uint32_t slot = uint32_t(CallGuest(ctx, SYM_Weapon_Slot, {type}));
     uint32_t item = uint32_t(CallGuest(ctx, SYM_Inventory_InSlot, {player, slot}));
@@ -131,7 +128,7 @@ void UpdateLoadout(PPCContext& ctx) {
     }
     if (player == g_loadout_for || !InPlay()) return;
     g_loadout_for = player;
-    W32(player + kHumanCash, kMostCash);
+    W32(player + XDK_Human_Cash, kMostCash);
     for (const char* name : kLoadout) GiveWeapon(ctx, player, name);
 }
 

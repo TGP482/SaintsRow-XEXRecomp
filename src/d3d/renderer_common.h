@@ -49,12 +49,13 @@ constexpr float kMaskSoftRadius = 0.1f;  // world units, SHADOW FILTERING's soft
 // SHADOW FILTERING: tex_flags on a pixel shader's fetch of a depth resolve, which the sun's shadow map is
 constexpr uint8_t kShadowSoft = 1;
 constexpr uint8_t kShadowPcss = 2;
-// three of the map's 960 texels: the same world size at every render scale
-constexpr double kSoftRadius = 3.0 / 960;
-// PCSS: penumbra uv per unit of depth past the blockers (sun radius times the map's ~1.25 uv per depth), 1 to 12 texels
+// radii in uv, the same world size at every resolution: metres over the map's 960 texels of about 6.5 cm by the player
+constexpr double kMetresToUv = 1 / (0.065 * 960);
+constexpr double kSoftRadius = 0.022 * kMetresToUv;
+// PCSS: penumbra uv per unit of depth past the blockers (sun radius times the map's ~1.25 uv per depth), 0.75 to 9 cm
 constexpr double kPcssSpread = 0.02 * 1.25;
-constexpr double kPcssMin = 1.0 / 960;
-constexpr double kPcssMax = 12.0 / 960;
+constexpr double kPcssMin = 0.0075 * kMetresToUv;
+constexpr double kPcssMax = 0.09 * kMetresToUv;
 // the soft and PCSS filters in place of the game's compare on a fetch flagged kShadowSoft or kShadowPcss
 const ShaderHooks& ShadowFilterHooks();
 

@@ -170,6 +170,7 @@ enum RowId {
     kInvincible,
     kInfiniteAmmo,
     kMaxNotoriety,
+    kTimeOfDay,
     kLoadout,
     kNoclip,
     kRenderer,
@@ -266,6 +267,7 @@ const std::vector<Row>& DebugRows() {
         {Kind::Value, kInvincible, "INVINCIBILITY"},
         {Kind::Value, kInfiniteAmmo, "INFINITE AMMO"},
         {Kind::Value, kMaxNotoriety, "MAX POLICE NOTORIETY"},
+        {Kind::Value, kTimeOfDay, "TIME OF DAY"},
         {Kind::Value, kLoadout, "LOADOUT"},
         {Kind::Value, kNoclip, "NOCLIP"},
         {Kind::Bind, keys::kNoclip, keys::Label(keys::kNoclip)},
@@ -521,6 +523,23 @@ void StepRenderer(app::Settings& s, int step, char (&text)[64]) {
     std::snprintf(text, sizeof(text), "%s%s", kRendererNames[i], note);
 }
 
+// the game's own clock, not a setting: a step moves it to the next or last whole hour
+void StepTimeOfDay(int step, char (&text)[64]) {
+    constexpr int kMinutesPerHour = 60;
+    constexpr int kHoursPerDay = 24;
+    int time = GameTime();
+    if (time < 0) {
+        std::snprintf(text, sizeof(text), "--:--");
+        return;
+    }
+    if (step) {
+        int hour = StepIndex(time / kMinutesPerHour, step, kHoursPerDay);
+        SetGameHour(hour);
+        time = hour * kMinutesPerHour;
+    }
+    std::snprintf(text, sizeof(text), "%02d:%02d", time / kMinutesPerHour, time % kMinutesPerHour);
+}
+
 void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
     switch (id) {
         case kMonitor:
@@ -702,6 +721,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kMaxNotoriety:
             Flip(Get().max_notoriety, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().max_notoriety));
+            break;
+        case kTimeOfDay:
+            StepTimeOfDay(step, text);
             break;
         case kLoadout:
             Flip(Get().loadout, step);

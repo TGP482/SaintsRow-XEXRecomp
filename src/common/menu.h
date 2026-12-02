@@ -31,6 +31,10 @@ std::vector<CutsceneEntry> Cutscenes();  // every one the game lists, side missi
 bool CanPlayCutscene();  // in a game, unpaused
 void PlayCutscene(uint32_t record);  // as the pause menu's theater plays one, the player back where they stood
 
+// the DEBUG page's time of day (debug.cpp), in minutes past midnight
+int GameTime();  // the game's clock, or the hour it moves to next, -1 outside a game
+void SetGameHour(int hour);  // on the game's next frame, forward to it
+
 // noclip (noclip.cpp): port 0's pad, after the keys merged in
 void NoclipPad(input::Pad& pad);
 

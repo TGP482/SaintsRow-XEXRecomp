@@ -11,6 +11,10 @@ namespace sr {
 // the follow camera ran in the last 250 ms or 4 game frames, the game is not paused and no menu list polled, else a
 // menu, a loading screen or a film has the screen; any thread
 bool InPlay();
+// in play or under a help box, which pauses the world with the HUD still up (menus take it down); any thread
+bool HudOnScreen();
+// the HUD drew with the game's show_hud set
+void NoteHudDrawn();
 // a menu's list or tabs polled their actions, as in the character creator, which runs over the world unpaused
 void NoteMenuShown();
 // the player's controls are not a vehicle's, as of the last frame that ran them; any thread

@@ -96,6 +96,7 @@ struct Seen {
 
 Seen g_play;
 Seen g_menu;
+Seen g_hud;
 Seen g_customize;
 Seen g_map;
 std::atomic<bool> g_in_vehicle{false};
@@ -247,6 +248,10 @@ bool InPlay() {
     bool paused = int32_t(kernel::R32(SYM_PauseDepth)) > 0;
     return !paused && !g_menu.Recent() && g_play.Recent();
 }
+
+bool HudOnScreen() { return InPlay() || (g_hud.Recent() && !g_menu.Recent()); }
+
+void NoteHudDrawn() { g_hud.Note(); }
 
 void NoteMenuShown() { g_menu.Note(); }
 

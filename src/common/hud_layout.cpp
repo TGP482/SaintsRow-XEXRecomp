@@ -1,12 +1,13 @@
 // The HUD is laid out for a 16:9 or 4:3 frame. Each of its 2D draws is narrowed by as much as the frame is wider than
 // that, or widened by as much as it is narrower, about the frame side its nearest cluster sits against, so every part
 // keeps its shape and its offset from the screen edge. Clusters are the layout's groups, placed from the 2D centre.
-// Every other 2D draw to the screen fits itself: in play as the HUD does (the cash, messages), else about the frame's
-// centre (menus, the map, the main menu, loading screens). Fades and bars across the whole frame stay whole, but bars
-// over the menu background movie keep its shape; a whole image across it is narrowed. A tagged line's runs (a
-// coloured word) anchor by the line. Off the render frame the game records 2D as commands drawn later, so the fit
-// state goes into that list with them. The mission start, complete and failed screens are clamped: all of them
-// about the centre, black at the sides.
+// Every other 2D draw to the screen fits itself: with the HUD up as the HUD does (the cash, messages), else about the
+// frame's centre (menus, the map, the main menu, loading screens). Fades and bars across the whole frame stay whole,
+// but bars over the menu background movie keep its shape; a whole image across it is narrowed. A tagged line's runs
+// (a coloured word) anchor by the line, as a box's backdrop and border pieces do by the box; drawn lines move their
+// ends as a draw would. Off the render frame the game records 2D as commands drawn later, so the fit state goes into
+// that list with them. The mission start, complete and failed screens are clamped: all of them about the centre,
+// black at the sides.
 #include "common/hud_layout.h"
 
 #include <algorithm>
@@ -348,6 +349,8 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_Clip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayClip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayVertices));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawTagged));
+PPC_EXTERN_FUNC(GUEST_ORIG(Draw_Frame));
+PPC_EXTERN_FUNC(GUEST_ORIG(Draw_Line));
 PPC_EXTERN_FUNC(GUEST_ORIG(MissionTitle_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(MissionComplete_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(MissionFailed_Draw));
@@ -378,7 +381,7 @@ PPC_FUNC(GUEST(Xtbl_ReadInt)) {
 PPC_FUNC(GUEST(Draw2D_Begin)) {
     uint32_t count = uint32_t(ctx.r[3]);
     if (!g_fit.on && !g_pin.held && !g_replaying) {
-        BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::InPlay(), true);
+        BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::HudOnScreen(), true);
         g_own_fit = g_fit.on;
     }
     if (g_fit.on && !g_fit.recorded) PlaceDraw();
@@ -402,7 +405,7 @@ PPC_FUNC(GUEST(Draw2D_Clip)) {
     // a clip outside Hud_Draw is set between draws, so outside any fit
     bool own = !g_fit.on && !g_pin.held && !g_replaying;
     if (own) {
-        BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::InPlay(), true);
+        BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::HudOnScreen(), true);
         own = g_fit.on;
         g_fit.on = false;
     }
@@ -460,6 +463,40 @@ PPC_FUNC(GUEST(Text_DrawTagged)) {
     GUEST_ORIG(Text_DrawTagged)(ctx, base);
     g_pin.line = false;
     SendPin(ctx);
+}
+
+// each piece is its own 2D draw, so each fitted alone pulled the box apart
+PPC_FUNC(GUEST(Draw_Frame)) {
+    if (g_pin.line) {
+        GUEST_ORIG(Draw_Frame)(ctx, base);
+        return;
+    }
+    g_pin.line = true;
+    g_pin.line_x = float(ctx.f[1] + ctx.f[3] * 0.5);
+    g_pin.line_y = float(ctx.f[2] + ctx.f[4] * 0.5);
+    SendPin(ctx);
+    GUEST_ORIG(Draw_Frame)(ctx, base);
+    g_pin.line = false;
+    SendPin(ctx);
+}
+
+// a line has no vertices to place, its ends move as a draw's would; a replayed one was placed when recorded
+PPC_FUNC(GUEST(Draw_Line)) {
+    bool placed = !g_pin.held && !g_replaying && uint32_t(ctx.lr) != SYM_DrawLineReplay_return;
+    bool own = placed && !g_fit.on;
+    if (own) BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::HudOnScreen(), true);
+    double x1 = ctx.f[1];
+    double x2 = ctx.f[3];
+    bool whole = std::min(x1, x2) <= 0.0 && std::max(x1, x2) >= g_fit.width - 1.0f;
+    if (placed && g_fit.on && !whole) {
+        float x = g_pin.line ? g_pin.line_x : float(x1 + x2) * 0.5f;
+        float y = g_pin.line ? g_pin.line_y : float(ctx.f[2] + ctx.f[4]) * 0.5f;
+        float shift = AnchorNear(x, y) * (1.0f - g_fit.k) * g_fit.width;
+        ctx.f[1] = (x1 + 0.5) * g_fit.k + shift - 0.5;
+        ctx.f[3] = (x2 + 0.5) * g_fit.k + shift - 0.5;
+    }
+    if (own) g_fit.on = false;
+    GUEST_ORIG(Draw_Line)(ctx, base);
 }
 
 PPC_FUNC(GUEST(MissionTitle_Draw)) { DrawClamped(ctx, base, GUEST_ORIG(MissionTitle_Draw)); }

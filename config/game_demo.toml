@@ -394,6 +394,11 @@ at = 0x8211B148
 call = "ObjectDrawDistance"
 regs = ["f2"]
 
+[[hook]]  # 82118D18 before a grouped chunk object's distance compare
+at = 0x82118DE4
+call = "GroupDrawDistance"
+regs = ["f31"]
+
 [[hook]]  # 8220E720, the render item LOD pick, once f0 holds the view depth
 at = 0x8220E7C4
 call = "ItemLodDepth"

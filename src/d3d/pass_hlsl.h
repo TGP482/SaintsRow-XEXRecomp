@@ -746,26 +746,55 @@ Texture2D<float4> t_cascades[3] : register(t29);
 float4 CascadeRow(int i) { return t_cascade_rows[i]; }
 #endif
 
-// lit from the sharpest cascade holding the receiver, faded into the next over its outer tenth; z the compared depth
-float SunCascades(SamplerState s, float3 tc, float z, float lit) {
+// SHADOW FILTERING in one map: mode 0 the bilinear compare, 1 soft with radius r.x, 2 PCSS with spread r.x and radii
+// r.yz
+float ShadowIn(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, uint mode, float3 r) {
+    if (mode == 1) return ShadowSoft(map, s, uv, z, slope, r.x, 0);
+    if (mode == 2) return ShadowPcss(map, s, uv, z, slope, r.x, r.yz);
+    return ShadowPcf(map, s, uv, z);
+}
+
+// r for a map with k.x uv and k.y depth per the 1x cascade's
+float3 CascadeRadii(float3 r, uint mode, float2 k) { return mode == 2 ? float3(r.x * k.x / k.y, r.yz * k.x) : r * k.x; }
+
+// lit from the sharpest cascade holding the receiver, faded into the next over its outer tenth, then the game's own
+// map; z the compared depth, r the filter's radii in the 1x cascade
+float SunCascades(Texture2D<float4> map, SamplerState s, float3 tc, float z, uint mode, float3 r) {
     uint count = asuint(CascadeRow(12).x);
-    [unroll] for (int i = 2; i >= 0; i--) {
-        if (uint(i) >= count) continue;
+    float4 p = float4(tc, 1);
+    float4 q = float4(tc.xy, z, 1);
+    float3 at[3];
+    float2 slope[3];
+    float2 scale[3];  // uv and depth per the game's own map's
+    float inside[3];
+    [unroll] for (int i = 0; i < 3; i++) {
         float4 x = CascadeRow(i * 4);
         float4 y = CascadeRow(i * 4 + 1);
         float4 d = CascadeRow(i * 4 + 2);
         float4 w = CascadeRow(i * 4 + 3);
-        float4 p = float4(tc, 1);
         float pw = dot(w, p);
         float2 uv = float2(dot(x, p), dot(y, p)) / pw;
+        float4 across = p + float4(1e-3, 0, 0, 0);
+        float4 along = p + float4(0, 0, 1e-3, 0);
+        float2 moved = float2(dot(x, across), dot(y, across)) / dot(w, across);
+        float deeper = dot(d, along) / dot(w, along) - dot(d, p) / pw;
+        scale[i] = float2(length(moved - uv), abs(deeper)) * 1e3;
         // a receiver past the cascade's far plane compares as its clear value, lit
-        float4 q = float4(tc.xy, z, 1);
-        float depth = max(dot(d, q) / dot(w, q), 0);
+        at[i] = float3(uv, max(dot(d, q) / dot(w, q), 0));
+        slope[i] = ShadowSlope(at[i]);
         float2 edge = abs(uv - 0.5) * 2;
-        float inside = saturate((1 - max(edge.x, edge.y)) * 10);
-        if (pw <= 0 || inside <= 0) continue;
-        lit = lerp(lit, ShadowPcf(t_cascades[i], s, uv, depth), inside);
+        inside[i] = uint(i) < count && pw > 0 ? saturate((1 - max(edge.x, edge.y)) * 10) : 0;
     }
+    float2 own_slope = ShadowSlope(float3(tc.xy, z));
+    float lit = 0;
+    float left = 1;
+    [unroll] for (int j = 0; j < 3; j++) {
+        if (inside[j] <= 0) continue;
+        float3 radii = CascadeRadii(r, mode, scale[j] / scale[0]);
+        lit += left * inside[j] * ShadowIn(t_cascades[j], s, at[j].xy, at[j].z, slope[j], mode, radii);
+        left *= 1 - inside[j];
+    }
+    if (left > 0) lit += left * ShadowIn(map, s, tc.xy, z, own_slope, mode, CascadeRadii(r, mode, 1 / scale[0]));
     return lit;
 }
 )";

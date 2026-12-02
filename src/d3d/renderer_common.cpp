@@ -57,7 +57,16 @@ struct ShadowHooks final : ShaderHooks {
                           c.coords.c_str(), c.value.c_str());
         }
         if (!(c.flags & kShadowCascades)) return std::string(lit) + ".xxxx";
-        return "SunCascades(" + c.sampler + ", " + c.coords + ", " + c.value + ", " + lit + ").xxxx";
+        uint32_t code = mode == kShadowPcss ? 2 : mode == kShadowSoft ? 1 : 0;
+        double r[3] = {kSoftRadius, 0, 0};
+        if (code == 2) {
+            r[0] = kPcssSpread;
+            r[1] = kPcssMin;
+            r[2] = kPcssMax;
+        }
+        std::snprintf(lit, sizeof(lit), "SunCascades(t%u, %s, %s, %s, %u, float3(%.9g, %.9g, %.9g)).xxxx", c.texture,
+                      c.sampler.c_str(), c.coords.c_str(), c.value.c_str(), code, r[0], r[1], r[2]);
+        return lit;
     }
     std::string Helpers() const override { return kShadowHlsl; }
 };

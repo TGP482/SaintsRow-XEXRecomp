@@ -758,8 +758,9 @@ float SunCascades(SamplerState s, float3 tc, float z, float lit) {
         float4 p = float4(tc, 1);
         float pw = dot(w, p);
         float2 uv = float2(dot(x, p), dot(y, p)) / pw;
+        // a receiver past the cascade's far plane compares as its clear value, lit
         float4 q = float4(tc.xy, z, 1);
-        float depth = dot(d, q) / dot(w, q);
+        float depth = max(dot(d, q) / dot(w, q), 0);
         float2 edge = abs(uv - 0.5) * 2;
         float inside = saturate((1 - max(edge.x, edge.y)) * 10);
         if (pw <= 0 || inside <= 0) continue;

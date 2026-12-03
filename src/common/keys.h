@@ -17,7 +17,8 @@ enum Action : int {
     kAccelerate, kReverse, kSteerLeft, kSteerRight, kHandbrake, kVehicleFire, kExitVehicle, kVehicleWeaponSelect,
     kLookLeft, kLookRight, kLookBehind, kHorn, kNitrous, kVehicleHomies, kVehicleCancelActivity, kPreviousStation,
     kNextStation, kVehicleMap, kVehiclePause, kNextWeapon, kPreviousWeapon, kWeaponSlot1, kWeaponSlot2, kWeaponSlot3,
-    kWeaponSlot4, kWeaponSlot5, kWeaponSlot6, kWeaponSlot7, kWeaponSlot8, kToggleHud, kNoclip, kDebugConsole,
+    kWeaponSlot4, kWeaponSlot5, kWeaponSlot6, kWeaponSlot7, kWeaponSlot8, kItemUp, kItemRight, kItemDown, kItemLeft,
+    kToggleHud, kNoclip, kDebugConsole,
     kActionCount
 };
 constexpr int kFirstVehicleAction = kAccelerate;
@@ -66,6 +67,12 @@ int TakeWeaponSteps();
 
 // the radial slot, 0 to 7, of the last WEAPON SLOT pressed in play since the last call, -1 for none; any thread
 int TakeWeaponPick();
+
+// the radial's item slot, 0 up then clockwise, of the last ITEM bind pressed in play since the last call, -1 for none
+int TakeItemPick();
+
+// an ITEM / ACTION key is held; any thread
+bool ItemHeld();
 
 // the keyboard or mouse was used after the keyboard port's controller; any thread
 bool KbmActive();

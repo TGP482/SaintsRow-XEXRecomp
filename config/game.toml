@@ -388,6 +388,7 @@ SunMapTexture = 0x829D4F28  # pointer to the sun map's texture (829D4EF4)
 # game structures a release lays out differently, read as XDK_<name>
 Human_Cash = 0x910       # cash in cents, which cash_add (824C8B00) keeps within 2,000,000,000
 Human_HeldItem = 0xDDC   # the inventory item in hand, 0 for bare fists (8229DA78)
+Human_Items = 0x948      # the food and drinks carried, a ring of items (8229DFB0)
 WeaponType_Bytes = 0x208  # WeaponTypes entry size (825BEC40)
 MenuList_BarInset = 0x198  # float, and another 0x18 on: what the highlight bar leaves off the width, in scaled units
 Human_Notoriety = 0xF1C  # notoriety per team, 0x18 apart: +0 level (821D2F50)

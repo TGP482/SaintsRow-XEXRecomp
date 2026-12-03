@@ -26,6 +26,8 @@ bool Zoomed();
 bool CustomizeShown();
 // the pause map ran its input in the last 250 ms or 4 game frames; any thread
 bool MapShown();
+// the weapon radial ran this frame or the last; guest thread
+bool RadialShown();
 // wheel notches since the last take, up positive; any thread
 int TakeWheel();
 

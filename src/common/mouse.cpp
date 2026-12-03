@@ -259,6 +259,8 @@ bool CustomizeShown() { return g_customize.Recent(); }
 
 bool MapShown() { return g_map.Recent(); }
 
+bool RadialShown() { return g_radial.Now(); }
+
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 
 bool Zoomed() { return int32_t(kernel::R32(SYM_Camera + kCameraMode)) == kZoomMode; }
@@ -415,7 +417,13 @@ PPC_FUNC(GUEST(Map_Input)) {
     g_in_map = false;
 }
 
+// the radial picks an item only with its stick at rest, so an item key lets the mouse's stick go
 PPC_FUNC(GUEST(Radial_Update)) {
+    if (sr::keys::ItemHeld()) {
+        g_stick = {};
+        g_dx = 0;
+        g_dy = 0;
+    }
     g_radial.Note();
     g_in_radial = true;
     GUEST_ORIG(Radial_Update)(ctx, base);

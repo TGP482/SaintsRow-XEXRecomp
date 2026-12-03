@@ -92,6 +92,10 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"weapon_slot_6", "WEAPON SLOT 6", '6', 0, Target::Host, 0},
     {"weapon_slot_7", "WEAPON SLOT 7", '7', 0, Target::Host, 0},
     {"weapon_slot_8", "WEAPON SLOT 8", '8', 0, Target::Host, 0},
+    {"item_up", "ITEM / ACTION UP", VK_F5, 0, Target::Host, 0},
+    {"item_right", "ITEM / ACTION RIGHT", VK_F6, 0, Target::Host, 0},
+    {"item_down", "ITEM / ACTION DOWN", VK_F7, 0, Target::Host, 0},
+    {"item_left", "ITEM / ACTION LEFT", VK_F8, 0, Target::Host, 0},
     {"toggle_hud", "TOGGLE HUD", 0, 0, Target::Host, 0},
     {"noclip", "NOCLIP KEY", VK_F1, 0, Target::Host, 0},
     {"debug_console", "DEBUG CONSOLE", 0, 0, Target::Host, 0},
@@ -202,6 +206,7 @@ std::atomic<bool> g_hud_hidden{false};
 std::atomic<bool> g_console_toggle{false};
 std::atomic<int> g_weapon_steps{0};
 std::atomic<int> g_weapon_pick{-1};
+std::atomic<int> g_item_pick{-1};
 
 constexpr uint8_t kPadTrigger = 0x20;  // a trigger past this, or a stick past kPadStick, is the controller in use
 constexpr int kPadStick = 16000;
@@ -325,6 +330,16 @@ void UpdateWeaponPick(bool play) {
     }
 }
 
+// guest thread: each press of an ITEM bind in play
+void UpdateItemPick(bool play) {
+    static std::bitset<4> was_held;
+    for (int i = 0; i < 4; i++) {
+        bool held = play && Held(kItemUp + i, true);
+        if (held && !was_held[i]) g_item_pick = i;
+        was_held[i] = held;
+    }
+}
+
 // guest thread: each wheel notch taps its wheel key
 void UpdateWheel() {
     static int queued = 0;
@@ -435,6 +450,7 @@ void PressKeys(input::Pad& pad) {
     UpdateStale(play);
     UpdateWeaponSteps(play);
     UpdateWeaponPick(play);
+    UpdateItemPick(play);
     int x = 0;
     int y = 0;
     bool walk = false;
@@ -469,6 +485,13 @@ void PressKeys(input::Pad& pad) {
     }
     for (const Fixed& f : kFixed)
         if (!play && Live(f.vk)) pad.buttons |= f.button;
+    // the open radial picks an item by its d-pad direction
+    if (RadialShown()) {
+        constexpr uint16_t kItemPads[] = {input::kDpadUp, input::kDpadRight, input::kDpadDown, input::kDpadLeft};
+        for (int i = 0; i < 4; i++) {
+            if (Held(kItemUp + i, true)) pad.buttons |= kItemPads[i];
+        }
+    }
     // a customize view turns and the map zooms on the right button instead
     if (!play && !CustomizeShown() && !MapShown() && Live(VK_RBUTTON)) pad.buttons |= input::kB;
     // the menus' tabs, whose triggers are mouse buttons by default
@@ -536,6 +559,15 @@ bool TakeConsoleToggle() { return g_console_toggle.exchange(false); }
 int TakeWeaponSteps() { return g_weapon_steps.exchange(0); }
 
 int TakeWeaponPick() { return g_weapon_pick.exchange(-1); }
+
+int TakeItemPick() { return g_item_pick.exchange(-1); }
+
+bool ItemHeld() {
+    for (int i = kItemUp; i <= kItemLeft; i++) {
+        if (Down(Key(i, 0)) || Down(Key(i, 1))) return true;
+    }
+    return false;
+}
 
 void NoteKbm() { g_kbm = true; }
 

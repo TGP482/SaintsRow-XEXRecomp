@@ -355,6 +355,7 @@ YesText = 0x8273BF3C
 [layout]
 Human_Cash = 0x8A4
 Human_HeldItem = 0xD20
+Human_Items = 0x8DC  # (82275758)
 Human_Notoriety = 0xE60  # (821BA128)
 Human_Respect = 0xE4C
 Human_RespectPerBar = 0xE58

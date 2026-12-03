@@ -1,5 +1,5 @@
 // the weapon binds: NEXT WEAPON and PREVIOUS WEAPON step round the weapon radial without opening it, WEAPON SLOT
-// picks one of its slots
+// picks one of its slots, ITEM uses one of its d-pad slots
 #pragma once
 
 struct PPCContext;

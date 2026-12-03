@@ -144,11 +144,17 @@ bool AtTag(uint32_t text) {
     return true;
 }
 
-// head then the text from after, in a copy; 0 when the copies are not there
-uint32_t CopyWithHead(const std::string& head, uint32_t after) {
+// the next copy slot, 0 when the copies are not there
+uint32_t NextCopy() {
     if (!g_copies) g_copies = mem::AllocSystem(kCopies * kCopyChars * 2);
     if (!g_copies) return 0;
-    uint32_t copy = g_copies + (g_next++ % kCopies) * kCopyChars * 2;
+    return g_copies + (g_next++ % kCopies) * kCopyChars * 2;
+}
+
+// head then the text from after, in a copy; 0 when the copies are not there
+uint32_t CopyWithHead(const std::string& head, uint32_t after) {
+    uint32_t copy = NextCopy();
+    if (!copy) return 0;
     uint32_t n = 0;
     for (char c : head) W16(copy + n++ * 2, uint8_t(c));
     for (uint16_t c; after && n + 1 < kCopyChars && (c = R16(after)); after += 2) W16(copy + n++ * 2, c);
@@ -271,9 +277,8 @@ uint32_t sr::PcText(uint32_t text) {
     uint32_t start = K::KbmActive() && text ? FindStart(text) : 0;
     std::string key = start ? K::KeyLabel(K::Key(K::kPause, 0)) : std::string();
     if (key.empty()) return 0;
-    if (!g_copies) g_copies = mem::AllocSystem(kCopies * kCopyChars * 2);
-    if (!g_copies) return 0;
-    uint32_t copy = g_copies + (g_next++ % kCopies) * kCopyChars * 2;
+    uint32_t copy = NextCopy();
+    if (!copy) return 0;
     uint32_t n = 0;
     for (uint32_t at = text; at < start; at += 2) W16(copy + n++ * 2, R16(at));
     for (char c : "(" + Label(key) + ")") W16(copy + n++ * 2, uint8_t(c));

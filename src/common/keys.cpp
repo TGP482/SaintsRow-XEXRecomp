@@ -219,12 +219,7 @@ bool Down(uint8_t vk) {
 // guest thread: keys held as play and the menus swap press nothing until they come up, so the key that paused does
 // not back straight out
 std::bitset<256> g_stale;
-
-void UpdateStale(bool play) {
-    static bool was_play = false;
-    if (play != was_play) g_stale.set();
-    was_play = play;
-}
+std::bitset<256> g_held_through;  // down since play gave way, which play takes back as still held (W walks on)
 
 bool Live(uint8_t vk) {
     bool down = Down(vk);
@@ -241,6 +236,29 @@ bool IsMenuKey(uint8_t vk) {
     for (const Fixed& f : kFixed)
         if (f.vk == vk) return true;
     return vk == kTabLeft || vk == kTabRight;
+}
+
+bool IsPauseKey(uint8_t vk) { return vk && (vk == Key(kPause, 0) || vk == Key(kPause, 1)); }
+
+void UpdateStale(bool play) {
+    static bool was_play = false;
+    if (play == was_play) {
+        for (int vk = 0; !play && vk < 256; vk++) {
+            if (g_held_through[vk] && !Down(uint8_t(vk))) g_held_through[vk] = false;
+        }
+        return;
+    }
+    was_play = play;
+    g_stale.set();
+    if (play) {
+        g_stale &= ~g_held_through;
+        return;
+    }
+    g_held_through.reset();
+    for (int vk = 1; vk < 256; vk++) {
+        uint8_t key = uint8_t(vk);
+        g_held_through[vk] = Down(key) && !IsMenuKey(key) && !IsPauseKey(key);
+    }
 }
 
 // in menus the mouse buttons and the menus' own keys press no binds

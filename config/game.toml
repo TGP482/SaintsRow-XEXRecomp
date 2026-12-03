@@ -155,9 +155,9 @@ Screen_SafeX                         = 0x8263DEB8  # the side margin in pixels
 Screen_SafeY                         = 0x8263DFB0  # the top and bottom margin in pixels
 # the mouse in the game's menus (src/common/menu_mouse.cpp), with Text_Draw, Input_Held and Input_Confirm
 Menu_DrawList                        = 0x82289F50  # (list, f1 centre x, f2 centre y, f3 width, f4 height, f5 alpha) its rows
-Menu_Highlight                       = 0x8228B6E0  # (old item, new item) fades the highlight from one to the other
 Text_DrawCentred                     = 0x8228E2C0  # (text, font) f1 centre x, f2 centre y, f3 scale
 TabLabel_return                      = 0x82290B3C  # Menu_DrawTabs drew a tab's first label layer, every tab reaches it
+Draw_Image                           = 0x8227E450  # (f1 left, f2 top, f3 width, f4 height, r3 bitmap) a bitmap over the box
 # Exit to Desktop on the main menu (src/common/exit_menu.cpp)
 Menu_AddItem                         = 0x8228BAB0  # (text, widget, select, id, enabled, flag) onto MenuList
 Menu_SetSelection                    = 0x8228BE98  # (item) selects it, the main menu build's last list call
@@ -275,6 +275,8 @@ ItemGlows = 0x827AD06F  # u8, the Item_glows console toggle, set by default; onl
 ConsoleSliding = 0x83710222  # u8, the console's draw (826261D0) slides it toward ConsoleOpen's state while set
 ConsoleOpen = 0x83710223  # u8, the debug console is down and reads the keys; retail never sets it
 MenuList = 0x8370DDC4
+ArrowLeftBitmap = 0x82FFE5D0  # u32, the bitmap of a value row's left arrow (82292168)
+ArrowRightBitmap = 0x82FFE5D4  # u32, its right arrow
 MenuState = 0x8370DDB0  # u32, the front end's menu state: 0x15 OPTIONS, 0x16 CONTROLS
 MenuRebuild = 0x8370DDCC  # u32, set when a menu state's list is new
 MenuTextColour = 0x82816CF0  # u32, the options pages' value colour
@@ -584,6 +586,9 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 # the update moved the console's flags apart
 0x83710222 = 0x835F4C33  # ConsoleSliding
 0x83710223 = 0x835F4C3E  # ConsoleOpen
+# the value rows' arrow bitmaps
+0x82FFE5D0 = 0x82EE1270  # ArrowLeftBitmap
+0x82FFE5D4 = 0x82EE1274  # ArrowRightBitmap
 # the control scheme pages' globals
 0x829CC814 = 0x829ED298  # FootScheme
 0x829CC810 = 0x829ED294  # VehicleScheme

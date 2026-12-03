@@ -1,6 +1,7 @@
-// The mouse in the game's menus: the row a moving cursor is over, its whole highlight bar, becomes the selection, the
-// last move onto it a press of up or down on the keyboard's pad so every menu updates as it would for a controller; a
-// left click presses A. A click on a tab beside the current one pulls the trigger toward it.
+// The mouse in the game's menus: the row a moving cursor is over, its whole highlight bar, becomes the selection by
+// presses of up or down on the keyboard's pad, as the options pages keep their own index beside the list's; a left
+// click presses A. A click on a tab beside the current one pulls the trigger toward it, a click on the selected
+// row's value arrow presses left or right.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -66,6 +67,11 @@ uint64_t g_press_ms = 0;
 uint64_t g_release_ms = 0;
 int g_tab_pull = 0;  // pad thread: the trigger a tab click holds, -1 left
 uint64_t g_tab_pull_ms = 0;
+// draw thread: the selected row's top and bottom, which its value's arrows sit between
+float g_selected_top = 0;
+float g_selected_bottom = 0;
+std::atomic<int> g_arrow{0};  // the selected row's value arrow under the cursor, -1 left, 1 right
+std::atomic<uint64_t> g_arrow_ms{0};
 
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
@@ -87,20 +93,6 @@ bool CursorOnScreen(int screen_w, int screen_h, float& x, float& y) {
     return true;
 }
 
-// the character creator and shops run over the world unpaused and keep their own index beside the list's (8231C7B0),
-// so only presses may move theirs
-bool CanJump() { return !R32(SYM_Player) || int32_t(R32(SYM_PauseDepth)) > 0; }
-
-// the selection jumps to the target's neighbour, so the one press left makes the menu's own move onto it
-void JumpNextTo(PPCContext& ctx, uint32_t list, int index) {
-    if (!CanJump()) return;
-    int selected = R16(list + kListSelected);
-    if (index >= R16(list + kListCount) || selected >= R16(list + kListCount) || std::abs(index - selected) < 2) return;
-    int next = index < selected ? index + 1 : index - 1;
-    CallGuest(ctx, SYM_Menu_SetSelection, {uint32_t(next)});
-    if (R16(list + kListSelected) == next) CallGuest(ctx, SYM_Menu_Highlight, {uint32_t(selected), uint32_t(next)});
-}
-
 // a row of the menu's list on screen: its highlight bar spans the list's width less the bar's insets
 void NoteRow(PPCContext& ctx, uint32_t list, uint32_t item, int index) {
     // a list on screen is a menu, also where the screen polls no list actions
@@ -112,6 +104,10 @@ void NoteRow(PPCContext& ctx, uint32_t list, uint32_t item, int index) {
     float insets = GF(list + XDK_MenuList_BarInset) + GF(list + XDK_MenuList_BarInset + kBarInsetSecond);
     float left = g_draw_centre - g_draw_width / 2;
     float right = left + g_draw_width - insets * scale;
+    if (index == R16(list + kListSelected)) {
+        g_selected_top = top;
+        g_selected_bottom = bottom;
+    }
     uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
     float cx = 0;
     float cy = 0;
@@ -121,10 +117,7 @@ void NoteRow(PPCContext& ctx, uint32_t list, uint32_t item, int index) {
     if (inside) {
         g_hover = row;
         g_hover_ms = NowMs();
-        if (Recent(g_moved_ms)) {
-            g_target = row;
-            JumpNextTo(ctx, list, index);
-        }
+        if (Recent(g_moved_ms)) g_target = row;
     } else if (g_hover.load() == row) {
         g_hover = 0;
     }
@@ -159,6 +152,33 @@ void NoteTab(PPCContext& ctx) {
     g_tab_hover_ms = NowMs();
 }
 
+// a bitmap about to be drawn: (bitmap) f1 left, f2 top, f3 width, f4 height; the selected row's arrows under the cursor
+void NoteArrow(PPCContext& ctx) {
+    if (!SYM_ArrowLeftBitmap || sr::InPlay() || sr::MenuOpen()) return;
+    uint32_t bitmap = uint32_t(ctx.r[3]);
+    int side = 0;
+    if (bitmap == R32(SYM_ArrowLeftBitmap)) side = -1;
+    if (bitmap == R32(SYM_ArrowRightBitmap)) side = 1;
+    float left = float(ctx.f[1]);
+    float top = float(ctx.f[2]);
+    float width = float(ctx.f[3]);
+    float height = float(ctx.f[4]);
+    float middle = top + height / 2;
+    if (!side || middle < g_selected_top || middle >= g_selected_bottom) return;
+    // the draw's arguments, r3 to r10 and f1 to f4, and its return outlive the guest call
+    PPCContext args = ctx;
+    uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
+    for (int i = 3; i <= 10; i++) ctx.r[i] = args.r[i];
+    for (int i = 1; i <= 4; i++) ctx.f[i] = args.f[i];
+    ctx.lr = args.lr;
+    float x = 0;
+    float y = 0;
+    bool on = CursorOnScreen(int32_t(R32(screen)), int32_t(R32(screen + kScreenHeight)), x, y);
+    if (!on || x < left || x >= left + width || y < top || y >= top + height) return;
+    g_arrow = side;
+    g_arrow_ms = NowMs();
+}
+
 // a click on a tab beside the current one holds its trigger for kHoldMs
 bool PullTab(input::Pad& pad, uint64_t now) {
     if (!g_tab_pull) {
@@ -185,7 +205,8 @@ void DropTarget() {
 // the pad button the mouse presses: up or down toward the target, then A for a click on the selection
 uint16_t MouseButton() {
     uint32_t list = R32(SYM_MenuList);
-    if (!list || !Recent(g_hover_ms)) {
+    int arrow = Recent(g_arrow_ms) ? g_arrow.load() : 0;
+    if (!list || (!Recent(g_hover_ms) && !arrow)) {
         DropTarget();
         g_click_ms = 0;
         return 0;
@@ -193,6 +214,11 @@ uint16_t MouseButton() {
     int selected = R16(list + kListSelected);
     uint64_t click = g_click_ms.load();
     uint32_t hover = g_hover.load();
+    if (click && arrow) {
+        g_click_ms = 0;
+        DropTarget();
+        return arrow < 0 ? input::kDpadLeft : input::kDpadRight;
+    }
     if (click && (NowMs() - click > kClickMs || !hover)) {
         g_click_ms = 0;
     } else if (click && int(hover) - 1 == selected) {
@@ -236,7 +262,9 @@ void sr::MenuMousePad(input::Pad& pad) {
     if (g_pressed) {
         uint32_t list = R32(SYM_MenuList);
         bool moved = list && R16(list + kListSelected) != g_stepped_from;
-        bool holding = (g_pressed == input::kA || !moved) && now - g_press_ms < kHoldMs;
+        // only up and down end early, once the selection moved; A and the arrows' left and right hold the whole time
+        bool step = g_pressed == input::kDpadUp || g_pressed == input::kDpadDown;
+        bool holding = (!step || !moved) && now - g_press_ms < kHoldMs;
         if (holding) {
             pad.buttons |= g_pressed;
             return;
@@ -263,6 +291,7 @@ void MenuRow(PPCContext& ctx, uint8_t*) {
 PPC_EXTERN_FUNC(GUEST_ORIG(Menu_DrawList));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawCentred));
+PPC_EXTERN_FUNC(GUEST_ORIG(Draw_Image));
 
 PPC_FUNC(GUEST(Menu_DrawList)) {
     g_draw_list = uint32_t(ctx.r[3]);
@@ -279,4 +308,9 @@ PPC_FUNC(GUEST(Text_Draw)) {
 PPC_FUNC(GUEST(Text_DrawCentred)) {
     if (uint32_t(ctx.lr) == SYM_TabLabel_return) NoteTab(ctx);
     GUEST_ORIG(Text_DrawCentred)(ctx, base);
+}
+
+PPC_FUNC(GUEST(Draw_Image)) {
+    NoteArrow(ctx);
+    GUEST_ORIG(Draw_Image)(ctx, base);
 }

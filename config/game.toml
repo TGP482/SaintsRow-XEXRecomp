@@ -115,6 +115,12 @@ Input_JustPressed                    = 0x8216EC60  # (action) went down this fra
 Hud_Draw                             = 0x822E1508  # each frame from Frame_DrawOverlays, every element while HudShown
 # TUTORIALS (src/common/tutorials.cpp)
 HelpBox_Show                         = 0x82223930  # (index, delay ms, force) queues that help box once while 8370DB6E is clear
+# the Custom control scheme (src/common/custom_scheme.cpp)
+Controls_SetFootScheme               = 0x8216F768  # (scheme) Scheme A, B or C's on foot actions onto ControlScheme
+Controls_SetVehicleScheme            = 0x8216F9E8  # (scheme) the same for driving
+SchemePage_Build                     = 0x82343D20  # menu state 0x17 entered: the scheme picker over the pad picture
+SchemePage_Input                     = 0x82344698  # menu state 0x17 each frame; Left and Right step the scheme
+SchemePage_Show                      = 0x82342A28  # the picture's lines from the picked scheme's list
 # ITEM GLOW (src/common/item_glow.cpp)
 Items_Render                         = 0x8240A0C8  # each frame the world's items (dropped cash, weapons), glowing by type while ItemGlows
 # DEBUG CONSOLE (src/common/console.cpp)
@@ -255,6 +261,11 @@ D3DDevice_SetScissorTest             = 0x825CE530  # (device, on) the scissor te
 
 [data]
 ControlScheme = 0x829CC818  # the active control scheme's actions, {button, second button, input, name} each
+FootScheme = 0x829CC814  # u32, the on foot control scheme, 0 to 2
+VehicleScheme = 0x829CC810  # u32, the driving control scheme
+SchemeChoice = 0x82828DD0  # the scheme page's choice widget: +0x10 texts, +0x310 count, +0x314 shown
+SchemeLists = 0x8305FD38  # the picture's lines per scheme, on foot A then driving A, 0x324 apart (82342690)
+SchemePageVehicle = 0x8370EA34  # u32, the scheme page shows driving, else on foot
 Widescreen = 0x8370D672  # u8, the video mode at boot was widescreen (82184260); Camera_DrawnFov widens 4:3 angles by it
 Screen = 0x82839930  # the screen info Screen_Size gives off the render thread, 0xB0 bytes; the render thread's follows it
 Draw2DState = 0x82839AA0  # what every 2D draw passes
@@ -572,3 +583,9 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 # the update moved the console's flags apart
 0x83710222 = 0x835F4C33  # ConsoleSliding
 0x83710223 = 0x835F4C3E  # ConsoleOpen
+# the control scheme pages' globals
+0x829CC814 = 0x829ED298  # FootScheme
+0x829CC810 = 0x829ED294  # VehicleScheme
+0x82828DD0 = 0x82849098  # SchemeChoice
+0x8305FD38 = 0x82F429D8  # SchemeLists
+0x8370EA34 = 0x835F341C  # SchemePageVehicle

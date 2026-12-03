@@ -30,6 +30,7 @@
 #include "common/keys.h"
 #include "common/monitor.h"
 #include "common/mouse.h"
+#include "common/pad_binds.h"
 #include "common/panel_colors.h"
 #include "common/settings.h"
 #include "core/input.h"
@@ -115,7 +116,7 @@ void Flip(bool& on, int step) {
     if (step) on = StepIndex(on, step, 2) != 0;
 }
 
-enum class Kind : uint8_t { Heading, Value, Bind, Mission, Cutscene };
+enum class Kind : uint8_t { Heading, Value, Bind, PadBind, Mission, Cutscene };
 
 struct Row {
     Kind kind;
@@ -239,7 +240,7 @@ const std::vector<Row>& InputRows() {
     return rows;
 }
 
-constexpr Row kControllerRows[] = {
+constexpr Row kControllerSettings[] = {
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kAimAssist, "AIM ASSIST"},
     {Kind::Value, kVibration, "VIBRATION STRENGTH"},
@@ -252,6 +253,23 @@ constexpr Row kControllerRows[] = {
     {Kind::Value, kGyroRecenter, "RECENTER BUTTON"},
     {Kind::Value, kGyroCalibrate, "CALIBRATE GYRO"},
 };
+
+// the settings, then a bind row per action of the game's Custom control scheme
+const std::vector<Row>& ControllerRows() {
+    static const std::vector<Row> rows = [] {
+        std::vector<Row> out(std::begin(kControllerSettings), std::end(kControllerSettings));
+        out.push_back({Kind::Heading, -1, "CUSTOM SCHEME ON FOOT"});
+        for (int i = 0; i < pad::ActionCount(); i++) {
+            bool vehicle = pad::ActionAt(i).group == pad::kVehicle;
+            if (vehicle && (i == 0 || pad::ActionAt(i - 1).group != pad::kVehicle)) {
+                out.push_back({Kind::Heading, -1, "CUSTOM SCHEME VEHICLE"});
+            }
+            out.push_back({Kind::PadBind, i, pad::ActionAt(i).label});
+        }
+        return out;
+    }();
+    return rows;
+}
 
 const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "DEBUG"};
 constexpr int kSettingsPage = 0;
@@ -795,6 +813,7 @@ void RestoreDefaults(int page) {
         Get().aim_assist = defaults.aim_assist;
         Get().vibration_strength = defaults.vibration_strength;
         Get().gyro = defaults.gyro;
+        pad::ResetBinds();
         Changed(false);
         return;
     }
@@ -901,7 +920,7 @@ int OptionRow(const char* label, const char* value) {
 std::span<const Row> PageRows(int page) {
     if (page == kSettingsPage) return kSettingsRows;
     if (page == kKeyboardPage) return InputRows();
-    if (page == kControllerPage) return kControllerRows;
+    if (page == kControllerPage) return ControllerRows();
     if (page == kDebugPage) return DebugRows();
     return {};
 }
@@ -911,6 +930,7 @@ int g_page = kSettingsPage;
 // the bind row being set, -1 when idle; the keys that started it must be released before a press binds
 std::atomic<int> g_capture{-1};
 int g_capture_slot = 0;  // its box: 0 the key, 1 the alternate
+bool g_capture_pad = false;  // a controller button's row, which takes a button instead
 bool g_capture_armed = false;
 int g_capture_done = 0;  // frame of the last bind, so the key that bound starts no other
 int g_hovered_box = -1;  // a box holding a key under the mouse or focused, this frame
@@ -931,9 +951,10 @@ std::array<std::string, 2> KeyBoxes(int action) {
 
 constexpr float kKeyBoxEms = 10.0f;  // a key box's width, two to a row
 
-// label left, the key and its alternate in boxes ending where the other rows' values do; Enter or a click on a box
-// returns it, a right click or Delete on it sets cleared
-int BindRow(const char* label, const std::array<std::string, 2>& keys, int capturing, int& cleared) {
+// label left, the key and its alternate (count 2) in boxes ending where the other rows' values do; Enter or a click on
+// a box returns it, a right click or Delete on it sets cleared
+int BindRow(const char* label, const std::array<std::string, 2>& keys, int count, int capturing, int& cleared,
+            const char* prompt) {
     const ImGuiStyle& style = ImGui::GetStyle();
     float em = ImGui::GetFontSize();
     float row_w = ImGui::GetContentRegionAvail().x;
@@ -947,8 +968,8 @@ int BindRow(const char* label, const std::array<std::string, 2>& keys, int captu
     ImGui::SetCursorPos(ImVec2(row_x + style.ItemInnerSpacing.x, row_y));
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
-    for (int i = 0; i < 2; i++) {
-        float x = value_end - float(2 - i) * box_w - float(1 - i) * style.ItemSpacing.x;
+    for (int i = 0; i < count; i++) {
+        float x = value_end - float(count - i) * box_w - float(count - 1 - i) * style.ItemSpacing.x;
         ImGui::SetCursorPos(ImVec2(x, row_y));
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##key", ImVec2(box_w, row_h))) pressed = i;
@@ -960,7 +981,7 @@ int BindRow(const char* label, const std::array<std::string, 2>& keys, int captu
         bool lit = capturing == i || focused || hovered;
         ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                                                   ImGui::GetColorU32(lit ? ImGuiCol_Header : ImGuiCol_FrameBg));
-        const char* value = capturing == i ? "PRESS A KEY" : keys[i].c_str();
+        const char* value = capturing == i ? prompt : keys[i].c_str();
         float pad = (box_w - ImGui::CalcTextSize(value).x) * 0.5f;
         ImGui::SetCursorPos(ImVec2(x + std::max(pad, 0.0f), row_y));
         ImGui::AlignTextToFramePadding();
@@ -999,18 +1020,37 @@ void PollCapture() {
 void DrawBind(const Row& r) {
     int cleared = -1;
     ImGui::PushID(r.id);  // labels repeat across the sections
-    int box = BindRow(r.label, KeyBoxes(r.id), g_capture == r.id ? g_capture_slot : -1, cleared);
+    int capturing = g_capture == r.id && !g_capture_pad ? g_capture_slot : -1;
+    int box = BindRow(r.label, KeyBoxes(r.id), 2, capturing, cleared, "PRESS A KEY");
     ImGui::PopID();
     // a Delete that answered a capture is no clear
     if (!CaptureSettled()) return;
     if (box >= 0) {
         g_capture_slot = box;
         g_capture_armed = false;
+        g_capture_pad = false;
         g_capture = r.id;
     } else if (cleared >= 0) {
         keys::Bind(r.id, 0, cleared);
         app::Save();
     }
+}
+
+// one box; a button moves between actions, so none is cleared
+void DrawPadBind(const Row& r) {
+    int cleared = -1;
+    int hovered = g_hovered_box;
+    std::array<std::string, 2> boxes = {pad::ButtonName(pad::Bound(r.id)), ""};
+    int capturing = g_capture == r.id && g_capture_pad ? 0 : -1;
+    ImGui::PushID(keys::kActionCount + r.id);  // apart from the key rows' ids
+    int box = BindRow(r.label, boxes, 1, capturing, cleared, "PRESS A BUTTON");
+    ImGui::PopID();
+    g_hovered_box = hovered;
+    if (box < 0 || !CaptureSettled()) return;
+    g_capture_slot = 0;
+    g_capture_armed = false;
+    g_capture_pad = true;
+    g_capture = r.id;
 }
 
 // on F10 the monitor, display mode and resolution wait for Apply, as Windows' display settings do; closing drops them
@@ -1076,6 +1116,10 @@ void DrawRows(int page) {
             DrawBind(r);
             continue;
         }
+        if (r.kind == Kind::PadBind) {
+            DrawPadBind(r);
+            continue;
+        }
         if (r.kind == Kind::Mission) {
             if (!ActionRow(r, CanStartMission())) continue;
             StartMission(g_missions[size_t(r.id)].hash);
@@ -1134,7 +1178,8 @@ void DrawFooter() {
     float em = ImGui::GetFontSize();
     ImGui::Separator();
     const char* hint = "Up and Down select, Left and Right change, Escape closes";
-    if (g_capture >= 0) hint = "Press a key or mouse button to bind, Escape cancels";
+    if (g_capture >= 0 && g_capture_pad) hint = "Press a controller button to bind, Escape or Back cancels";
+    else if (g_capture >= 0) hint = "Press a key or mouse button to bind, Escape cancels";
     else if (g_page != kSettingsPage && g_hovered_box >= 0) hint = "Right click or Delete clears the key";
     else if (g_page == kDebugPage) hint = "Enter or a click plays it in game, a mission only outside a mission";
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
@@ -1198,6 +1243,7 @@ std::vector<options::Row> options::Rows(int page) {
         options::Row::Kind kind = options::Row::Value;
         if (r.kind == Kind::Heading) kind = options::Row::Heading;
         if (r.kind == Kind::Bind) kind = options::Row::Bind;
+        if (r.kind == Kind::PadBind) kind = options::Row::PadBind;
         out.push_back({kind, r.id, r.label});
     }
     return out;
@@ -1206,6 +1252,7 @@ std::vector<options::Row> options::Rows(int page) {
 std::string options::Value(const options::Row& row) {
     if (row.kind == options::Row::Heading) return {};
     if (row.kind == options::Row::Value) return RowText(row.id, 0);
+    if (row.kind == options::Row::PadBind) return pad::ButtonName(pad::Bound(row.id));
     std::array<std::string, 2> keys = KeyBoxes(row.id);
     return keys[1].empty() ? keys[0] : keys[0] + " / " + keys[1];
 }

@@ -4,6 +4,7 @@
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/mouse.h"
+#include "common/pad_binds.h"
 #include "common/settings.h"
 #include "core/input.h"
 
@@ -30,6 +31,8 @@ const app::GameInfo app::kGame = {
     .ui = sr::DrawUi,
     // the game sees no buttons while the panel has the controller
     .pad = [](int port, input::Pad& pad) {
+        sr::pad::SyncScheme();
+        if (port == 0) sr::pad::SwapY(pad);
         if (sr::MenuOpen()) {
             pad = input::Pad{.connected = pad.connected};
         } else if (port == input::KeyboardPort()) {

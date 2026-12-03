@@ -32,6 +32,8 @@ struct Settings {
     bool invert_mouse_y = false;
     bool aim_assist = true;  // the controller's; never on keyboard and mouse
     uint32_t vibration_strength = 100;  // percent of the game's rumble, 10 to 200
+    bool custom_foot_scheme = false;  // Custom picked as the on foot control scheme, after Scheme C
+    bool custom_vehicle_scheme = false;  // Custom picked as the driving control scheme
     gyro::Settings gyro;  // the controller's gyro turns the view, beside the right stick
     bool invincible = false;  // the player takes no damage
     bool infinite_ammo = false;  // weapons fire without taking rounds

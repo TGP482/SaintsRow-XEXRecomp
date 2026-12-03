@@ -22,6 +22,7 @@
 #include "app/app.h"
 #include "common/keys.h"
 #include "common/menu.h"
+#include "common/pad_binds.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -63,10 +64,12 @@ constexpr uint32_t kMaxRows = 48;
 constexpr uint32_t kTextChars = 64;
 constexpr uint32_t kTextBytes = kTextChars * 2;
 
-// guest block: the header's title and subtitle pointers, then per row a label, a value text and a widget
+// guest block: the header's title and subtitle pointers, the two capture prompts, then per row a label, a value text
+// and a widget
 struct Block {
     uint32_t header = 0;
     uint32_t title = 0;
+    uint32_t prompts = 0;
     uint32_t labels = 0;
     uint32_t values = 0;
     uint32_t widgets = 0;
@@ -84,12 +87,13 @@ constexpr char kResetLabel[] = "Reset to Default";
 
 bool EnsureBlock() {
     if (g_block.header) return true;
-    uint32_t size = 16 + kTextBytes + kMaxRows * (kTextBytes * 2 + kChoiceBytes);
+    uint32_t size = 16 + kTextBytes * 3 + kMaxRows * (kTextBytes * 2 + kChoiceBytes);
     uint32_t base = mem::AllocSystem(size);
     if (!base) return false;
     g_block.header = base;
     g_block.title = base + 16;
-    g_block.labels = g_block.title + kTextBytes;
+    g_block.prompts = g_block.title + kTextBytes;
+    g_block.labels = g_block.prompts + kTextBytes * 2;
     g_block.values = g_block.labels + kMaxRows * kTextBytes;
     g_block.widgets = g_block.values + kMaxRows * kTextBytes;
     return true;
@@ -98,7 +102,7 @@ bool EnsureBlock() {
 // the panel's upper case words in title case; acronyms, mixed case words and key names stay as they are
 std::string TitleCase(std::string_view text) {
     static constexpr std::string_view kAcronyms[] = {"HDR", "MSAA", "SMAA", "TAA", "FSR3", "FPS", "PNG", "DDS", "HUD",
-                                                     "LMB", "RMB", "MMB"};
+                                                     "LMB", "RMB", "MMB", "LB", "RB", "LT", "RT", "LS", "RS"};
     static constexpr std::string_view kSmallWords[] = {"AND", "OR", "TO", "OF"};
     std::string out(text);
     size_t start = 0;
@@ -144,6 +148,13 @@ uint32_t Widget(uint32_t row) { return g_block.widgets + row * kChoiceBytes; }
 
 void UpdateValue(uint32_t row) { PutText(g_block.values + row * kTextBytes, O::Value(g_rows[row])); }
 
+// what a bind row shows while it waits for its key or button
+uint32_t Prompt(O::Row::Kind kind) {
+    uint32_t at = g_block.prompts + (kind == O::Row::PadBind ? kTextBytes : 0);
+    PutText(at, kind == O::Row::PadBind ? "Press a Button" : "Press a Key");
+    return at;
+}
+
 // a one choice widget showing the row's value
 uint32_t ValueWidget(uint32_t row) {
     uint32_t w = Widget(row);
@@ -154,6 +165,13 @@ uint32_t ValueWidget(uint32_t row) {
     W32(w + kChoiceColours, R32(SYM_MenuTextColour));
     W32(w + kChoiceCount, 1);
     W8(w + kChoiceArrows, 1);
+    // a bind row's prompt as a second choice never shown, so the value column fits it (82292008 measures all)
+    if (g_rows[row].kind != O::Row::Value) {
+        W32(w + kChoiceTexts + 4, Prompt(g_rows[row].kind));
+        W32(w + kChoiceIds + 4, 0xFFFFFFFFu);
+        W32(w + kChoiceColours + 4, R32(SYM_MenuTextColour));
+        W32(w + kChoiceCount, 2);
+    }
     UpdateValue(row);
     return w;
 }
@@ -236,19 +254,23 @@ int CategoryItem(int category) {
     return seen;
 }
 
-// Escape cancels, any other key or mouse button binds once the keys that started it are up
+// Escape cancels, any other key or mouse button binds once the keys that started it are up; a controller button's
+// row takes a bindable button, Back cancels it too
 void PollCapture(PPCContext& ctx) {
+    uint32_t row = uint32_t(g_capture);
+    bool pad = g_rows[row].kind == O::Row::PadBind;
     uint8_t vk = sr::keys::PressedKey();
+    int button = pad ? sr::pad::HeldButton() : -1;
     if (!g_capture_armed) {
-        g_capture_armed = vk == 0;
+        g_capture_armed = vk == 0 && button < 0;
         return;
     }
-    if (!vk) return;
-    uint32_t row = uint32_t(g_capture);
-    if (vk != VK_ESCAPE) {
-        sr::keys::Bind(g_rows[row].id, vk, 0);
-        app::Save();
-    }
+    bool cancel = vk == VK_ESCAPE || button == sr::pad::kBack;
+    if (pad && !cancel && !sr::pad::Bindable(button)) return;
+    if (!pad && !vk) return;
+    if (!cancel && pad) sr::pad::Bind(g_rows[row].id, button);
+    if (!cancel && !pad) sr::keys::Bind(g_rows[row].id, vk, 0);
+    if (!cancel) app::Save();
     g_capture = -1;
     UpdateValue(row);
     Call(ctx, SYM_Menu_PlaySound, {R32(SYM_SelectSound), 1, 1});
@@ -278,10 +300,10 @@ void Confirm(PPCContext& ctx, uint32_t item) {
         Open(ctx, CategoryIndex(int(item)), 0);
         return;
     }
-    if (r.kind == O::Row::Bind) {
+    if (r.kind == O::Row::Bind || r.kind == O::Row::PadBind) {
         g_capture = int(item);
         g_capture_armed = false;
-        PutText(g_block.values + item * kTextBytes, "Press a Key");
+        PutText(g_block.values + item * kTextBytes, r.kind == O::Row::Bind ? "Press a Key" : "Press a Button");
         return;
     }
     O::Step(r, 1);

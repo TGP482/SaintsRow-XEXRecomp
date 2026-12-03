@@ -49,12 +49,12 @@ int PageCount();
 const char* PageTitle(int page);
 
 struct Row {
-    enum Kind : uint8_t { Heading, Value, Bind } kind;
-    int id;  // a value row's setting, a bind row's action
+    enum Kind : uint8_t { Heading, Value, Bind, PadBind } kind;
+    int id;  // a value row's setting, a bind row's action, a pad bind row's controller action
     const char* label;
 };
 std::vector<Row> Rows(int page);
-std::string Value(const Row& row);  // a value, or a bind's keys
+std::string Value(const Row& row);  // a value, a bind's keys or a pad bind's button
 void Step(const Row& row, int step);  // a value row only, applied and saved
 void Reset(int page);
 

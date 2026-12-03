@@ -58,6 +58,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Controller** - Controller
 - **Aim Assist** - Enables or disables controller aim assist.
 - **Vibration Strength** - Scales the controller's vibration from 10% to 200%.
+- **Custom Controls** - Adds a Custom layout after Scheme C in the game's controller options.
 - **Gyro Aiming** - Adds gyro aiming for controllers with motion sensors, such as the DualSense, DualShock 4 and Switch Pro Controller. Works together with the right stick.
 
 ### Miscellaneous

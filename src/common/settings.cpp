@@ -7,6 +7,7 @@
 #include <toml++/toml.hpp>
 
 #include "common/keys.h"
+#include "common/pad_binds.h"
 #include "d3d/fsr.h"
 
 namespace sr {
@@ -57,6 +58,8 @@ void LoadSettings(const void* table) {
     s.invert_mouse_y = t["invert_mouse_y"].value_or(s.invert_mouse_y);
     s.aim_assist = t["aim_assist"].value_or(s.aim_assist);
     s.vibration_strength = std::clamp(t["vibration_strength"].value_or(s.vibration_strength), 10u, 200u);
+    s.custom_foot_scheme = t["custom_foot_scheme"].value_or(s.custom_foot_scheme);
+    s.custom_vehicle_scheme = t["custom_vehicle_scheme"].value_or(s.custom_vehicle_scheme);
     uint32_t last_button = uint32_t(std::size(gyro::kButtonNames) - 1);
     s.gyro.enabled = t["gyro_aiming"].value_or(s.gyro.enabled);
     s.gyro.sensitivity = std::clamp(t["gyro_sensitivity"].value_or(s.gyro.sensitivity), 0.1f, 5.0f);
@@ -72,6 +75,7 @@ void LoadSettings(const void* table) {
     s.loadout = t["loadout"].value_or(s.loadout);
     s.noclip = t["noclip"].value_or(s.noclip);
     keys::Load(table);
+    pad::Load(table);
 }
 
 void SaveSettings(void* table) {
@@ -102,6 +106,8 @@ void SaveSettings(void* table) {
     t.insert_or_assign("invert_mouse_y", s.invert_mouse_y);
     t.insert_or_assign("aim_assist", s.aim_assist);
     t.insert_or_assign("vibration_strength", int64_t(s.vibration_strength));
+    t.insert_or_assign("custom_foot_scheme", s.custom_foot_scheme);
+    t.insert_or_assign("custom_vehicle_scheme", s.custom_vehicle_scheme);
     t.insert_or_assign("gyro_aiming", s.gyro.enabled);
     t.insert_or_assign("gyro_sensitivity", Rounded(s.gyro.sensitivity));
     t.insert_or_assign("gyro_axis", int64_t(s.gyro.axis));
@@ -116,6 +122,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("loadout", s.loadout);
     t.insert_or_assign("noclip", s.noclip);
     keys::Save(table);
+    pad::Save(table);
 }
 
 }  // namespace sr

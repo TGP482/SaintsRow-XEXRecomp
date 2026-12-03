@@ -143,8 +143,14 @@ HWND Hwnd() { return static_cast<HWND>(app::Window()); }
 // a film or an in game cutscene has the screen with no menu over it, nothing to point at
 bool CutsceneShown() { return sr::keys::MoviePlaying() || (kernel::R8(SYM_CutsceneOn) && !g_menu.Recent()); }
 
-// window thread: the cursor shows over the window; the panel keeps it through a cutscene
-bool CursorShown() { return !g_captured && (sr::MenuOpen() || !CutsceneShown()); }
+// window thread: the cursor shows only where there is something to point at, the panel always, the game's screens
+// while the mouse and keyboard are in use; scripted scenes such as a stronghold's start are no cutscene
+bool CursorShown() {
+    if (g_captured) return false;
+    if (sr::MenuOpen()) return true;
+    bool pointing = g_menu.Recent() || g_customize.Recent() || g_map.Recent();
+    return pointing && !CutsceneShown() && sr::keys::KbmActive();
+}
 
 // the cursor held on one pixel, hidden by WM_SETCURSOR
 void Capture(POINT at) {
@@ -200,13 +206,15 @@ void UpdateCapture() {
     was_shown = shown;
 }
 
-// the window gets no WM_MOUSEWHEEL, so notches come from raw input; motion only while the cursor is held
+// the window gets no WM_MOUSEWHEEL, so notches come from raw input; any use makes the mouse the input in use, its
+// motion is taken only while the cursor is held
 void RawMouse(intptr_t lp) {
     RAWINPUT raw;
     UINT size = sizeof(raw);
     if (GetRawInputData(HRAWINPUT(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == UINT(-1)) return;
     if (raw.header.dwType != RIM_TYPEMOUSE) return;
     if (raw.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) g_wheel += SHORT(raw.data.mouse.usButtonData);
+    if (raw.data.mouse.lLastX || raw.data.mouse.lLastY || raw.data.mouse.usButtonFlags) sr::keys::NoteKbm();
     if (!g_captured || (raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return;
     if (g_turning) {
         g_turn += raw.data.mouse.lLastX;
@@ -215,7 +223,6 @@ void RawMouse(intptr_t lp) {
         g_dx += raw.data.mouse.lLastX;
         g_dy += raw.data.mouse.lLastY;
     }
-    sr::keys::NoteKbm();
 }
 
 // motion since the last take, as radians

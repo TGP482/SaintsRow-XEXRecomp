@@ -32,11 +32,11 @@ float Distance2(const float a[3], const float b[3]) {
 }  // namespace
 
 // Gauss Jordan with partial pivoting
-bool InvertMatrix(const float m[16], float out[16]) {
+bool InvertMatrix(const double m[4][4], double out[4][4]) {
     double a[4][8];
     for (int r = 0; r < 4; r++) {
         for (int c = 0; c < 4; c++) {
-            a[r][c] = m[r * 4 + c];
+            a[r][c] = m[r][c];
             a[r][c + 4] = r == c ? 1 : 0;
         }
     }
@@ -56,7 +56,20 @@ bool InvertMatrix(const float m[16], float out[16]) {
         }
     }
     for (int r = 0; r < 4; r++) {
-        for (int c = 0; c < 4; c++) out[r * 4 + c] = float(a[r][c + 4]);
+        for (int c = 0; c < 4; c++) out[r][c] = a[r][c + 4];
+    }
+    return true;
+}
+
+bool InvertMatrix(const float m[16], float out[16]) {
+    double in[4][4];
+    double inverse[4][4];
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) in[r][c] = m[r * 4 + c];
+    }
+    if (!InvertMatrix(in, inverse)) return false;
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) out[r * 4 + c] = float(inverse[r][c]);
     }
     return true;
 }

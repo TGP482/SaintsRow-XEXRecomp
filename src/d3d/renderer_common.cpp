@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/settings.h"
+#include "d3d/motion.h"
 #include "d3d/pass_hlsl.h"
 
 namespace gpu {
@@ -159,36 +160,6 @@ const ShaderHooks& ShadowFilterHooks() { return g_shadow_hooks; }
 
 namespace {
 
-// m^-1 by Gauss Jordan, row major; false when singular
-bool Invert(const double m[4][4], double out[4][4]) {
-    double a[4][8];
-    for (int r = 0; r < 4; r++) {
-        for (int c = 0; c < 4; c++) {
-            a[r][c] = m[r][c];
-            a[r][c + 4] = r == c ? 1 : 0;
-        }
-    }
-    for (int c = 0; c < 4; c++) {
-        int pivot = c;
-        for (int r = c + 1; r < 4; r++) {
-            if (std::abs(a[r][c]) > std::abs(a[pivot][c])) pivot = r;
-        }
-        if (std::abs(a[pivot][c]) < 1e-12) return false;
-        std::swap(a[c], a[pivot]);
-        double inv = 1 / a[c][c];
-        for (double& v : a[c]) v *= inv;
-        for (int r = 0; r < 4; r++) {
-            if (r == c) continue;
-            double f = a[r][c];
-            for (int k = 0; k < 8; k++) a[r][k] -= f * a[c][k];
-        }
-    }
-    for (int r = 0; r < 4; r++) {
-        for (int c = 0; c < 4; c++) out[r][c] = a[r][c + 4];
-    }
-    return true;
-}
-
 // the game keeps row vector matrices, p * m: the receivers' rows are its columns
 void Columns(const float m[16], double out[4][4]) {
     for (int r = 0; r < 4; r++) {
@@ -202,7 +173,7 @@ bool CascadeRows(const SunCascades& c, float rows[kCascadeRows][4]) {
     double own[4][4];
     double inverse[4][4];
     Columns(c.uv[kSunCascades], own);
-    if (!Invert(own, inverse)) return false;
+    if (!InvertMatrix(own, inverse)) return false;
     for (uint32_t i = 0; i < kSunCascades; i++) {
         double m[4][4];
         Columns(c.uv[i], m);

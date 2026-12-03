@@ -8,6 +8,7 @@ namespace sr {
 
 struct Settings {
     bool skip_intros = false;  // the THQ and Volition logo movies and the legal screen at boot
+    bool tutorials = true;  // the help boxes that explain the game as it goes
     bool fps_counter = false;  // the frame rate at the top left
     bool hdr_output = false;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
@@ -35,6 +36,8 @@ struct Settings {
     bool invincible = false;  // the player takes no damage
     bool infinite_ammo = false;  // weapons fire without taking rounds
     bool max_notoriety = false;  // the police's notoriety held at its top level
+    bool max_respect = false;  // respect held at the most bars the HUD counts
+    bool infinite_sprint = false;  // sprinting never tires the player
     bool loadout = false;  // the best weapons and the most cash, given once in each game
     bool noclip = false;  // the noclip key flies the player
 };

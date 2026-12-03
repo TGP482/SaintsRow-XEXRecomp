@@ -145,6 +145,7 @@ enum RowId {
     kDrawDistance,
     kItemGlow,
     kSkipIntros,
+    kTutorials,
     kPauseOnFocusLoss,
     kLanguage,
     kAudioOutput,
@@ -170,6 +171,8 @@ enum RowId {
     kInvincible,
     kInfiniteAmmo,
     kMaxNotoriety,
+    kMaxRespect,
+    kInfiniteSprint,
     kTimeOfDay,
     kLoadout,
     kNoclip,
@@ -202,6 +205,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kItemGlow, "ITEM GLOW"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
+    {Kind::Value, kTutorials, "TUTORIALS"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
     {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
@@ -267,6 +271,8 @@ const std::vector<Row>& DebugRows() {
         {Kind::Value, kInvincible, "INVINCIBILITY"},
         {Kind::Value, kInfiniteAmmo, "INFINITE AMMO"},
         {Kind::Value, kMaxNotoriety, "MAX POLICE NOTORIETY"},
+        {Kind::Value, kMaxRespect, "MAX RESPECT"},
+        {Kind::Value, kInfiniteSprint, "INFINITE SPRINT"},
         {Kind::Value, kTimeOfDay, "TIME OF DAY"},
         {Kind::Value, kLoadout, "LOADOUT"},
         {Kind::Value, kNoclip, "NOCLIP"},
@@ -642,6 +648,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().skip_intros, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().skip_intros));
             break;
+        case kTutorials:
+            Flip(Get().tutorials, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().tutorials));
+            break;
         case kPauseOnFocusLoss:
             Flip(s.pause_on_focus_loss, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(s.pause_on_focus_loss));
@@ -722,6 +732,14 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().max_notoriety, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().max_notoriety));
             break;
+        case kMaxRespect:
+            Flip(Get().max_respect, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().max_respect));
+            break;
+        case kInfiniteSprint:
+            Flip(Get().infinite_sprint, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().infinite_sprint));
+            break;
         case kTimeOfDay:
             StepTimeOfDay(step, text);
             break;
@@ -766,6 +784,8 @@ void RestoreDefaults(int page) {
         Get().invincible = defaults.invincible;
         Get().infinite_ammo = defaults.infinite_ammo;
         Get().max_notoriety = defaults.max_notoriety;
+        Get().max_respect = defaults.max_respect;
+        Get().infinite_sprint = defaults.infinite_sprint;
         Get().loadout = defaults.loadout;
         Get().noclip = defaults.noclip;
         Changed(false);
@@ -805,6 +825,7 @@ void RestoreDefaults(int page) {
     s.msaa = def.msaa;
     s.aniso = def.aniso;
     Get().skip_intros = Settings{}.skip_intros;
+    Get().tutorials = Settings{}.tutorials;
     s.pause_on_focus_loss = def.pause_on_focus_loss;
     s.language = def.language;
     s.audio_output = def.audio_output;

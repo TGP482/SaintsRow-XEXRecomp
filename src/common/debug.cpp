@@ -2,6 +2,8 @@
 // next frame. Invincibility runs each hit on the player through the game's own invulnerable path.
 // Infinite ammo holds the script's ammo_infinite on, and keeps the player's rocket launcher loaded and firing while
 // held. The loadout gives weapons as inv_item_add does. Max police notoriety sets it as set_notoriety_police does.
+// Max respect keeps the player's respect at 99 bars, so every mission can start. Infinite sprint holds the game's own
+// Infinite Sprint cheat on.
 // A cutscene plays as the pause menu's theater plays one, any the game lists. Time of day moves the game's clock
 // on as set_time_of_day does.
 #include <algorithm>
@@ -61,6 +63,12 @@ constexpr uint32_t kNotorietyBytes = 0x18;
 constexpr uint32_t kPoliceTeam = 4;
 constexpr uint32_t kMostNotoriety = 5;
 
+// the HUD shows respect over XDK_Human_RespectPerBar as a bar count, two digits wide up to here (822DD948)
+constexpr uint32_t kMostRespectBars = 99;
+
+// CheatFlags bit tested by sprint start (82484F68) and the sprint meter's use (8247D3B0)
+constexpr uint32_t kInfiniteSprintCheat = 0x02000000;
+
 // GameClock: +4 hour, +5 minute
 constexpr uint32_t kClockHour = 4;
 constexpr uint32_t kClockMinute = 5;
@@ -94,6 +102,7 @@ uint32_t g_cutscene = 0;  // the record being faded to, on the game's thread
 uint32_t g_return[kPlaceWords];  // where the player stood when it was picked
 std::atomic<bool> g_script_ammo{false};  // what the scripts last set ammo_infinite to
 uint32_t g_loadout_for = 0;  // the player the loadout went to, 0 to give it again
+bool g_sprint_cheat_set = false;  // the cheat bit was set here, not by the game's cheat menu
 std::atomic<int> g_hour_queued{-1};  // the hour the clock moves to next, -1 for none
 bool g_launcher_firing = false;  // inside Weapon_Fire for an infinite ammo launcher, on the game's thread
 
@@ -169,6 +178,27 @@ void UpdateNotoriety(PPCContext& ctx) {
     if (R32(notoriety + kPoliceTeam * kNotorietyBytes) >= kMostNotoriety) return;
     ctx.f[1] = kMostNotoriety;
     CallGuest(ctx, SYM_Notoriety_Set, {notoriety, kPoliceTeam});
+}
+
+// held at the most, set again once a mission's start spends some (82212728)
+void UpdateRespect() {
+    uint32_t player = R32(SYM_Player);
+    if (!sr::Get().max_respect || !player) return;
+    uint32_t most = R32(player + XDK_Human_RespectPerBar) * kMostRespectBars;
+    if (R32(player + XDK_Human_Respect) < most) W32(player + XDK_Human_Respect, most);
+}
+
+// cleared again only when it was set here
+void UpdateSprint() {
+    if (!SYM_CheatFlags) return;
+    uint32_t flags = R32(SYM_CheatFlags);
+    if (sr::Get().infinite_sprint && !(flags & kInfiniteSprintCheat)) {
+        W32(SYM_CheatFlags, flags | kInfiniteSprintCheat);
+        g_sprint_cheat_set = true;
+    } else if (!sr::Get().infinite_sprint && g_sprint_cheat_set) {
+        W32(SYM_CheatFlags, flags & ~kInfiniteSprintCheat);
+        g_sprint_cheat_set = false;
+    }
 }
 
 int ClockMinutes() { return R8(SYM_GameClock + kClockHour) * kMinutesPerHour + R8(SYM_GameClock + kClockMinute); }
@@ -296,6 +326,8 @@ PPC_FUNC(GUEST(Game_Frame)) {
     W8(SYM_AmmoInfinite, sr::Get().infinite_ammo || g_script_ammo);
     UpdateLoadout(ctx);
     UpdateNotoriety(ctx);
+    UpdateRespect();
+    UpdateSprint();
     UpdateClock(ctx);
     UpdateCutscene(ctx);
     if (g_queued && InPlay()) {
@@ -358,4 +390,3 @@ PPC_FUNC(GUEST(Human_PlayAction)) {
     }
     GUEST_ORIG(Human_PlayAction)(ctx, base);
 }
-

@@ -35,6 +35,7 @@ void LoadSettings(const void* table) {
     s.monitor = t["monitor"].value_or(s.monitor);
     s.fov = std::clamp(t["fov"].value_or(s.fov), 45u, 140u);
     s.skip_intros = t["skip_intros"].value_or(s.skip_intros);
+    s.tutorials = t["tutorials"].value_or(s.tutorials);
     s.fps_counter = t["fps_counter"].value_or(s.fps_counter);
     s.hdr_output = t["hdr_output"].value_or(s.hdr_output);
     s.colour_blind = std::min(t["colour_blind"].value_or(s.colour_blind), 3u);
@@ -66,6 +67,8 @@ void LoadSettings(const void* table) {
     s.invincible = t["invincibility"].value_or(s.invincible);
     s.infinite_ammo = t["infinite_ammo"].value_or(s.infinite_ammo);
     s.max_notoriety = t["max_police_notoriety"].value_or(s.max_notoriety);
+    s.max_respect = t["max_respect"].value_or(s.max_respect);
+    s.infinite_sprint = t["infinite_sprint"].value_or(s.infinite_sprint);
     s.loadout = t["loadout"].value_or(s.loadout);
     s.noclip = t["noclip"].value_or(s.noclip);
     keys::Load(table);
@@ -77,6 +80,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("monitor", s.monitor);
     t.insert_or_assign("fov", int64_t(s.fov));
     t.insert_or_assign("skip_intros", s.skip_intros);
+    t.insert_or_assign("tutorials", s.tutorials);
     t.insert_or_assign("fps_counter", s.fps_counter);
     t.insert_or_assign("hdr_output", s.hdr_output);
     t.insert_or_assign("colour_blind", int64_t(s.colour_blind));
@@ -107,6 +111,8 @@ void SaveSettings(void* table) {
     t.insert_or_assign("invincibility", s.invincible);
     t.insert_or_assign("infinite_ammo", s.infinite_ammo);
     t.insert_or_assign("max_police_notoriety", s.max_notoriety);
+    t.insert_or_assign("max_respect", s.max_respect);
+    t.insert_or_assign("infinite_sprint", s.infinite_sprint);
     t.insert_or_assign("loadout", s.loadout);
     t.insert_or_assign("noclip", s.noclip);
     keys::Save(table);

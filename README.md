@@ -43,6 +43,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 
 ### General
 - **Skip Intros** - Skips the intro movies.
+- **Tutorials** - Enables or disables the tutorial messages that pop up throughout the game.
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
 - **Language** - Choose between Automatic, which follows the Windows display language, English, French, German, Italian and Spanish.
 - **Audio Output** - Choose between Automatic, which follows the speakers set up in Windows, Mono, 2.0 Stereo and 5.1 Surround.

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "common/aspect.h"
+#include "common/minimap.h"
 #include "common/mouse.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -380,6 +381,7 @@ PPC_FUNC(GUEST(Xtbl_ReadInt)) {
 // r3 the vertex count; drawn at once, the guest draws the batch before at the next Begin
 PPC_FUNC(GUEST(Draw2D_Begin)) {
     uint32_t count = uint32_t(ctx.r[3]);
+    sr::ScaleMinimapBatches();
     if (!g_fit.on && !g_pin.held && !g_replaying) {
         BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::HudOnScreen(), true);
         g_own_fit = g_fit.on;
@@ -387,9 +389,11 @@ PPC_FUNC(GUEST(Draw2D_Begin)) {
     if (g_fit.on && !g_fit.recorded) PlaceDraw();
     GUEST_ORIG(Draw2D_Begin)(ctx, base);
     if (g_fit.on && uint32_t(ctx.r[3])) g_draw.push_back({uint32_t(ctx.r[3]), count});
+    if (!g_replaying) sr::NoteMinimapBatch(uint32_t(ctx.r[3]), count);
 }
 
 PPC_FUNC(GUEST(Draw2D_End)) {
+    sr::ScaleMinimapBatches();
     if (g_fit.on) EndDraw();
     if (g_own_fit) g_fit.on = false;
     g_own_fit = false;
@@ -398,6 +402,7 @@ PPC_FUNC(GUEST(Draw2D_End)) {
 
 // a part clipped to its own rect (the minimap) has the rect moved with it; the whole screen stays whole
 PPC_FUNC(GUEST(Draw2D_Clip)) {
+    sr::ScaleMinimapClip(ctx);
     int32_t left = int32_t(ctx.r[3]);
     int32_t top = int32_t(ctx.r[4]);
     int32_t right = int32_t(ctx.r[5]);

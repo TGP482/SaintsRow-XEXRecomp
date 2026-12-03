@@ -58,6 +58,7 @@ const char* const kDumpFormatNames[] = {"PNG", "DDS"};
 const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
 const char* const kAmbientOcclusionNames[] = {"OFF", "SSAO", "GTAO", "RTAO"};
 const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
+const char* const kMinimapSizeNames[] = {"LARGE (DEFAULT)", "MEDIUM", "SMALL"};
 constexpr app::Renderer kRenderers[] = {app::Renderer::D3D12, app::Renderer::D3D11, app::Renderer::Vulkan};
 const char* const kRendererNames[] = {"DIRECTX 12", "DIRECTX 11", "VULKAN"};
 constexpr uint32_t kShadowSizes[] = {960, 1024, 2048, 3072, 4096, 6144, 8192};
@@ -116,7 +117,7 @@ void Flip(bool& on, int step) {
     if (step) on = StepIndex(on, step, 2) != 0;
 }
 
-enum class Kind : uint8_t { Heading, Value, Bind, PadBind, Mission, Cutscene };
+enum class Kind : uint8_t { Heading, Value, Text, Bind, PadBind, Mission, Cutscene };
 
 struct Row {
     Kind kind;
@@ -147,9 +148,11 @@ enum RowId {
     kItemGlow,
     kSkipIntros,
     kTutorials,
+    kMinimapSize,
     kPauseOnFocusLoss,
     kLanguage,
     kAudioOutput,
+    kJoinIp,
     kPlayer1,
     kTextureReplacement,
     kTextureDumping,
@@ -207,9 +210,11 @@ constexpr Row kSettingsRows[] = {
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kTutorials, "TUTORIALS"},
+    {Kind::Value, kMinimapSize, "MINIMAP SIZE"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
     {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
+    {Kind::Text, kJoinIp, "SYSTEM LINK JOIN IP"},
     {Kind::Heading, -1, "INPUT DEVICES"},
     {Kind::Value, kPlayer1, "PLAYER 1"},
     {Kind::Heading, -1, "TEXTURES"},
@@ -670,6 +675,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().tutorials, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().tutorials));
             break;
+        case kMinimapSize:
+            StepName(Get().minimap_size, kMinimapSizeNames, step, text);
+            break;
         case kPauseOnFocusLoss:
             Flip(s.pause_on_focus_loss, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(s.pause_on_focus_loss));
@@ -845,6 +853,7 @@ void RestoreDefaults(int page) {
     s.aniso = def.aniso;
     Get().skip_intros = Settings{}.skip_intros;
     Get().tutorials = Settings{}.tutorials;
+    Get().minimap_size = Settings{}.minimap_size;
     s.pause_on_focus_loss = def.pause_on_focus_loss;
     s.language = def.language;
     s.audio_output = def.audio_output;
@@ -1080,6 +1089,38 @@ void Apply() {
     Changed(true);
 }
 
+// typed where the arrows and value sit, saved as each key changes it
+void JoinRow(const Row& r) {
+    static char join[64] = {};
+    static std::string shown;
+    if (shown != app::Get().join_ip) {
+        shown = app::Get().join_ip;
+        std::snprintf(join, sizeof(join), "%s", shown.c_str());
+    }
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float row_w = ImGui::GetContentRegionAvail().x;
+    float row_h = ImGui::GetFrameHeight();
+    float block_w = row_h * 2 + ImGui::GetFontSize() * kValueEms + style.ItemSpacing.x * 2;
+    float row_x = ImGui::GetCursorPosX();
+    float row_y = ImGui::GetCursorPosY();
+    ImGui::PushID(r.label);
+    ImGui::SetCursorPos(ImVec2(row_x + style.ItemInnerSpacing.x, row_y));
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(kText));
+    ImGui::TextUnformatted(r.label);
+    ImGui::PopStyleColor();
+    ImGui::SetCursorPos(ImVec2(row_x + row_w - block_w, row_y));
+    ImGui::SetNextItemWidth(block_w);
+    if (ImGui::InputText("##text", join, sizeof(join))) {
+        app::Get().join_ip = join;
+        shown = join;
+        Changed(false);
+    }
+    ImGui::PopID();
+    ImGui::SetCursorPos(ImVec2(row_x, row_y));
+    ImGui::Dummy(ImVec2(row_w, row_h));
+}
+
 // label left, the row is the nav stop; true for Enter or a click
 bool ActionRow(const Row& r, bool enabled) {
     float row_w = ImGui::GetContentRegionAvail().x;
@@ -1110,6 +1151,10 @@ void DrawRows(int page) {
     for (const Row& r : PageRows(page)) {
         if (r.kind == Kind::Heading) {
             Section(r.label);
+            continue;
+        }
+        if (r.kind == Kind::Text) {
+            JoinRow(r);
             continue;
         }
         if (r.kind == Kind::Bind) {
@@ -1240,6 +1285,7 @@ const char* options::PageTitle(int page) { return kPages[page]; }
 std::vector<options::Row> options::Rows(int page) {
     std::vector<options::Row> out;
     for (const auto& r : PageRows(page)) {
+        if (r.kind == Kind::Text) continue;  // nothing to type with in the game's menus
         options::Row::Kind kind = options::Row::Value;
         if (r.kind == Kind::Heading) kind = options::Row::Heading;
         if (r.kind == Kind::Bind) kind = options::Row::Bind;

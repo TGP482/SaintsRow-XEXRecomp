@@ -339,6 +339,14 @@ void Input(PPCContext& ctx) {
     Call(ctx, SYM_Menu_InputEnd, {});
 }
 
+// the options list's item for a recomp page, opened on its categories
+void OpenPage(uint32_t item) {
+    g_page = int(item - kOptionsItems);
+    g_category = -1;
+    W32(SYM_MenuRebuild, 1);
+    W32(SYM_MenuState, kControlsState);
+}
+
 }  // namespace
 
 void sr::AddOptionsItems(PPCContext& ctx) {
@@ -356,10 +364,7 @@ void sr::AddOptionsItems(PPCContext& ctx) {
 void sr::PickOptionsItem(PPCContext&) {
     uint32_t item = R16(R32(SYM_MenuList) + kListSelected);
     if (item < kOptionsItems || item >= kOptionsItems + uint32_t(O::PageCount())) return;
-    g_page = int(item - kOptionsItems);
-    g_category = -1;
-    W32(SYM_MenuRebuild, 1);
-    W32(SYM_MenuState, kControlsState);
+    OpenPage(item);
 }
 
 // the pause tab's build (822B7328) before its layout: the pages go on the end, then QUIT GAME moves after them
@@ -393,10 +398,7 @@ void PauseOptionsPick(PPCContext&, uint8_t*) {
     }
     // past the switch's cases A only plays the select sound
     W16(list + kListSelected, kPastPauseCases);
-    g_page = int(item - kOptionsItems);
-    g_category = -1;
-    W32(SYM_MenuRebuild, 1);
-    W32(SYM_MenuState, kControlsState);
+    OpenPage(item);
 }
 
 // after the switch, the item picked selected again

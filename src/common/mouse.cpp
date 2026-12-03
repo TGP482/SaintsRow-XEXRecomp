@@ -28,6 +28,7 @@ namespace {
 // Camera
 constexpr uint32_t kCameraAimSlow = 0x134;  // float, the look's scale under aim assist, 1 for none
 constexpr uint32_t kCameraPitch = 0x160;  // float radians, clamped by Camera_Pitch
+constexpr uint32_t kCameraHeading = 0x164;  // float radians, the yaw zoomed in turns from (8210CFE0)
 constexpr uint32_t kCameraLevelAtOnce = 0x1B4;  // u8, the pitch levels at once when LookTimer runs out, else eases
 constexpr uint32_t kCameraFlags = 0x1C4;  // u8
 constexpr uint8_t kEasingBehind = 0x80;
@@ -338,6 +339,15 @@ void MarkLook(PPCContext& ctx, uint32_t velocity) {
     ctx.f[1] = dt;
 }
 
+// zoomed in, Camera_Yaw turns the heading it keeps by the stick alone, so the mouse's turn goes into it too
+void TurnZoomedHeading(double yaw) {
+    uint32_t at = SYM_Camera + kCameraHeading;
+    float heading = float(std::remainder(double(GF(at)) + yaw, 2.0 * std::numbers::pi));
+    uint32_t raw;
+    std::memcpy(&raw, &heading, 4);
+    kernel::W32(at, raw);
+}
+
 }  // namespace
 
 // the frame's yaw turns on by the mouse's, the camera keeps it as its own; r4 the target's velocity
@@ -354,6 +364,7 @@ PPC_FUNC(GUEST(Camera_Yaw)) {
     if (yaw != 0 || pitched) MarkLook(ctx, uint32_t(ctx.r[4]));
     GUEST_ORIG(Camera_Yaw)(ctx, base);
     ctx.f[1] += yaw;
+    if (yaw != 0 && sr::Zoomed()) TurnZoomedHeading(yaw);
 }
 
 // before the pitch limits apply; the gyro's recenter levels the view

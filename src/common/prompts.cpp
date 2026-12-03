@@ -65,7 +65,11 @@ uint64_t NowMs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
 }
 
-bool TabsShown() { return NowMs() - g_tabs_ms.load(std::memory_order_relaxed) < kTabsFreshMs; }
+}  // namespace
+
+bool sr::TabsShown() { return NowMs() - g_tabs_ms.load(std::memory_order_relaxed) < kTabsFreshMs; }
+
+namespace {
 
 // Bitmaps: a bucket lists {char* name, u16 bitmap} until bitmap 0xFFFF
 constexpr uint32_t kBucketCount = 0x50;
@@ -123,7 +127,7 @@ std::string KeyText(const std::string& name) {
     int button = ButtonOf(name);
     if (button < 0) return {};
     // the menus take Enter as A, the pause key as B and the tab keys as a tab bar's triggers
-    bool tabs = !sr::InPlay() && TabsShown();
+    bool tabs = !sr::InPlay() && sr::TabsShown();
     if (!sr::InPlay() && button == kButtonA) return K::KeyLabel(kEnter);
     if (!sr::InPlay() && button == kButtonB) return K::KeyLabel(K::Key(K::kPause, 0));
     if (tabs && button == kLeftTrigger) return K::KeyLabel(K::kTabLeft);

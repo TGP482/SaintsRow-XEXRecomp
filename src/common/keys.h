@@ -23,9 +23,9 @@ enum Action : int {
 constexpr int kFirstVehicleAction = kAccelerate;
 constexpr int kFirstGeneralAction = kNextWeapon;
 
-// Shift and Ctrl cycle the menus' tabs, as LT and RT (VK_SHIFT, VK_CONTROL)
-constexpr uint8_t kTabLeft = 0x10;
-constexpr uint8_t kTabRight = 0x11;
+// Ctrl and Shift cycle the menus' tabs, as LT and RT (VK_CONTROL, VK_SHIFT)
+constexpr uint8_t kTabLeft = 0x11;
+constexpr uint8_t kTabRight = 0x10;
 
 // the wheel's notches as keys, on virtual key codes Windows leaves unassigned
 constexpr uint8_t kWheelUp = 0x0E;

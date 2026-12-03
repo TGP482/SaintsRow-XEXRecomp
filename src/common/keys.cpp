@@ -21,6 +21,7 @@
 
 #include "app/app.h"
 #include "common/mouse.h"
+#include "common/prompts.h"
 #include "core/input.h"
 #include "xdk/hle.h"
 
@@ -441,6 +442,8 @@ void PressKeys(input::Pad& pad) {
     bool vehicle = play && !OnFoot();
     int first = vehicle ? kFirstVehicleAction : 0;
     int last = vehicle ? kFirstGeneralAction : kFirstVehicleAction;
+    // the left and right move keys step a tab bar; customize views and the map keep them for sliders and panning
+    bool move_tabs = !play && TabsShown() && !CustomizeShown() && !MapShown();
     for (int i = first; i < last; i++) {
         if (!Held(i, play)) continue;
         // in menus the pause key backs out, as B does
@@ -452,8 +455,14 @@ void PressKeys(input::Pad& pad) {
             case Target::RightTrigger: pad.right_trigger = 255; break;
             case Target::MoveUp: y++; break;
             case Target::MoveDown: y--; break;
-            case Target::MoveLeft: x--; break;
-            case Target::MoveRight: x++; break;
+            case Target::MoveLeft:
+                if (move_tabs) pad.left_trigger = 255;
+                else x--;
+                break;
+            case Target::MoveRight:
+                if (move_tabs) pad.right_trigger = 255;
+                else x++;
+                break;
             case Target::Walk: walk = true; break;
             case Target::Host: break;
         }

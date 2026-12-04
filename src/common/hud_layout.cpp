@@ -7,7 +7,7 @@
 // (a coloured word) anchor by the line, as a box's backdrop and border pieces do by the box; drawn lines move their
 // ends as a draw would. Off the render frame the game records 2D as commands drawn later, so the fit state goes into
 // that list with them. The mission start, complete, failed and unlock screens are clamped: all of them about the
-// centre, black at the sides.
+// centre, black at the sides. The confirm box sits at the centre, also in play.
 #include "common/hud_layout.h"
 
 #include <algorithm>
@@ -356,6 +356,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(MissionTitle_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(MissionComplete_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(MissionFailed_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(Unlockable_Draw));
+PPC_EXTERN_FUNC(GUEST_ORIG(ConfirmBox_Draw));
 
 // the HUD layout loader (822DC7F0) reads every cluster's XOffset then YOffset from its mode's ClusterOffset node
 PPC_FUNC(GUEST(Xtbl_ReadInt)) {
@@ -512,3 +513,10 @@ PPC_FUNC(GUEST(MissionComplete_Draw)) { DrawClamped(ctx, base, GUEST_ORIG(Missio
 PPC_FUNC(GUEST(MissionFailed_Draw)) { DrawClamped(ctx, base, GUEST_ORIG(MissionFailed_Draw)); }
 
 PPC_FUNC(GUEST(Unlockable_Draw)) { DrawClamped(ctx, base, GUEST_ORIG(Unlockable_Draw)); }
+
+// in play its pieces and lines fitted as the HUD, each by its own side
+PPC_FUNC(GUEST(ConfirmBox_Draw)) {
+    sr::CentreFit(ctx, true);
+    GUEST_ORIG(ConfirmBox_Draw)(ctx, base);
+    sr::CentreFit(ctx, false);
+}

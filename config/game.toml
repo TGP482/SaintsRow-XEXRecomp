@@ -147,6 +147,7 @@ MissionTitle_Draw                    = 0x821F64A0  # a mission's start card: the
 MissionComplete_Draw                 = 0x822A66E8  # the mission complete screen (8281C958, vtable 82060724 +0xC)
 MissionFailed_Draw                   = 0x822A6DD8  # the mission failed screen (8281CC24, vtable 8206073C +0xC)
 Unlockable_Draw                      = 0x822A7E28  # the unlock screen (8281CE78, vtable 82060920 +0xC): new missions, strongholds, rewards
+ConfirmBox_Draw                      = 0x822A2110  # the confirm box (QuitBoxVtable +0xC): title, text, yes and no, centred
 Draw2D_Record                        = 0x8264E440  # (type, args) appends a command to the 2D list, handlers at 827A9D48 (text 0x16 is 8264C570)
 # the main menu watermark (src/common/watermark.cpp)
 MainMenu_Draw                        = 0x82286948  # each frame, the attract mode logo at the bottom left

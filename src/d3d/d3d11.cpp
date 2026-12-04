@@ -353,6 +353,17 @@ Texture2DMS<float4> img : register(t0);
 Texture2D<float4> img : register(t0);
 SamplerState ls : register(s0);
 #endif
+#if FILTER
+// the title's gamma ramp, read between its 256 entries
+Texture2D<float4> ramp : register(t1);
+float3 Ramp(float3 c) {
+    float3 u = (saturate(c) * 255 + 0.5) / 256;
+    float r = ramp.SampleLevel(ls, float2(u.r, 0.5), 0).r;
+    float g = ramp.SampleLevel(ls, float2(u.g, 0.5), 0).g;
+    float b = ramp.SampleLevel(ls, float2(u.b, 0.5), 0).b;
+    return float3(r, g, b);
+}
+#endif
 float4 resolve(O i) : SV_Target {
     int2 at = int2(i.uv);
 #if MS
@@ -371,6 +382,9 @@ float4 resolve(O i) : SV_Target {
     c.rgb *= opts.z != 0 ? opts.z : 1;
     c *= opts.w != 0 ? opts.w : 1;
     c = Swizzle(c);
+#if FILTER
+    if (swz.z != 0) c.rgb = Ramp(c.rgb);
+#endif
     // the matrix applies to linear colour
     if (swz.y != 0) {
         float3x3 m = float3x3(blind[0].xyz, blind[1].xyz, blind[2].xyz);
@@ -476,6 +490,7 @@ public:
     void Resolve(const State& s, const ResolveArgs& r) override;
     void Copy(const CopyArgs& c) override;
     void Present(const uint32_t front[6]) override;
+    void SetGamma(const uint16_t* ramp) override;
     void BeginQuery(uint32_t query) override;
     void EndQuery(uint32_t query) override;
     bool QueryResult(uint32_t query, uint32_t& samples) override;
@@ -587,6 +602,7 @@ private:
     bool EnsurePassTarget(PassTarget& t, DXGI_FORMAT fmt, uint32_t w, uint32_t h, uint32_t samples = 1);
     bool FullPass(const FullDraw& d);
     bool EnsureSmaaLookups();
+    ID3D11ShaderResourceView* GammaLut();
     ID3D11ShaderResourceView* Smaa(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h);
 
     // ambient occlusion and SHADOW FILTERING; RTAO without ray tracing is GTAO
@@ -707,6 +723,10 @@ private:
     PassTarget smaa_[3];  // edges, blend weights, the blended frame
     ComPtr<ID3D11ShaderResourceView> smaa_area_;
     ComPtr<ID3D11ShaderResourceView> smaa_search_;
+    // the title's gamma ramp (red, green, blue) and its lookup, made at the next frame shown
+    std::array<uint16_t, 3 * 256> ramp_{};
+    bool ramp_dirty_ = false;
+    ComPtr<ID3D11ShaderResourceView> gamma_lut_;
     HMONITOR hdr_mon_ = nullptr;
     bool hdr_display_ = false;
     bool hdr_want_ = false;
@@ -2529,9 +2549,39 @@ void D3D11Backend::BlitToSwap(ID3D11ShaderResourceView* src, uint32_t swizzle, u
         std::array<float, 9> m = ColourBlindMatrix(mode);
         for (int row = 0; row < 3; row++) std::copy_n(m.data() + row * 3, 3, c.blind[row]);
     }
+    ID3D11ShaderResourceView* lut = GammaLut();
+    c.swizzle[2] = lut ? 1 : 0;
     D3D11_VIEWPORT vp{box.x, box.y, box.w, box.h, 0, 1};
     RECT sc{0, 0, LONG(swap_w_), LONG(swap_h_)};
+    ctx_->PSSetShaderResources(1, 1, &lut);
     RunPass(Pass::ResolveFilter, rtv, src, c, vp, sc);
+    ID3D11ShaderResourceView* none = nullptr;
+    ctx_->PSSetShaderResources(1, 1, &none);
+}
+
+void D3D11Backend::SetGamma(const uint16_t* ramp) {
+    std::copy_n(ramp, ramp_.size(), ramp_.begin());
+    ramp_dirty_ = true;
+}
+
+// the ramp as 256 texels, null until the title sets one
+ID3D11ShaderResourceView* D3D11Backend::GammaLut() {
+    if (!std::exchange(ramp_dirty_, false)) return gamma_lut_.Get();
+    std::array<uint16_t, 256 * 4> texels;
+    for (uint32_t i = 0; i < 256; i++) {
+        texels[i * 4] = ramp_[i];
+        texels[i * 4 + 1] = ramp_[256 + i];
+        texels[i * 4 + 2] = ramp_[512 + i];
+        texels[i * 4 + 3] = 0xFFFF;
+    }
+    gamma_lut_.Reset();
+    D3D11_TEXTURE2D_DESC d{256, 1, 1, 1, DXGI_FORMAT_R16G16B16A16_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE,
+                           D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D11_SUBRESOURCE_DATA init{texels.data(), sizeof(texels), 0};
+    ComPtr<ID3D11Texture2D> tex;
+    if (FAILED(dev_->CreateTexture2D(&d, &init, &tex))) return nullptr;
+    dev_->CreateShaderResourceView(tex.Get(), nullptr, &gamma_lut_);
+    return gamma_lut_.Get();
 }
 
 // the front buffer, a resolve or a texture, into rtv

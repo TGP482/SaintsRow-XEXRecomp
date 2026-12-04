@@ -43,6 +43,7 @@ D3DDevice_GpuLoadShaderConstantF4   = 0x825DAE10  # skinning bones loaded by the
 D3DDevice_QueryBufferSpace          = 0x825DA240  # 82183DC0 skips a draw when it reports under 64 KB
 D3DDevice_Resolve                   = 0x825D8490
 D3DDevice_RunCommandBuffer          = 0x825DA380
+D3DDevice_SetGammaRamp              = 0x825D0760  # the options' brightness and gamma (82646868)
 D3DDevice_SetPredication            = 0x825D91E0
 D3DDevice_SetViewport               = 0x825CFD70
 D3DDevice_Swap                      = 0x825E54A8

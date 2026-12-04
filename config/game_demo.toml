@@ -65,6 +65,7 @@ D3DDevice_QueryBufferSpace           = 0x8255E838
 D3DDevice_Resolve                    = 0x8255CAC0
 D3DDevice_RunCommandBuffer           = 0x8255E970
 D3DDevice_SetDepthStencilSurface     = 0x82554C28
+D3DDevice_SetGammaRamp               = 0x82554EE0
 D3DDevice_SetPredication             = 0x8255D810
 D3DDevice_SetRenderTarget            = 0x82554920
 D3DDevice_SetScissorRect             = 0x82554478

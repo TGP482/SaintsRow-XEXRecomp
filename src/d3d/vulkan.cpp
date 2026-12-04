@@ -755,6 +755,17 @@ Texture2DMS<float4> img : register(t0);
 Texture2D<float4> img : register(t0);
 SamplerState ls : register(s0);
 #endif
+#if FILTER
+// the title's gamma ramp, read between its 256 entries
+Texture2D<float4> ramp : register(t1);
+float3 Ramp(float3 c) {
+    float3 u = (saturate(c) * 255 + 0.5) / 256;
+    float r = ramp.SampleLevel(ls, float2(u.r, 0.5), 0).r;
+    float g = ramp.SampleLevel(ls, float2(u.g, 0.5), 0).g;
+    float b = ramp.SampleLevel(ls, float2(u.b, 0.5), 0).b;
+    return float3(r, g, b);
+}
+#endif
 float4 resolve(O i) : SV_Target {
     int2 at = int2(i.uv);
 #if MS
@@ -773,6 +784,9 @@ float4 resolve(O i) : SV_Target {
     c.rgb *= opts.z != 0 ? opts.z : 1;
     c *= opts.w != 0 ? opts.w : 1;
     c = Swizzle(c);
+#if FILTER
+    if (swz.z != 0) c.rgb = Ramp(c.rgb);
+#endif
     // the matrix applies to linear colour
     if (swz.y != 0) {
         float3x3 m = float3x3(blind[0].xyz, blind[1].xyz, blind[2].xyz);
@@ -942,6 +956,7 @@ public:
     void Resolve(const State& s, const ResolveArgs& r) override;
     void Copy(const CopyArgs& c) override;
     void Present(const uint32_t front[6]) override;
+    void SetGamma(const uint16_t* ramp) override;
     void BeginQuery(uint32_t query) override;
     void EndQuery(uint32_t query) override;
     bool QueryResult(uint32_t query, uint32_t& samples) override;
@@ -1125,6 +1140,7 @@ private:
     bool EnsurePassTarget(PassTarget& t, VkFormat fmt, uint32_t w, uint32_t h, uint32_t samples = 1);
     void ClearColor(Image& img, const float color[4]);
     bool EnsureSmaaLookups();
+    bool GammaLut();
     bool Smaa(PassSrc& src, VkFormat fmt, uint32_t w, uint32_t h);
 
     // ambient occlusion and SHADOW FILTERING; RTAO without ray tracing is GTAO
@@ -1288,6 +1304,10 @@ private:
     PassTarget smaa_[3];  // edges, blend weights, the blended frame
     Image smaa_area_;
     Image smaa_search_;
+    // the title's gamma ramp (red, green, blue) and its lookup, made at the next frame shown
+    std::array<uint16_t, 3 * 256> ramp_{};
+    bool ramp_dirty_ = false;
+    Image gamma_lut_;
     PassTarget ao_[2];        // ambient occlusion's raw pass and first blur
     // RTAO: once a frame, its set 3 the alpha tested casters' textures
     bool rt_ready_ = false;
@@ -1572,6 +1592,7 @@ VulkanBackend::~VulkanBackend() {
         DestroyImage(smaa_area_);
         DestroyImage(cascade_rows_);
         DestroyImage(smaa_search_);
+        DestroyImage(gamma_lut_);
         for (auto& [key, p] : full_passes_) vkDestroyPipeline(device_, p, nullptr);
         for (Frame& f : frames_) {
             DestroyGarbage(f.garbage);
@@ -3119,7 +3140,9 @@ void VulkanBackend::RunPass(Pass p, Image& dst, VkImageView dst_view, VkFormat d
     VkDescriptorBufferInfo buffer{cb.buffer, cb.offset, sizeof(c)};
     VkDescriptorImageInfo view{VK_NULL_HANDLE, src, kReadOnly};
     VkDescriptorImageInfo sampler{linear_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-    VkWriteDescriptorSet w[3] = {};
+    VkImageView lut = gamma_lut_.image ? View(gamma_lut_, VK_IMAGE_VIEW_TYPE_2D, kIdentitySwizzle) : dummy_[0].view;
+    VkDescriptorImageInfo ramp{VK_NULL_HANDLE, lut, kReadOnly};
+    VkWriteDescriptorSet w[4] = {};
     for (VkWriteDescriptorSet& x : w) {
         x.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         x.descriptorCount = 1;
@@ -3133,7 +3156,12 @@ void VulkanBackend::RunPass(Pass p, Image& dst, VkImageView dst_view, VkFormat d
     w[2].dstBinding = kSpirvPassSampler;
     w[2].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
     w[2].pImageInfo = &sampler;
-    vkCmdPushDescriptorSetKHR(Cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pass_layout_, 0, 3, w);
+    // the gamma ramp FILTER's shader reads
+    w[3].dstBinding = kSpirvPassTexture + 1;
+    w[3].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    w[3].pImageInfo = &ramp;
+    uint32_t writes = p == Pass::ResolveFilter ? 4 : 3;
+    vkCmdPushDescriptorSetKHR(Cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pass_layout_, 0, writes, w);
     vkCmdDraw(Cmd(), 4, 1, 0, 0);
     Unbind();
 }
@@ -4425,10 +4453,35 @@ void VulkanBackend::BlitToSwap(PassSrc src, VkFormat fmt, uint32_t swizzle, uint
         std::array<float, 9> m = ColourBlindMatrix(mode);
         for (int row = 0; row < 3; row++) std::copy_n(m.data() + row * 3, 3, c.blind[row]);
     }
+    c.swizzle[2] = GammaLut() ? 1 : 0;
     VkViewport vp{box.x, box.y, box.w, box.h, 0, 1};
     RECT sc{0, 0, LONG(swap_w_), LONG(swap_h_)};
     Transition(*src.img, kReadOnly);
     RunPass(Pass::ResolveFilter, *out.img, out.view, out.fmt, src.view, c, vp, sc);
+}
+
+void VulkanBackend::SetGamma(const uint16_t* ramp) {
+    std::copy_n(ramp, ramp_.size(), ramp_.begin());
+    ramp_dirty_ = true;
+}
+
+// the ramp as 256 texels in gamma_lut_, false until the title sets one
+bool VulkanBackend::GammaLut() {
+    if (!std::exchange(ramp_dirty_, false)) return gamma_lut_.image != VK_NULL_HANDLE;
+    std::array<uint16_t, 256 * 4> texels;
+    for (uint32_t i = 0; i < 256; i++) {
+        texels[i * 4] = ramp_[i];
+        texels[i * 4 + 1] = ramp_[256 + i];
+        texels[i * 4 + 2] = ramp_[512 + i];
+        texels[i * 4 + 3] = 0xFFFF;
+    }
+    Retire(gamma_lut_);
+    if (!CreateImage(ImageDesc{VK_FORMAT_R16G16B16A16_UNORM, 256, 1, kTextureUsage}, gamma_lut_)) return false;
+    UploadTransition(gamma_lut_, kCopyDest);
+    const auto* px = reinterpret_cast<const uint8_t*>(texels.data());
+    UploadLevel(gamma_lut_, 0, 0, px, sizeof(texels), sizeof(texels), 1);
+    UploadTransition(gamma_lut_, kReadOnly);
+    return true;
 }
 
 // the front buffer, a resolve or a texture, into out

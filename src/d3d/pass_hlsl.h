@@ -19,6 +19,17 @@ Texture2DMS<float4> img : register(t0);
 Texture2D<float4> img : register(t0);
 SamplerState ls : register(s0);
 #endif
+#if FILTER
+// the title's gamma ramp, read between its 256 entries
+Texture2D<float4> ramp : register(t1);
+float3 Ramp(float3 c) {
+    float3 u = (saturate(c) * 255 + 0.5) / 256;
+    float r = ramp.SampleLevel(ls, float2(u.r, 0.5), 0).r;
+    float g = ramp.SampleLevel(ls, float2(u.g, 0.5), 0).g;
+    float b = ramp.SampleLevel(ls, float2(u.b, 0.5), 0).b;
+    return float3(r, g, b);
+}
+#endif
 float4 ps(O i) : SV_Target {
     int2 at = int2(i.uv);
 #if MS
@@ -36,6 +47,9 @@ float4 ps(O i) : SV_Target {
     c = opts.y != 0 ? 1 - c.xxxx : c;
     c.rgb *= opts.z != 0 ? opts.z : 1;
     c *= opts.w != 0 ? opts.w : 1;
+#if FILTER
+    if (colour[1].w > 0) c.rgb = Ramp(c.rgb);
+#endif
     // colour[0].w: the rows hold a colour matrix, applied to linear colour
     if (colour[0].w > 0) {
         float3x3 m = float3x3(colour[0].xyz, colour[1].xyz, colour[2].xyz);

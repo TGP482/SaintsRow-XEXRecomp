@@ -11,14 +11,30 @@ using namespace kernel;
 namespace {
 
 constexpr float kHeldFrame = 1e-6f;  // seconds; 0 would divide by zero where the game takes 1 / frame time
+constexpr uint32_t kTimes = 3;
 
-// a frame between cutscene ticks: the next tick measures its time, the game steps by next to none now
+const uint32_t* Times() {
+    static const uint32_t at[kTimes] = {SYM_FrameTime, SYM_FrameTimeRaw, SYM_FrameTimeUnscaled};
+    return at;
+}
+
+float g_held[kTimes] = {};  // what the frames held since the last tick measured, which the next tick steps by
+
+// a frame between cutscene ticks: the limiter measured it as usual, the game steps by next to none now
 void HoldTime() {
-    uint32_t held = std::bit_cast<uint32_t>(kHeldFrame);
-    W32(SYM_FrameTime, held);
-    W32(SYM_FrameTimeRaw, held);
-    W32(SYM_FrameTimeUnscaled, held);
-    W32(SYM_FrameCount, R32(SYM_FrameCount) + 1);  // 82255FD0 caches Havok's time per frame by it
+    for (uint32_t i = 0; i < kTimes; i++) {
+        g_held[i] += std::bit_cast<float>(R32(Times()[i]));
+        W32(Times()[i], std::bit_cast<uint32_t>(kHeldFrame));
+    }
+}
+
+// a tick steps by its own time and the held frames' since the last one
+void AddHeldTime() {
+    for (uint32_t i = 0; i < kTimes; i++) {
+        float t = std::bit_cast<float>(R32(Times()[i])) + g_held[i];
+        W32(Times()[i], std::bit_cast<uint32_t>(t));
+        g_held[i] = 0;
+    }
 }
 
 }  // namespace
@@ -27,9 +43,11 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Frame_Limit));
 
 PPC_FUNC(GUEST(Frame_Limit)) {
     W32(SYM_FrameTimeMin, 0);  // 0.0f
-    if (sr::BetweenCutsceneTicks()) {
-        HoldTime();
-        return;
-    }
+    bool held = sr::BetweenCutsceneTicks();
     GUEST_ORIG(Frame_Limit)(ctx, base);
+    if (held) {
+        HoldTime();
+    } else {
+        AddHeldTime();
+    }
 }

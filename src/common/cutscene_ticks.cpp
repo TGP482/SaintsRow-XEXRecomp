@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -246,15 +247,12 @@ const Morph* Find(const std::vector<Morph>& morphs, const Morph& m) {
     return nullptr;
 }
 
-// a morph only one tick has fades in from or out to nothing
+// a morph new at this tick fades in; one the tick dropped is not kept, its data may be freed already
 std::vector<Morph> BlendMorphs(const std::vector<Morph>& a, const std::vector<Morph>& b, float share) {
     std::vector<Morph> out;
     for (const Morph& m : b) {
         const Morph* was = Find(a, m);
         out.push_back({m.source, m.morph, std::lerp(was ? was->weight : 0.0f, m.weight, share)});
-    }
-    for (const Morph& m : a) {
-        if (out.size() < kMostMorphs && !Find(b, m)) out.push_back({m.source, m.morph, m.weight * (1.0f - share)});
     }
     std::stable_sort(out.begin(), out.end(), [](const Morph& x, const Morph& y) { return x.weight > y.weight; });
     return out;
@@ -316,7 +314,32 @@ void HideUnborn(int32_t drawn) {
     });
 }
 
+// a place's thing as its tick found it: an object in its slot with its handle, a particle system of its type
+bool PlaceLive(uint32_t at, uint32_t kind, const std::unordered_set<uint32_t>& systems) {
+    if (systems.count(at - kSystemPlace)) return R32(at - kSystemPlace) == kind;
+    uint32_t object = at - kObjectPlace;
+    uint32_t slot = kind & 0xFFFF;
+    bool slotted = slot < kObjectSlots && R32(SYM_Objects + slot * kObjectSlotSize) == object;
+    return slotted && R32(object + kObjectHandle) == kind;
+}
+
+// things freed since their tick (a cutscene's actors as it ends) may hold anything now, so they are never written
+void DropGone() {
+    std::unordered_set<uint32_t> systems;
+    EachInRing(R32(SYM_ParticleSystems), kSystemNext, [&](uint32_t system) {
+        if (!Dying(system)) systems.insert(system);
+    });
+    std::unordered_set<uint32_t> anims;
+    EachInRing(R32(SYM_AnimPlayersLive), kAnimsNext, [&](uint32_t player) { anims.insert(player); });
+    std::erase_if(g_places, [&](const auto& e) { return !PlaceLive(e.first, e.second.kind, systems); });
+    std::erase_if(g_poses, [&](const auto& e) {
+        return !anims.count(e.first) || R32(e.first + kAnimsHandle) != e.second.handle;
+    });
+    std::erase_if(g_trimmed, [&](const auto& e) { return !systems.count(e.first); });
+}
+
 void ShowFrame(float share) {
+    DropGone();
     WriteCamera(BlendPlace(g_camera_before, g_camera_after, share));
     for (auto& [at, t] : g_places) {
         if (t.blend) WritePlace(at, BlendPlace(t.before, t.after, share));
@@ -331,6 +354,7 @@ void ShowFrame(float share) {
 void PutBack() {
     if (!g_shown) return;
     g_shown = false;
+    DropGone();
     for (auto& [at, t] : g_places) {
         if (t.blend) WritePlace(at, t.after);
     }

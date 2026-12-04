@@ -1,7 +1,7 @@
 // The frame is shown at the output's shape. The game's view projects at that shape, so its stretch over the window
 // shows the world true; its vertical angle comes from the screen info's pixel aspect, set before each view is made.
 // Views into a render target (the reflection cube's faces) keep the game's own pixel aspect, as on the console.
-// The menus' background movie keeps its shape inside the frame.
+// Every movie keeps its shape inside the frame.
 #include "common/aspect.h"
 
 #include <algorithm>
@@ -31,7 +31,6 @@ constexpr uint32_t kQuadVertices = 4;
 constexpr uint32_t kQuadStride = 0x14;
 constexpr uint32_t kQuadX = 0x00;
 constexpr uint32_t kQuadY = 0x04;
-constexpr uint32_t kMenuBackground = 1;  // MovieMode's menu loop
 
 void UpdatePixelAspect(uint32_t screen) {
     uint32_t w = R32(screen + kBackBufferWidth);
@@ -72,10 +71,9 @@ PPC_FUNC(GUEST(View_Setup)) {
     GUEST_ORIG(View_Setup)(ctx, base);
 }
 
-// r6 the movie's quad, before it is drawn: the menu loop narrows to undo the frame's stretch (shortens on a narrower
-// frame), about its centre
+// r6 the movie's quad, before it is drawn: narrowed to undo the frame's stretch (shortened on a narrower frame), about
+// its centre
 void MovieQuad(PPCContext& ctx, uint8_t*) {
-    if (R32(SYM_MovieMode) != kMenuBackground) return;
     float k = sr::GameAspect() / sr::DisplayAspect();
     uint32_t quad = uint32_t(ctx.r[6]);
     uint32_t field = k < 1.0f ? kQuadX : kQuadY;

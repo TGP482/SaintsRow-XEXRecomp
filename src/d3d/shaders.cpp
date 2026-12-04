@@ -1249,7 +1249,7 @@ POut main(PIn i) {
     if (opt_.alpha_test) {
         s += R"(    float a = oC[0].a;
     bool shown = true;
-    switch (g_alpha_func) {
+    switch (g_alpha_func & 7) {
         case 0: shown = false; break;
         case 1: shown = a < g_alpha_ref; break;
         case 2: shown = a == g_alpha_ref; break;
@@ -1257,6 +1257,11 @@ POut main(PIn i) {
         case 4: shown = a > g_alpha_ref; break;
         case 5: shown = a != g_alpha_ref; break;
         case 6: shown = a >= g_alpha_ref; break;
+    }
+    if (g_alpha_func & 0x100) {
+        uint2 quad = uint2(floor(i.pos.xy * g_vpos_scale)) & 1;
+        uint offset = g_alpha_func >> (16 + quad.x * 2 + quad.y * 4) & 3;
+        shown = shown && a >= (offset + 0.5) / 4;
     }
     if (!shown) discard;
 )";

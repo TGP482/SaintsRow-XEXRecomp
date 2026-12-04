@@ -3001,7 +3001,7 @@ uint32_t PipelineDepthControl(uint32_t c) {
 void D3D12Backend::FillKeyStates(const State& s, float scale, PipelineKey& k) const {
     for (uint32_t i = 0; i < 4; i++) k.blend[i] = s.Reg(i == 0 ? kRbBlendControl0 : kRbBlendControl1 + i - 1);
     k.color_mask = s.Reg(kRbColorMask);
-    k.color_control = s.Reg(kRbColorControl) & 0x10;
+    k.color_control = AlphaDither(s, HostSamples(SurfaceSamples(s))) ? 0 : s.Reg(kRbColorControl) & 0x10;
     k.depth_control = PipelineDepthControl(s.Reg(kRbDepthControl));
     uint32_t sr = s.Reg(kRbStencilRefMask);
     if (Bits(k.depth_control, 0, 1)) k.stencil = Bits(sr, 8, 8) | Bits(sr, 16, 8) << 8;
@@ -3101,6 +3101,7 @@ void D3D12Backend::FillDrawConstants(const State& s, const Bound& b, DrawConstan
     c.ndc_offset[2] = zo;
     uint32_t cc = s.Reg(kRbColorControl);
     c.alpha_func = Bits(cc, 3, 1) ? Bits(cc, 0, 3) : 7;
+    c.alpha_func |= AlphaDither(s, HostSamples(SurfaceSamples(s)));
     c.alpha_ref = s.RegF(kRbAlphaRef);
     c.vpos_scale = 1 / b.scale;
     c.vtx_fmt = Bits(vte, 8, 3);
@@ -3693,7 +3694,8 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
     ShaderOptions ps_opt;
     ps_opt.sampler_heap = true;
     ps_opt.vpos_reg = s.link.vpos_reg;
-    ps_opt.alpha_test = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
+    bool alpha_tested = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
+    ps_opt.alpha_test = alpha_tested || AlphaDither(s, HostSamples(SurfaceSamples(s)));
     FlatFetches(s, s.vs->info, vs_opt.flat);
     if (s.ps) FlatFetches(s, s.ps->info, ps_opt.flat);
     if (ext_) {

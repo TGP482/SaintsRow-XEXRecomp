@@ -33,6 +33,15 @@ float SdrWhiteNits(HMONITOR mon);
 // mode 1 to 3: identity + shift * (identity - simulate)
 std::array<float, 9> ColourBlindMatrix(uint32_t mode);
 
+// alpha to mask on one host sample: the console dithers it over 2x2 title pixels by the offsets in RB_COLORCONTROL
+// bits 24 to 31, the host would keep only alpha over a half. Bits for DrawConstants::alpha_func, 0 when not dithered
+constexpr uint32_t kAlphaDither = 0x100;
+inline uint32_t AlphaDither(const State& s, uint32_t host_samples) {
+    uint32_t cc = s.Reg(kRbColorControl);
+    if (!(cc & 0x10) || host_samples > 1) return 0;
+    return kAlphaDither | (cc >> 24) << 16;
+}
+
 constexpr int kAoConstants = 56;  // kViewHlsl's b1
 constexpr int kCloudConstantsAt = 28;  // where its CloudView starts
 static_assert(kCloudConstantsAt + sizeof(CloudView) / sizeof(float) == kAoConstants, "kViewHlsl's CloudView");

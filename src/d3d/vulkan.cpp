@@ -3536,7 +3536,7 @@ VkDescriptorSet VulkanBackend::BindTextures(const State& s, const ShaderInfo& in
 void VulkanBackend::FillKeyStates(const State& s, float scale, StateKey& k) const {
     for (uint32_t i = 0; i < 4; i++) k.blend[i] = s.Reg(i == 0 ? kRbBlendControl0 : kRbBlendControl1 + i - 1);
     k.color_mask = s.Reg(kRbColorMask);
-    k.color_control = s.Reg(kRbColorControl) & 0x10;
+    k.color_control = AlphaDither(s, HostSamples(SurfaceSamples(s))) ? 0 : s.Reg(kRbColorControl) & 0x10;
     k.depth_control = PipelineDepthControl(s.Reg(kRbDepthControl));
     uint32_t sr = s.Reg(kRbStencilRefMask);
     if (Bits(k.depth_control, 0, 1)) k.stencil = Bits(sr, 8, 8) | Bits(sr, 16, 8) << 8;
@@ -3593,6 +3593,7 @@ bool VulkanBackend::BindTargets(const State& s, const ShaderInfo& ps, Bound& b, 
 // filters the screen and stays put
 void VulkanBackend::TitleDrawConstants(const State& s, const Bound& b, DrawConstants& c) const {
     FillDrawConstants(s, b.w, b.h, b.scale, c);
+    c.alpha_func |= AlphaDither(s, HostSamples(SurfaceSamples(s)));
     bool screen = b.rt && !b.ds;
     if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
@@ -3930,7 +3931,8 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
     std::copy(std::begin(s.link.export_map), std::end(s.link.export_map), vs_opt.export_map);
     ShaderOptions ps_opt;
     ps_opt.vpos_reg = s.link.vpos_reg;
-    ps_opt.alpha_test = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
+    bool alpha_tested = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
+    ps_opt.alpha_test = alpha_tested || AlphaDither(s, HostSamples(SurfaceSamples(s)));
     FlatFetches(s, s.vs->info, vs_opt.flat);
     if (s.ps) FlatFetches(s, s.ps->info, ps_opt.flat);
     if (s.ps && (sr::Get().shadow_filter != sr::kFilterSharp || cascade_count_)) {

@@ -16,6 +16,9 @@ namespace {
 
 constexpr uint32_t kChunks = 4;
 constexpr uint32_t kExtras = kChunks - 1;
+// the render thread draws this share itself, the workers split the rest; at a quarter it waited on them
+constexpr uint32_t kMainShare = 2;
+constexpr uint32_t kShares = 4;
 constexpr uint32_t kFrames = 2;  // command buffer sets, RecordFrame picks one
 constexpr uint32_t kHandleBase = 0x10000000;  // pool bits 0, which Recorder_Find never answers
 constexpr uint32_t kRecordingPool = 1;  // Recording_Begin's pool with its flag set
@@ -90,6 +93,13 @@ thread_local uint32_t t_first = 0;
 thread_local uint32_t t_end = UINT32_MAX;
 
 uint32_t ThreadBlock(const PPCContext& ctx) { return R32(uint32_t(ctx.r[13])); }
+
+// a chunk's first entry, and so the one past the chunk before
+uint32_t ChunkStart(uint32_t chunk) {
+    if (chunk == 0) return 0;
+    uint32_t main_end = g_entries * kMainShare / kShares;
+    return main_end + (g_entries - main_end) * (chunk - 1) / kExtras;
+}
 
 void Fill(uint32_t at, uint32_t words, uint32_t value) {
     for (uint32_t i = 0; i < words; i++) W32(at + i * 4, value);
@@ -240,8 +250,8 @@ void PrePassJob(PPCContext& ctx, uint8_t*) {
     uint32_t chunk = uint32_t(ctx.r[4]);
     const Extra& e = g_extras[chunk - 1];
     t_chunk = chunk;
-    t_first = g_entries * chunk / kChunks;
-    t_end = g_entries * (chunk + 1) / kChunks;
+    t_first = ChunkStart(chunk);
+    t_end = ChunkStart(chunk + 1);
     CallGuest(ctx, SYM_Recording_Begin, {e.holder, 1});
     ApplyMain(ctx, R32(ThreadBlock(ctx) + kThreadDevice));
     W32(e.recorder + kStatePrePassMode, g_mode);
@@ -284,7 +294,7 @@ PPC_FUNC(GUEST(PrePass_Draw)) {
     TakeMain(ctx);
     uint32_t group = uint32_t(CallGuest(ctx, SYM_Jobs_NewGroup, {}));
     for (uint32_t k = 1; k < kChunks; k++) Queue(ctx, k, group);
-    t_end = g_entries / kChunks;
+    t_end = ChunkStart(1);
     GUEST_ORIG(PrePass_Draw)(ctx, base);
     t_end = UINT32_MAX;
     CallGuest(ctx, SYM_Jobs_Wait, {group, 0});

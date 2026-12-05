@@ -302,7 +302,9 @@ PPC_FUNC(GUEST(Menu_DrawList)) {
 
 PPC_FUNC(GUEST(Text_Draw)) {
     if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
+    bool pinned = sr::PinTextLine(ctx);
     GUEST_ORIG(Text_Draw)(ctx, base);
+    if (pinned) sr::UnpinTextLine(ctx);
 }
 
 PPC_FUNC(GUEST(Text_DrawCentred)) {

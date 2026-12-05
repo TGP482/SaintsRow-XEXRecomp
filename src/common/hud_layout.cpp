@@ -3,11 +3,11 @@
 // keeps its shape and its offset from the screen edge. Clusters are the layout's groups, placed from the 2D centre.
 // Every other 2D draw to the screen fits itself: with the HUD up as the HUD does (the cash, messages), else about the
 // frame's centre (menus, the map, the main menu, loading screens). Fades and bars across the whole frame stay whole,
-// but bars over the menu background movie keep its shape; a whole image across it is narrowed. A tagged line's runs
-// (a coloured word) anchor by the line, as a box's backdrop and border pieces do by the box; drawn lines move their
-// ends as a draw would. Off the render frame the game records 2D as commands drawn later, so the fit state goes into
-// that list with them. The loading, legal, mission start, complete, failed and unlock screens are clamped: all of
-// them about the centre, black at the sides. The confirm box sits at the centre, also in play.
+// but bars over the menu background movie keep its shape; a whole image across it is narrowed. A tagged line's runs (a
+// coloured word) and a plain line's glyphs anchor by the line, as a box's backdrop and border pieces do by the box;
+// drawn lines move their ends as a draw would. Off the render frame the game records 2D as commands drawn later, so the
+// fit state goes into that list with them. The loading, legal, mission start, complete, failed and unlock screens are
+// clamped: all of them about the centre, black at the sides. The confirm box sits at the centre, also in play.
 #include "common/hud_layout.h"
 
 #include <algorithm>
@@ -257,6 +257,16 @@ void SendPin(PPCContext& ctx) {
     ctx.f[1] = f1;
 }
 
+void LatchLineAt(PPCContext& ctx, uint32_t x, int32_t y, int32_t width, int32_t height) {
+    int32_t left = int32_t(x);
+    if (x == kCentredX) {
+        uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
+        left = (int32_t(R32(screen + kScreenTextWidth)) - width) / 2;
+    }
+    g_pin.line_x = float(left) + float(width) * 0.5f;
+    g_pin.line_y = float(y) + float(height) * 0.5f;
+}
+
 // Text_DrawTagged's line centre, measured as it lays the line out
 bool LatchLine(PPCContext& ctx) {
     if (!g_measure) g_measure = mem::AllocSystem(8);
@@ -270,14 +280,38 @@ bool LatchLine(PPCContext& ctx) {
     CallGuest(ctx, SYM_Text_MeasureTagged, {g_measure, g_measure + 4, text, wrap, 0, font});
     int32_t width = int32_t(R32(g_measure));
     int32_t height = int32_t(R32(g_measure + 4));
-    int32_t left = int32_t(x);
-    if (x == kCentredX) {
-        uint32_t screen = uint32_t(CallGuest(ctx, SYM_Screen_Size, {}));
-        left = (int32_t(R32(screen + kScreenTextWidth)) - width) / 2;
-    }
+    LatchLineAt(ctx, x, y, width, height);
     ctx.f[1] = scale;
-    g_pin.line_x = float(left) + float(width) * 0.5f;
-    g_pin.line_y = float(y) + float(height) * 0.5f;
+    return true;
+}
+
+// a plain line's glyphs are batches of one draw, which the first glyph alone would anchor
+struct TextLine {
+    uint32_t x;
+    int32_t y;
+    double scale;
+    uint32_t text;
+    uint32_t font;
+};
+
+bool PinTextLine(PPCContext& ctx, const TextLine& line) {
+    float k;
+    float width;
+    if (g_pin.line || !FitShape(k, width)) return false;
+    if (!g_measure) g_measure = mem::AllocSystem(8);
+    if (!g_measure) return false;
+    double f1 = ctx.f[1];
+    double f2 = ctx.f[2];
+    double f3 = ctx.f[3];
+    CallGuest(ctx, SYM_Text_Measure, {g_measure, g_measure + 4, line.text, 0xFFFFFFFFu, line.font});
+    int32_t w = int32_t(std::lround(int32_t(R32(g_measure)) * line.scale));
+    int32_t h = int32_t(std::lround(int32_t(R32(g_measure + 4)) * line.scale));
+    LatchLineAt(ctx, line.x, line.y, w, h);
+    g_pin.line = true;
+    SendPin(ctx);
+    ctx.f[1] = f1;
+    ctx.f[2] = f2;
+    ctx.f[3] = f3;
     return true;
 }
 
@@ -333,6 +367,17 @@ void LeftFit(PPCContext& ctx, bool on) {
     SendPin(ctx);
 }
 
+bool PinTextLine(PPCContext& ctx) {
+    uint32_t x = uint32_t(ctx.r[3]);
+    int32_t y = int32_t(ctx.r[4]);
+    return ::PinTextLine(ctx, {x, y, ctx.f[1], uint32_t(ctx.r[5]), uint32_t(ctx.r[7])});
+}
+
+void UnpinTextLine(PPCContext& ctx) {
+    g_pin.line = false;
+    SendPin(ctx);
+}
+
 float UnfitMenuX(float x) {
     float k;
     float width;
@@ -350,6 +395,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_Clip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayClip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayVertices));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawTagged));
+PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawAt));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw_Frame));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw_Line));
 PPC_EXTERN_FUNC(GUEST_ORIG(MissionTitle_Draw));
@@ -471,6 +517,15 @@ PPC_FUNC(GUEST(Text_DrawTagged)) {
     GUEST_ORIG(Text_DrawTagged)(ctx, base);
     g_pin.line = false;
     SendPin(ctx);
+}
+
+// the HUD's own lines (the CD pickup) and recorded text going to the device
+PPC_FUNC(GUEST(Text_DrawAt)) {
+    uint32_t x = uint32_t(int32_t(std::lround(ctx.f[1])));
+    int32_t y = int32_t(std::lround(ctx.f[2]));
+    bool pinned = PinTextLine(ctx, {x, y, ctx.f[3], uint32_t(ctx.r[5]), uint32_t(ctx.r[7])});
+    GUEST_ORIG(Text_DrawAt)(ctx, base);
+    if (pinned) sr::UnpinTextLine(ctx);
 }
 
 // each piece is its own 2D draw, so each fitted alone pulled the box apart

@@ -12,6 +12,9 @@ void EndHudFit();
 void CentreFit(PPCContext& ctx, bool on);
 // and at the frame's left edge, as the HUD keeps its offsets in play
 void LeftFit(PPCContext& ctx, bool on);
+// around Text_Draw: its glyphs anchor by the line's centre; false when it drew no pin
+bool PinTextLine(PPCContext& ctx);
+void UnpinTextLine(PPCContext& ctx);
 // a 2D x a menu was drawn at, as the menu placed it
 float UnfitMenuX(float x);
 

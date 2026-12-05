@@ -137,6 +137,7 @@ Draw2D_ReplayClip                    = 0x8264B100  # (1, list) replays a recorde
 Draw2D_ReplayVertices                = 0x8264D168  # (1, list) replays a recorded batch through Draw2D_Begin with its vertices
 Draw2D_Clip                          = 0x8263E210  # (left, top, right, bottom) inclusive, the 2D clip rect and device scissor
 Text_DrawTagged                      = 0x8251D450  # (f1 scale, x, y, text, wrap, unused, font) a line with <tags>, each run between tags a Text_Draw
+Text_DrawAt                          = 0x8264EAA8  # (f1 x, f2 y, f3 scale, r5 text, r7 font, r8 render state) recorded as 0x16 off the render frame
 Text_MeasureTagged                   = 0x8251D9B8  # (f1 scale, width out, height out, text, wrap, unused, font) as Text_DrawTagged lays it out
 Draw2D_Recording                     = 0x8263DBD8  # 1 off the render frame: 2D calls record commands the render frame replays
 Draw_Rect                            = 0x8263F4D0  # (x, y, w, h, render state) filled in the Draw_SetColour colour

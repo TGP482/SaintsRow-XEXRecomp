@@ -189,7 +189,7 @@ Camera_FollowsVehicle                = 0x8210C658  # the camera's target is a ve
 Timer_Start                          = 0x82629190  # (timer, ms) runs out ms from now
 AimAssist_Apply                      = 0x824878D0  # slows the look (Camera +0x134) and steers it onto the target, per its switches
 Radial_Update                        = 0x8229DFB0  # the weapon radial's frame (screen vtable 0x8205FC48): picks its slot by Input_ActionAxis
-Combo_Input                          = 0x821E7828  # each frame a combo minigame (the safe's dial, tagging) waits on its element's input
+Combo_Update                         = 0x821E7918  # (combo, elements, count) a combo minigame's frame (the safe's dial, tagging), 1 a wrong input
 Input_Stick                          = 0x8216EAE8  # (stick, x out, y out) its axes, 0 the left; combo circles read 0 (8216FD30)
 # NEXT WEAPON and PREVIOUS WEAPON (src/common/weapon_keys.cpp)
 Radial_Fill                          = 0x8229CD70  # fills RadialSlots from Player's inventory, RadialSlotLocked by RadialVehicle
@@ -326,6 +326,7 @@ PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778
 BitmapSizes = 0x82FF5ED4  # u32 width, height per bitmap, 0x14 apart (8228EB50, 8227E720)
 ComboElements = 0x827D5FF0  # the combo minigames' elements 0x18 apart, +0xC bitmap: A, B, X, Y, circles, directions
 ComboBitmaps = 0x827D6388  # s32 the combo minigames' stick knob, disc and circle bitmaps (821E74B8)
+ComboGestures = 0x8203A060  # per element {s32 start octant clockwise from up, u8 clockwise, u32 octants} 0xC apart (821E5878)
 TabIcons = 0x82FFB6B0  # u32 the menu tabs' LT then RT bitmap (822906E8)
 TabsShown = 0x827B05A8  # u8, Menu_DrawTabs draws nothing while clear
 TabCount = 0x8370DE04  # s32, the tab bar's tabs

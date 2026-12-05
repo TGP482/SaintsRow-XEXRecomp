@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <numbers>
 
@@ -65,12 +66,19 @@ constexpr uint32_t kRadialVehicleX = 13;
 constexpr uint32_t kRadialVehicleY = 12;
 // the mouse's stick for the radial and the combo minigames
 constexpr double kStickCounts = 100;  // mouse counts from the centre to a full push
+constexpr double kLetGoCounts = 10;  // counts pulled back toward the centre that let a combo's stick go
+constexpr uint64_t kRestMs = 100;  // after a let go the mouse pushes nothing until it rests this long
+constexpr double kCommitCounts = 40;  // the push past which the game takes the stick's octant, 0.4 (8216FD30)
+constexpr int kSnapOctants = 2;  // a circle's first push this near its start octant starts there
 constexpr uint32_t kLeftStick = 0;  // Input_Stick's, the one the combos' circles are read from (8216FD30)
 
-// Combo_Input's combo: after an element it waits for the stick and buttons let go before the next (821E7860)
+// Combo_Update's combo: after an element it waits for the stick and buttons let go before the next (821E7860)
 constexpr uint32_t kComboState = 0xE74;
 constexpr uint32_t kComboWaitsRelease = 2;
+constexpr uint32_t kComboIndex = 0xE84;  // the element it waits on
 constexpr uint32_t kComboButtons = 4;  // elements 0 to 3 are A, B, X and Y, the rest circles and directions
+constexpr uint32_t kComboLastCircle = 0x1B;  // 4 to 0x1B circles, then the four directions
+constexpr uint32_t kGestureSize = 0xC;  // ComboGestures: s32 start octant, clockwise from up
 
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
@@ -132,6 +140,10 @@ struct FrameSeen {
 FrameSeen g_radial;
 FrameSeen g_combo;
 bool g_combo_let_go = false;  // the combo wants the stick centred: a button element, or a release between elements
+double g_combo_back = 0;  // counts pulled back toward the centre since the last push out
+bool g_combo_settling = false;  // let go, waiting for the mouse to rest
+uint64_t g_combo_moved_ms = 0;
+int g_combo_start = -1;  // the circle element's start octant, -1 for other elements
 bool g_in_radial = false;  // inside Radial_Update, its stick reads take g_stick
 bool g_in_map = false;  // inside Map_Input, its zoom read takes the right drag
 
@@ -388,20 +400,77 @@ PPC_FUNC(GUEST(Camera_Pitch)) {
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Radial_Update));
 PPC_EXTERN_FUNC(GUEST_ORIG(Input_ActionAxis));
-PPC_EXTERN_FUNC(GUEST_ORIG(Combo_Input));
+PPC_EXTERN_FUNC(GUEST_ORIG(Combo_Update));
 PPC_EXTERN_FUNC(GUEST_ORIG(Input_Stick));
 
 namespace {
 
-// the mouse's counts gathered within kStickCounts of the centre, kept where the mouse left them, y down
-const MouseStick& TakeStick() {
-    g_stick.x += double(g_dx.exchange(0));
-    g_stick.y += double(g_dy.exchange(0));
+// the mouse's counts gathered within kStickCounts of the centre, kept where the mouse left them, y down; centred
+// while a controller is in use, so the pad's own stick reads through
+void PushStick(double dx, double dy) {
+    g_stick.x += dx;
+    g_stick.y += dy;
     double length = std::hypot(g_stick.x, g_stick.y);
     if (length > kStickCounts) {
         g_stick.x *= kStickCounts / length;
         g_stick.y *= kStickCounts / length;
     }
+}
+
+const MouseStick& TakeStick() {
+    if (!sr::keys::KbmActive()) {
+        g_stick = {};
+        g_dx = 0;
+        g_dy = 0;
+        return g_stick;
+    }
+    PushStick(double(g_dx.exchange(0)), double(g_dy.exchange(0)));
+    return g_stick;
+}
+
+void LetGoCombo() {
+    g_stick = {};
+    g_dx = 0;
+    g_dy = 0;
+    g_combo_back = 0;
+    g_combo_settling = true;
+}
+
+// a mouse drawing a circle first moves along it, a quarter turn from where a pad's stick would point, so a circle's
+// first push near its start octant starts there; the turn that follows is still the player's
+void SnapToCircleStart() {
+    if (g_combo_start < 0) return;
+    constexpr double kOctant = std::numbers::pi / 4;
+    double angle = std::atan2(g_stick.x, -g_stick.y);  // clockwise from up, y down
+    int octant = int(std::lround(angle / kOctant)) & 7;
+    int off = (octant - g_combo_start + 12) % 8 - 4;
+    if (std::abs(off) > kSnapOctants) return;
+    double length = std::hypot(g_stick.x, g_stick.y);
+    g_stick.x = length * std::sin(g_combo_start * kOctant);
+    g_stick.y = -length * std::cos(g_combo_start * kOctant);
+}
+
+// a combo's stick: a pull back lets it go at once, as a pad's spring would, so the hand coming back to the middle
+// is no push the other way
+const MouseStick& TakeComboStick() {
+    if (!sr::keys::KbmActive()) return TakeStick();
+    double dx = double(g_dx.exchange(0));
+    double dy = double(g_dy.exchange(0));
+    uint64_t now = NowMs();
+    if (dx != 0 || dy != 0) g_combo_moved_ms = now;
+    if (g_combo_settling) {
+        g_combo_settling = now - g_combo_moved_ms < kRestMs;
+        return g_stick;
+    }
+    double length = std::hypot(g_stick.x, g_stick.y);
+    double back = length > 0 ? -(dx * g_stick.x + dy * g_stick.y) / length : 0;
+    g_combo_back = back > 0 ? g_combo_back + back : 0;
+    if (g_combo_back >= kLetGoCounts) {
+        LetGoCombo();
+        return g_stick;
+    }
+    PushStick(dx, dy);
+    if (length < kCommitCounts && std::hypot(g_stick.x, g_stick.y) >= kCommitCounts) SnapToCircleStart();
     return g_stick;
 }
 
@@ -464,19 +533,22 @@ PPC_FUNC(GUEST(Input_ActionAxis)) {
     if (action == kRadialY || action == kRadialVehicleY) ctx.f[1] = -stick.y / kStickCounts;
 }
 
-// (combo, elements, count, index); the mouse's stick is let go as a pad's would be, so the next circle starts afresh
-PPC_FUNC(GUEST(Combo_Input)) {
+// (combo, elements, count); once it has judged the frame, the mouse's stick lets go as a pad's would for whatever
+// comes next, before the stick is read again, so the next circle starts afresh
+PPC_FUNC(GUEST(Combo_Update)) {
     uint32_t combo = uint32_t(ctx.r[3]);
-    uint32_t element = kernel::R32(uint32_t(ctx.r[4]) + uint32_t(ctx.r[6]) * 4);
-    bool release = combo && kernel::R32(combo + kComboState) == kComboWaitsRelease;
-    g_combo_let_go = release || element < kComboButtons;
-    if (g_combo_let_go) {
-        g_stick = {};
-        g_dx = 0;
-        g_dy = 0;
-    }
+    uint32_t elements = uint32_t(ctx.r[4]);
+    uint32_t count = uint32_t(ctx.r[5]);
+    GUEST_ORIG(Combo_Update)(ctx, base);
     g_combo.Note();
-    GUEST_ORIG(Combo_Input)(ctx, base);
+    uint32_t index = kernel::R32(combo + kComboIndex);
+    uint32_t element = index < count ? kernel::R32(elements + index * 4) : 0;
+    bool button = index < count && element < kComboButtons;
+    bool circle = index < count && element >= kComboButtons && element <= kComboLastCircle;
+    g_combo_start = circle ? int32_t(kernel::R32(SYM_ComboGestures + element * kGestureSize)) : -1;
+    bool judged = uint32_t(ctx.r[3]) != 0;
+    g_combo_let_go = button || kernel::R32(combo + kComboState) == kComboWaitsRelease;
+    if (judged || g_combo_let_go) LetGoCombo();
 }
 
 // while the mouse moves, a combo minigame's circles and its stick's knob follow the mouse's stick
@@ -485,8 +557,9 @@ PPC_FUNC(GUEST(Input_Stick)) {
     uint32_t x_out = uint32_t(ctx.r[4]);
     uint32_t y_out = uint32_t(ctx.r[5]);
     GUEST_ORIG(Input_Stick)(ctx, base);
-    if (which != kLeftStick || !g_combo.Now() || g_combo_let_go) return;
-    const MouseStick& stick = TakeStick();
+    if (which != kLeftStick || !g_combo.Now()) return;
+    if (g_combo_let_go) return;
+    const MouseStick& stick = TakeComboStick();
     if (stick.x == 0 && stick.y == 0) return;
     PutFloat(x_out, float(stick.x / kStickCounts));
     PutFloat(y_out, float(-stick.y / kStickCounts));

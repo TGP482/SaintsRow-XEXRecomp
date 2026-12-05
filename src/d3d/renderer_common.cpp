@@ -40,24 +40,28 @@ constexpr float kColourBlindShift[3][9] = {
 float Channel(uint32_t rgb, uint32_t shift) { return float(rgb >> shift & 0xFF) / 255.0f; }
 
 // the game's 2x2 compare (getWeights, four half texel taps, set greater equal against its receiver) gives the
-// filter's lit share in every component, which the game's blend by the weights then keeps
+// filter's lit share in every component, which the game's blend by the weights then keeps; a flipped site's map
+// (the demo's, cleared to 1) is read as 1 - depth like the retail one
 struct ShadowHooks final : ShaderHooks {
     std::string Compare(const CompareSite& c) const override {
         uint8_t mode = c.flags & (kShadowSoft | kShadowPcss);
         if (!mode && !(c.flags & kShadowCascades)) return {};
-        std::string at = c.coords + ".xy, " + c.value + ", ShadowSlope(float3(" + c.coords + ".xy, " + c.value + "))";
-        char lit[320];
+        std::string z = c.flipped ? "(1 - " + c.value + ")" : c.value;
+        const char* flip = c.flipped ? "true" : "false";
+        std::string at = c.coords + ".xy, " + z + ", ShadowSlope(float3(" + c.coords + ".xy, " + z + "))";
+        char lit[384];
         if (mode == kShadowPcss) {
-            std::snprintf(lit, sizeof(lit), "ShadowPcss(t%u, %s, %s, %.9g, float2(%.9g, %.9g))", c.texture,
-                          c.sampler.c_str(), at.c_str(), kPcssSpread, kPcssMin, kPcssMax);
+            std::snprintf(lit, sizeof(lit), "ShadowPcss(t%u, %s, %s, %.9g, float2(%.9g, %.9g), %s)", c.texture,
+                          c.sampler.c_str(), at.c_str(), kPcssSpread, kPcssMin, kPcssMax, flip);
         } else if (mode == kShadowSoft) {
-            std::snprintf(lit, sizeof(lit), "ShadowSoft(t%u, %s, %s, %.9g, 0)", c.texture, c.sampler.c_str(),
-                          at.c_str(), kSoftRadius);
+            std::snprintf(lit, sizeof(lit), "ShadowSoft(t%u, %s, %s, %.9g, 0, %s)", c.texture, c.sampler.c_str(),
+                          at.c_str(), kSoftRadius, flip);
         } else {
-            std::snprintf(lit, sizeof(lit), "ShadowPcf(t%u, %s, %s.xy, %s)", c.texture, c.sampler.c_str(),
-                          c.coords.c_str(), c.value.c_str());
+            std::snprintf(lit, sizeof(lit), "ShadowPcf(t%u, %s, %s.xy, %s, %s)", c.texture, c.sampler.c_str(),
+                          c.coords.c_str(), z.c_str(), flip);
         }
-        if (!(c.flags & kShadowCascades)) return std::string(lit) + ".xxxx";
+        // the cascades are made for the retail map only
+        if (!(c.flags & kShadowCascades) || c.flipped) return std::string(lit) + ".xxxx";
         uint32_t code = mode == kShadowPcss ? 2 : mode == kShadowSoft ? 1 : 0;
         double r[3] = {kSoftRadius, 0, 0};
         if (code == 2) {

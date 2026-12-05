@@ -692,6 +692,12 @@ float2 ShadowSlope(float3 p) {
 // a tap's receiver on the plane, its bias never taking it below the map's clear value 0 unless it already is
 float Receiver(float z, float2 slope, float2 off) { return max(z + dot(slope, off), min(z, 0)); }
 
+// gathered depths growing toward the sun, cleared to 0; flip for a map whose depth grows away from it
+float4 GatherDepth(Texture2D<float4> map, SamplerState s, float2 uv, bool flip) {
+    float4 d = map.GatherRed(s, uv);
+    return flip ? 1 - d : d;
+}
+
 // a tap of a golden angle disc turned by turn, the same area per tap
 float2 DiscTap(int i, float radius, float turn) {
     float angle = i * 2.39996323 + turn;
@@ -699,7 +705,8 @@ float2 DiscTap(int i, float radius, float turn) {
 }
 
 // the share of a disc of bilinear depth compares lit, at or below the receiver plane, radius in uv
-float ShadowSoft(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float radius, float turn) {
+float ShadowSoft(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float radius, float turn,
+                 bool flip) {
     float2 size;
     map.GetDimensions(size.x, size.y);
     float lit = 0;
@@ -707,7 +714,7 @@ float ShadowSoft(Texture2D<float4> map, SamplerState s, float2 uv, float z, floa
         float2 off = DiscTap(i, radius, turn);
         float2 at = uv + off;
         // gathered texels (0, 1), (1, 1), (1, 0), (0, 0)
-        float4 c = float4(map.GatherRed(s, at) <= Receiver(z, slope, off));
+        float4 c = float4(GatherDepth(map, s, at, flip) <= Receiver(z, slope, off));
         float2 f = frac(at * size - 0.5);
         lit += lerp(lerp(c.w, c.z, f.x), lerp(c.x, c.y, f.x), f.y);
     }
@@ -716,12 +723,13 @@ float ShadowSoft(Texture2D<float4> map, SamplerState s, float2 uv, float z, floa
 
 // PCSS's blocker search over a disc: the mean depth of the texels nearer the sun than the receiver plane, and their
 // count
-float2 Blockers(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float radius, float turn) {
+float2 Blockers(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float radius, float turn,
+                bool flip) {
     float sum = 0;
     float count = 0;
     [unroll] for (int i = 0; i < 16; i++) {
         float2 off = DiscTap(i, radius, turn);
-        float4 d = map.GatherRed(s, uv + off);
+        float4 d = GatherDepth(map, s, uv + off, flip);
         float4 blocker = float4(d > Receiver(z, slope, off));
         sum += dot(d, blocker);
         count += dot(blocker, 1);
@@ -731,19 +739,20 @@ float2 Blockers(Texture2D<float4> map, SamplerState s, float2 uv, float z, float
 
 // PCSS: the blockers' depth past the receiver sets the penumbra. Its discs turn per pixel, so their wide taps blur
 // into grain instead of showing as copies of the shadow
-float ShadowPcss(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float spread, float2 radii) {
+float ShadowPcss(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, float spread, float2 radii,
+                 bool flip) {
     float turn = PixelTurn();
-    float2 b = Blockers(map, s, uv, z, slope, radii.y, turn);
+    float2 b = Blockers(map, s, uv, z, slope, radii.y, turn, flip);
     if (b.y == 0) return 1;
     float radius = clamp((b.x - z) * spread, radii.x, radii.y);
-    return ShadowSoft(map, s, uv, z, slope, radius, turn);
+    return ShadowSoft(map, s, uv, z, slope, radius, turn, flip);
 }
 
 // the share of a bilinear depth compare lit
-float ShadowPcf(Texture2D<float4> map, SamplerState s, float2 uv, float z) {
+float ShadowPcf(Texture2D<float4> map, SamplerState s, float2 uv, float z, bool flip) {
     float2 size;
     map.GetDimensions(size.x, size.y);
-    float4 c = float4(map.GatherRed(s, uv) <= z);
+    float4 c = float4(GatherDepth(map, s, uv, flip) <= z);
     float2 f = frac(uv * size - 0.5);
     return lerp(lerp(c.w, c.z, f.x), lerp(c.x, c.y, f.x), f.y);
 }
@@ -763,9 +772,9 @@ float4 CascadeRow(int i) { return t_cascade_rows[i]; }
 // SHADOW FILTERING in one map: mode 0 the bilinear compare, 1 soft with radius r.x, 2 PCSS with spread r.x and radii
 // r.yz
 float ShadowIn(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2 slope, uint mode, float3 r) {
-    if (mode == 1) return ShadowSoft(map, s, uv, z, slope, r.x, 0);
-    if (mode == 2) return ShadowPcss(map, s, uv, z, slope, r.x, r.yz);
-    return ShadowPcf(map, s, uv, z);
+    if (mode == 1) return ShadowSoft(map, s, uv, z, slope, r.x, 0, false);
+    if (mode == 2) return ShadowPcss(map, s, uv, z, slope, r.x, r.yz, false);
+    return ShadowPcf(map, s, uv, z, false);
 }
 
 // r for a map with k.x uv and k.y depth per the 1x cascade's

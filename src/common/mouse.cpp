@@ -53,11 +53,13 @@ constexpr float kNearestDistance = 0.3f;
 constexpr double kNearestOfItem = 0.5;
 constexpr double kFarthestOfItem = 1.5;
 constexpr double kZoomPerCount = 0.002;  // of the item's distance, at sensitivity 1
+constexpr double kZoomPerNotch = 0.1;
 
 // Map_Input steps its zoom by zoom * axis cubed * kMapZoomRate each frame (822B6160)
 constexpr uint32_t kMapZoomAction = 0xE;
 constexpr double kMapZoomRate = 0.2;
 constexpr double kMapZoomPerCount = 0.002;  // natural log of the zoom, at sensitivity 1
+constexpr double kMapZoomPerNotch = 0.15;
 
 // Radial_Update's stick reads, x then y, y up; it picks a slot past 0.75 (0x827B0244)
 constexpr uint32_t kRadialX = 5;
@@ -114,6 +116,7 @@ std::atomic<int64_t> g_dy{0};
 std::atomic<int64_t> g_turn{0};  // right drag motion for a customize view
 std::atomic<int64_t> g_zoom{0};
 std::atomic<int> g_wheel{0};  // in WHEEL_DELTA units
+std::atomic<int> g_zoom_wheel{0};  // the wheel over a customize view or the map, up zooms in
 sr::GyroLook g_gyro;  // guest thread, taken by Camera_Yaw for Camera_Pitch after it
 bool g_captured = false;  // window thread
 std::atomic<bool> g_turning{false};  // a right drag turns a customize view's player or zooms the map
@@ -218,14 +221,18 @@ void UpdateCapture() {
     was_shown = shown;
 }
 
-// the window gets no WM_MOUSEWHEEL, so notches come from raw input; any use makes the mouse the input in use, its
-// motion is taken only while the cursor is held
+// the window gets no WM_MOUSEWHEEL, so notches come from raw input, zooming a customize view or the map; any use makes
+// the mouse the input in use, its motion is taken only while the cursor is held
 void RawMouse(intptr_t lp) {
     RAWINPUT raw;
     UINT size = sizeof(raw);
     if (GetRawInputData(HRAWINPUT(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == UINT(-1)) return;
     if (raw.header.dwType != RIM_TYPEMOUSE) return;
-    if (raw.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) g_wheel += SHORT(raw.data.mouse.usButtonData);
+    if (raw.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) {
+        SHORT delta = SHORT(raw.data.mouse.usButtonData);
+        if (sr::CustomizeShown() || sr::MapShown()) g_zoom_wheel += delta;
+        else g_wheel += delta;
+    }
     if (raw.data.mouse.lLastX || raw.data.mouse.lLastY || raw.data.mouse.usButtonFlags) sr::keys::NoteKbm();
     if (!g_captured || (raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return;
     if (g_turning) {
@@ -474,14 +481,16 @@ const MouseStick& TakeComboStick() {
     return g_stick;
 }
 
-// the axis that steps the map's zoom as the right drag since the last take does, as far as one frame's full push
-// goes; a drag up zooms in
+// the axis that steps the map's zoom as the right drag and the wheel since the last take do, as far as one frame's
+// full push goes; a drag up zooms in
 double TakeMapZoom() {
     const sr::Settings& s = sr::Get();
     double counts = double(g_zoom.exchange(0)) * s.mouse_sensitivity_y;
-    if (counts == 0) return 0;
     if (s.invert_mouse_y) counts = -counts;
-    double step = std::exp(-counts * kMapZoomPerCount) - 1.0;
+    double notches = double(g_zoom_wheel.exchange(0)) / WHEEL_DELTA;
+    double zoom = notches * kMapZoomPerNotch - counts * kMapZoomPerCount;
+    if (zoom == 0) return 0;
+    double step = std::exp(zoom) - 1.0;
     return std::clamp(std::cbrt(step / kMapZoomRate), -1.0, 1.0);
 }
 
@@ -579,15 +588,17 @@ void UpdateTurn(PPCContext& ctx) {
     kernel::CallGuest(ctx, SYM_Matrix_Turn, {player + kOrientation});
 }
 
-// a right drag up moves nearer, within the game's own limits for the item
+// a right drag up or the wheel up moves nearer, within the game's own limits for the item
 void UpdateZoom(double item) {
     const sr::Settings& s = sr::Get();
     double counts = double(g_zoom.exchange(0)) * s.mouse_sensitivity_y;
-    if (counts == 0) return;
     if (s.invert_mouse_y) counts = -counts;
+    double notches = double(g_zoom_wheel.exchange(0)) / WHEEL_DELTA;
+    double step = item * (counts * kZoomPerCount - notches * kZoomPerNotch);
+    if (step == 0) return;
     float nearest = std::max(kNearestDistance, float(item * kNearestOfItem));
     float farthest = float(item * kFarthestOfItem);
-    float stepped = GF(SYM_CustomizeDistance) + float(counts * item * kZoomPerCount);
+    float stepped = GF(SYM_CustomizeDistance) + float(step);
     float distance = std::clamp(stepped, nearest, farthest);
     uint32_t raw;
     std::memcpy(&raw, &distance, 4);

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "common/achievement_popup.h"
 #include "common/hud_layout.h"
 #include "common/mouse.h"
 #include "common/settings.h"
@@ -91,8 +92,12 @@ PPC_FUNC(GUEST(State_Frame)) {
 // a state may run the one under it first, so a frame can reach this more than once
 PPC_FUNC(GUEST(Screens_Draw)) {
     GUEST_ORIG(Screens_Draw)(ctx, base);
-    if (!sr::Get().fps_counter || g_drawn == g_frame) return;
+    if (g_drawn == g_frame) return;
     g_drawn = g_frame;
+    sr::CentreFit(ctx, true);
+    sr::achievement_popup::Draw(ctx);
+    sr::CentreFit(ctx, false);
+    if (!sr::Get().fps_counter) return;
     // the front end has no player
     auto fit = R32(SYM_Player) ? sr::LeftFit : sr::CentreFit;
     fit(ctx, true);

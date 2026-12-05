@@ -58,7 +58,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 
 ### Input
 - **Mouse and Keyboard** - Full keyboard and mouse support with raw input, adjustable horizontal and vertical sensitivity, inverted look and rebindable controls.
-- **Controller** - Controller with SDL3 support, buttons can be rebound from the Controller page. Defaults match the Xbox 360 layout.
+- **Controller** - Controller with SDL3 support, buttons can be rebound from the Controller page. Defaults match Scheme A.
 - **Aim Assist** - Enables or disables controller aim assist.
 - **Vibration Strength** - Scales the controller's vibration from 10% to 200%.
 - **Custom Controls** - Adds a Custom layout after Scheme C in the game's controller options.

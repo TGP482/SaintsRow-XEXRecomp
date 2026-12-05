@@ -51,6 +51,7 @@
 #include "d3d/motion.h"
 #include "d3d/pass_hlsl.h"
 #include "d3d/renderer_common.h"
+#include "d3d/shader_archive.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
 #include "imgui.h"
@@ -1665,6 +1666,10 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     shadow_side_ = sr::Get().shadow_resolution;
     Unbind();
     LOGR("Vulkan: %ux%u title, %ux%u window, render scale %.3f", width, height, swap_w_, swap_h_, scale_);
+    if (Async()) {
+        const wchar_t* vs = SpirvProfile(ShaderStage::Vertex);
+        BuildArchiveShaders(ShaderTarget::Spirv, false, vs, SpirvProfile(ShaderStage::Pixel));
+    }
     started_ = true;
     {
         std::unique_lock lock(g_vulkan_lock);

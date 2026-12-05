@@ -44,6 +44,7 @@
 #include "d3d/motion.h"
 #include "d3d/pass_hlsl.h"
 #include "d3d/renderer_common.h"
+#include "d3d/shader_archive.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
 #include "imgui.h"
@@ -874,6 +875,10 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
     // anti latency rides on frame generation, which this renderer lacks
     latency::Enable(false);
     LOGR("D3D11: %ux%u title, %ux%u window, render scale %.3f", width, height, swap_w_, swap_h_, scale_);
+    if (Async()) {
+        const wchar_t* vs = DxbcProfile(ShaderStage::Vertex);
+        BuildArchiveShaders(ShaderTarget::Dxbc, false, vs, DxbcProfile(ShaderStage::Pixel));
+    }
     started_ = true;
     return true;
 }

@@ -1230,6 +1230,7 @@ struct POut {
     if (info_.writes_depth) s += "    float depth : SV_Depth;\n";
     if (!info_.exports && !info_.writes_depth) s += "    float4 c0 : SV_Target0;\n";
     if (opt_.motion) s += F("    float4 motion : SV_Target%u;\n", kMotionTarget);
+    if (opt_.alpha_test) s += "    uint coverage : SV_Coverage;\n";
     s += R"(};
 
 POut main(PIn i) {
@@ -1258,15 +1259,22 @@ POut main(PIn i) {
         case 5: shown = a != g_alpha_ref; break;
         case 6: shown = a >= g_alpha_ref; break;
     }
+    uint coverage = 0xFFFFFFFF;
     if (g_alpha_func & 0x100) {
-        uint2 quad = uint2(floor(i.pos.xy * g_vpos_scale)) & 1;
+        uint samples = g_alpha_func >> 9 & 15;
+        // with MSAA over host pixels, fine enough for the samples to smooth it
+        float2 cell = samples > 1 ? i.pos.xy : i.pos.xy * g_vpos_scale;
+        uint2 quad = uint2(floor(cell)) & 1;
         uint offset = g_alpha_func >> (16 + quad.x * 2 + quad.y * 4) & 3;
-        shown = shown && a >= (offset + 0.5) / 4;
+        uint covered = uint(clamp(floor(a * samples + 1 - (offset + 0.5) / 4), 0, float(samples)));
+        shown = shown && covered > 0;
+        coverage = (1u << covered) - 1;
     }
     if (!shown) discard;
 )";
     }
     s += "    POut o;\n";
+    if (opt_.alpha_test) s += "    o.coverage = coverage;\n";
     for (uint32_t i = 0; i < kColorTargets; i++) {
         if (info_.exports >> i & 1) s += F("    o.c%u = oC[%u];\n", i, i);
     }

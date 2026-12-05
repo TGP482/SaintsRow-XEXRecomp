@@ -33,13 +33,14 @@ float SdrWhiteNits(HMONITOR mon);
 // mode 1 to 3: identity + shift * (identity - simulate)
 std::array<float, 9> ColourBlindMatrix(uint32_t mode);
 
-// alpha to mask on one host sample: the console dithers it over 2x2 title pixels by the offsets in RB_COLORCONTROL
-// bits 24 to 31, the host would keep only alpha over a half. Bits for DrawConstants::alpha_func, 0 when not dithered
+// alpha to mask: the console dithers it over 2x2 title pixels by the offsets in RB_COLORCONTROL bits 24 to 31, which
+// host alpha to coverage leaves out, so the shader writes the coverage over the host samples (bits 9 to 12) itself.
+// Bits for DrawConstants::alpha_func, 0 when off
 constexpr uint32_t kAlphaDither = 0x100;
 inline uint32_t AlphaDither(const State& s, uint32_t host_samples) {
     uint32_t cc = s.Reg(kRbColorControl);
-    if (!(cc & 0x10) || host_samples > 1) return 0;
-    return kAlphaDither | (cc >> 24) << 16;
+    if (!(cc & 0x10)) return 0;
+    return kAlphaDither | host_samples << 9 | (cc >> 24) << 16;
 }
 
 constexpr int kAoConstants = 56;  // kViewHlsl's b1

@@ -1246,7 +1246,7 @@ private:
     bool aniso_ = false;
     bool wireframe_ = false;
     bool mirror_once_ = false;
-    bool precise_ = false;  // occlusion queries count samples, not just whether any passed
+    bool precise_ = false;  // occlusion queries return exact sample counts
     bool robust_ = false;   // reads past a buffer's end read zero, as Direct3D's do
     bool fsr_ready_ = false;  // storage images read and written without a format, as FSR's shaders have them
     VkDeviceSize ubo_align_ = 256;
@@ -4380,7 +4380,7 @@ bool VulkanBackend::ResizeSwap() {
     uint32_t w = uint32_t(std::max<LONG>(rc.right - rc.left, 0));
     uint32_t h = uint32_t(std::max<LONG>(rc.bottom - rc.top, 0));
     if (!w || !h) return false;
-    // Windows HDR on: HDR10 either way, SDR is encoded as Windows shows it rather than left to the driver
+    // Windows HDR on: always HDR10, with SDR encoded by our own pass the way Windows shows it
     bool hdr = hdr_display_;
     bool changed = w != swap_w_ || h != swap_h_ || app::Get().vsync != vsync_ || swap_stale_ || !swapchain_;
     if (!changed && hdr == hdr_want_) return true;

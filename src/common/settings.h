@@ -11,7 +11,7 @@ struct Settings {
     bool tutorials = true;  // the help boxes that explain the game as it goes
     uint32_t minimap_size = 0;  // 0 large as the game, 1 medium, 2 small
     bool fps_counter = false;  // the frame rate at the top left
-    bool hdr_output = false;  // HDR10 on a display with Windows HDR on
+    bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool smaa = false;
     bool taa = false;  // temporal anti aliasing in place of MSAA, sharpened by AMD CAS

@@ -118,7 +118,7 @@ struct Name {
     const char* name;
 };
 
-// F3 dumps threads and F10 opens the panel, so they are no binds
+// F3 (debug builds) and F10 (the panel) are no binds
 constexpr Name kNames[] = {
     {VK_LBUTTON, "LMB"}, {VK_RBUTTON, "RMB"}, {VK_MBUTTON, "MMB"}, {VK_XBUTTON1, "Mouse4"}, {VK_XBUTTON2, "Mouse5"},
     {VK_SPACE, "Space"}, {VK_RETURN, "Enter"}, {VK_ESCAPE, "Escape"}, {VK_BACK, "Backspace"}, {VK_TAB, "Tab"},

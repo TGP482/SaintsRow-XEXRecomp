@@ -34,6 +34,7 @@
 #include "common/panel_colors.h"
 #include "common/settings.h"
 #include "common/translations.h"
+#include "core/diag.h"
 #include "core/input.h"
 #include "d3d/fsr.h"
 #include "d3d/occlusion.h"
@@ -283,7 +284,7 @@ const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLL
 constexpr int kSettingsPage = 0;
 constexpr int kKeyboardPage = 1;
 constexpr int kControllerPage = 2;
-constexpr int kDebugPage = 3;  // F10 only
+constexpr int kDebugPage = 3;  // F10 only, debug builds only
 
 std::vector<MissionEntry> g_missions;  // the debug page's, read again each frame it is drawn
 std::vector<CutsceneEntry> g_cutscenes;  // read with g_missions
@@ -1199,7 +1200,7 @@ void DrawRows(int page) {
 
 // one tab a page, as wide as they share the line; LB / RB step them as the game's menus do
 void DrawTabs() {
-    int count = int(std::size(kPages));
+    int count = int(std::size(kPages)) - (diag::kDebug ? 0 : 1);
     int step = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) - ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false);
     bool set = step != 0 && CaptureSettled();
     if (set) g_page = StepIndex(g_page, step, count);

@@ -8,6 +8,7 @@
 
 #include "common/keys.h"
 #include "common/pad_binds.h"
+#include "core/diag.h"
 #include "d3d/fsr.h"
 
 namespace sr {
@@ -69,13 +70,16 @@ void LoadSettings(const void* table) {
     s.gyro.button = std::min(t["gyro_button"].value_or(s.gyro.button), last_button);
     s.gyro.button_mode = std::min(t["gyro_button_mode"].value_or(s.gyro.button_mode), uint32_t(gyro::kToggle));
     s.gyro.recenter_button = std::min(t["gyro_recenter_button"].value_or(s.gyro.recenter_button), last_button);
-    s.invincible = t["invincibility"].value_or(s.invincible);
-    s.infinite_ammo = t["infinite_ammo"].value_or(s.infinite_ammo);
-    s.max_notoriety = t["max_police_notoriety"].value_or(s.max_notoriety);
-    s.max_respect = t["max_respect"].value_or(s.max_respect);
-    s.infinite_sprint = t["infinite_sprint"].value_or(s.infinite_sprint);
-    s.loadout = t["loadout"].value_or(s.loadout);
-    s.noclip = t["noclip"].value_or(s.noclip);
+    // the debug page's cheats stay off in a release build, whatever a debug build saved
+    if (diag::kDebug) {
+        s.invincible = t["invincibility"].value_or(s.invincible);
+        s.infinite_ammo = t["infinite_ammo"].value_or(s.infinite_ammo);
+        s.max_notoriety = t["max_police_notoriety"].value_or(s.max_notoriety);
+        s.max_respect = t["max_respect"].value_or(s.max_respect);
+        s.infinite_sprint = t["infinite_sprint"].value_or(s.infinite_sprint);
+        s.loadout = t["loadout"].value_or(s.loadout);
+        s.noclip = t["noclip"].value_or(s.noclip);
+    }
     keys::Load(table);
     pad::Load(table);
 }

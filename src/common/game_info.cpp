@@ -1,11 +1,20 @@
 #include <algorithm>
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include "app/app.h"
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/mouse.h"
 #include "common/pad_binds.h"
 #include "common/settings.h"
+#include "core/diag.h"
 #include "core/input.h"
 
 const app::GameInfo app::kGame = {
@@ -26,6 +35,11 @@ const app::GameInfo app::kGame = {
     .window = sr::MouseWindow,
     .message = [](void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
         sr::NoteMenuMouse(msg);
+        // F3's frame capture and thread dump are for debug builds
+        if (!diag::kDebug && msg == WM_KEYDOWN && wp == VK_F3) {
+            *result = 0;
+            return true;
+        }
         return sr::MenuMessage(hwnd, msg, wp, lp, result) || sr::MouseMessage(hwnd, msg, wp, lp, result);
     },
     .ui = sr::DrawUi,

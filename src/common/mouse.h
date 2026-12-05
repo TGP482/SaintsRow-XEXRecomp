@@ -2,6 +2,8 @@
 #pragma once
 #include <cstdint>
 
+struct PPCContext;
+
 namespace input {
 struct Pad;
 }
@@ -38,6 +40,8 @@ void* MenuCursor();
 void NoteMenuMouse(uint32_t msg);
 // the keyboard port's pad: the presses the mouse makes in the game's menus
 void MenuMousePad(input::Pad& pad);
+// game thread, before a state's frame runs its menu: the selection jumps to the row under a moving cursor
+void MenuMouseJump(PPCContext& ctx);
 
 // GameInfo hooks
 void MouseWindow(void* hwnd);

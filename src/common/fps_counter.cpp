@@ -82,6 +82,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(State_Frame));
 PPC_EXTERN_FUNC(GUEST_ORIG(Screens_Draw));
 
 PPC_FUNC(GUEST(State_Frame)) {
+    sr::MenuMouseJump(ctx);
     GUEST_ORIG(State_Frame)(ctx, base);
     g_fps = Fps();
     g_frame++;

@@ -1,7 +1,8 @@
-// The mouse in the game's menus: the row a moving cursor is over, its whole highlight bar, becomes the selection by
-// presses of up or down on the keyboard's pad, as the options pages keep their own index beside the list's; a left
-// click presses A. A click on a tab beside the current one pulls the trigger toward it, a click on the selected
-// row's value arrow presses left or right, again and again while the click is held there.
+// The mouse in the game's menus: the row a moving cursor is over, its whole highlight bar, becomes the selection: it
+// jumps beside the row, then a press of up or down on the keyboard's pad finishes the move through the page's own
+// input, as the pages keep their own index beside the list's; a left click presses A. A click on a tab beside the current one pulls the
+// trigger toward it, a click on the selected row's value arrow presses left or right, again and again while the click
+// is held there.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -43,13 +44,16 @@ constexpr uint32_t kItemHeight = 0x1C;
 constexpr uint32_t kScreenHeight = 4;
 
 constexpr uint64_t kFreshMs = 100;  // older, the menu is no longer drawn or the cursor no longer moving
+constexpr uint64_t kOptionsFreshMs = 200;  // past the OPTIONS page's 150 ms step wait
 constexpr uint64_t kClickMs = 1000;  // how long a click waits for the selection to reach its item
 constexpr uint64_t kHoldMs = 100;  // shorter than the menus' repeat delay
+constexpr uint64_t kStepHoldMs = 500;  // up or down held until the selection moves, past a page's 150 ms wait
 constexpr uint64_t kReleaseMs = 50;
 constexpr uint64_t kRepeatDelayMs = 300;  // a click held on a value arrow steps again after this, then each kRepeatMs
 constexpr uint64_t kRepeatMs = 100;
 
 std::atomic<uint64_t> g_moved_ms{0};
+std::atomic<uint64_t> g_options_ms{0};  // the OPTIONS page last read its input
 std::atomic<uint64_t> g_click_ms{0};
 // rows by their index plus one, 0 for none
 std::atomic<uint32_t> g_hover{0};  // the row under the cursor
@@ -259,6 +263,28 @@ uint16_t MouseButton() {
     return index < selected ? input::kDpadUp : input::kDpadDown;
 }
 
+// the selection jumps silently to the enabled row beside the target on its own side, as Menu_Up and Menu_Down
+// leave it (8228CBA0), so the one press left moves it through the page's own input
+void JumpBesideTarget(PPCContext& ctx) {
+    uint32_t list = R32(SYM_MenuList);
+    uint32_t target = g_target.load();
+    if (!SYM_Menu_Highlight || !list || !target) return;
+    int index = int(target) - 1;
+    int selected = R16(list + kListSelected);
+    int count = R16(list + kListCount);
+    if (index >= count || selected >= count || !R8(list + kListEnabled + index)) return;
+    // the OPTIONS page takes no step for 150 ms after one; the mouse's press need not wait
+    if (SYM_OptionsStepTimer && NowMs() - g_options_ms.load() < kOptionsFreshMs) {
+        CallGuest(ctx, SYM_Timer_Start, {SYM_OptionsStepTimer, 0});
+    }
+    int step = index < selected ? 1 : -1;
+    int beside = index + step;
+    while (beside != selected && !R8(list + kListEnabled + beside)) beside += step;
+    if (index == selected || beside == selected) return;
+    CallGuest(ctx, SYM_Menu_SetSelection, {uint32_t(beside)});
+    CallGuest(ctx, SYM_Menu_Highlight, {uint32_t(selected), uint32_t(beside)});
+}
+
 }  // namespace
 
 // the mouse in use counts as keyboard and mouse, so the prompts show keys; Windows also sends moves that move nothing
@@ -272,6 +298,13 @@ void sr::NoteMenuMouse(uint32_t msg) {
     if (msg == WM_LBUTTONDOWN) g_click_ms = NowMs();
 }
 
+void sr::MenuMouseJump(PPCContext& ctx) {
+    if (!g_target.load()) return;
+    PPCContext frame = ctx;
+    JumpBesideTarget(ctx);
+    ctx = frame;
+}
+
 // the pad is polled far more often than the menus read it: a press holds until the selection moves or kHoldMs pass,
 // then a release of kReleaseMs, so the menu sees each one
 void sr::MenuMousePad(input::Pad& pad) {
@@ -282,7 +315,7 @@ void sr::MenuMousePad(input::Pad& pad) {
         bool moved = list && R16(list + kListSelected) != g_stepped_from;
         // only up and down end early, once the selection moved; A and the arrows' left and right hold the whole time
         bool step = g_pressed == input::kDpadUp || g_pressed == input::kDpadDown;
-        bool holding = (!step || !moved) && now - g_press_ms < kHoldMs;
+        bool holding = (!step || !moved) && now - g_press_ms < (step ? kStepHoldMs : kHoldMs);
         if (holding) {
             pad.buttons |= g_pressed;
             return;
@@ -306,10 +339,18 @@ void MenuRow(PPCContext& ctx, uint8_t*) {
     ctx.f[13] = scales[1];
 }
 
+PPC_EXTERN_FUNC(GUEST_ORIG(Menu_InputReady));
 PPC_EXTERN_FUNC(GUEST_ORIG(Menu_DrawList));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawCentred));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw_Image));
+
+// the OPTIONS page reads its input each frame once its 150 ms step wait has passed
+PPC_FUNC(GUEST(Menu_InputReady)) {
+    bool options = uint32_t(ctx.lr) == SYM_OptionsReady_return;
+    GUEST_ORIG(Menu_InputReady)(ctx, base);
+    if (options) g_options_ms = NowMs();
+}
 
 PPC_FUNC(GUEST(Menu_DrawList)) {
     g_draw_list = uint32_t(ctx.r[3]);

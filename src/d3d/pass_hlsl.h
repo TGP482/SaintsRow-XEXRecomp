@@ -823,10 +823,10 @@ cbuffer M : register(b1) {
     float4 zuv;
 };
 Texture2D<float> depth : register(t0);
-Texture2D<float2> drawn : register(t1);
+Texture2D<float4> drawn : register(t1);
 // a multisampled scene's, read at sample 0
 Texture2DMS<float> depth_ms : register(t2);
-Texture2DMS<float2> drawn_ms : register(t3);
+Texture2DMS<float4> drawn_ms : register(t3);
 float4 vs(uint id : SV_VertexID) : SV_Position {
     float2 t = float2((id << 1) & 2, id & 2);
     return float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
@@ -838,13 +838,17 @@ float2 complete(float4 pos, float2 m, float z) {
     float2 mv = (last.xy / last.w - n) * zuv.zw;
     return last.w > 0 ? clamp(mv, -2, 2) : 2;
 }
-float2 motion(float4 pos : SV_Position) : SV_Target {
+// z: a dither mark anywhere in the pixel's 2x2 quad
+float4 motion(float4 pos : SV_Position) : SV_Target {
     int3 p = int3(pos.xy, 0);
-    return complete(pos, drawn.Load(p), depth.Load(p));
+    int2 q = int2(pos.xy) & ~1;
+    float mark = 0;
+    for (int i = 0; i < 4; i++) mark = max(mark, drawn.Load(int3(q + int2(i & 1, i >> 1), 0)).z);
+    return float4(complete(pos, drawn.Load(p).xy, depth.Load(p)), mark, 0);
 }
-float2 motion_ms(float4 pos : SV_Position) : SV_Target {
+float4 motion_ms(float4 pos : SV_Position) : SV_Target {
     int2 p = int2(pos.xy);
-    return complete(pos, drawn_ms.Load(p, 0), depth_ms.Load(p, 0));
+    return float4(complete(pos, drawn_ms.Load(p, 0).xy, depth_ms.Load(p, 0)), 0, 0);
 }
 float depth_resolve(float4 pos : SV_Position) : SV_Target {
     return depth_ms.Load(int2(pos.xy), 0);
@@ -867,7 +871,7 @@ inline constexpr char kTaaHlsl[] = R"(
 cbuffer P : register(b1) { float4 p0; float4 p1; };
 Texture2D scene : register(t0);
 Texture2D history : register(t1);
-Texture2D<float2> motion : register(t2);
+Texture2D<float4> motion : register(t2);
 SamplerState ls : register(s0);
 float4 vs(uint id : SV_VertexID) : SV_Position {
     float2 t = float2((id << 1) & 2, id & 2);
@@ -896,6 +900,15 @@ float3 history_at(float2 uv, float2 size) {
     }
     return max(r, 0);
 }
+// a pixel of the scene; one the dither marked is its 2x2 quad's average, as MSAA averages samples
+float3 scene_at(int2 p, int2 size) {
+    p = clamp(p, 0, size - 1);
+    if (motion.Load(int3(p, 0)).z < 0.5) return scene.Load(int3(p, 0)).rgb;
+    int2 q = p & ~1;
+    float3 c = 0;
+    for (int i = 0; i < 4; i++) c += scene.Load(int3(min(q + int2(i & 1, i >> 1), size - 1), 0)).rgb;
+    return c / 4;
+}
 // p0.xy the jitter in uv, p0.z 1 when the history holds nothing
 float4 taa(float4 pos : SV_Position) : SV_Target {
     int2 px = int2(pos.xy);
@@ -904,17 +917,17 @@ float4 taa(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy / size;
     // alpha is the scene's own, unjittered
     float alpha = scene.SampleLevel(ls, uv + p0.xy, 0).a;
-    float3 c = ycocg(scene.Load(int3(px, 0)).rgb);
+    float3 c = ycocg(scene_at(px, int2(size)));
     float3 sum = 0;
     float3 sq = 0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            float3 n = ycocg(scene.Load(int3(clamp(px + int2(x, y), 0, int2(size) - 1), 0)).rgb);
+            float3 n = ycocg(scene_at(px + int2(x, y), int2(size)));
             sum += n;
             sq += n * n;
         }
     }
-    float2 mv = motion.Load(int3(px, 0));
+    float2 mv = motion.Load(int3(px, 0)).xy;
     float2 last = uv + mv;
     if (p0.z > 0 || any(abs(mv) >= 2) || any(last != saturate(last))) return float4(rgb(c), alpha);
     float3 mean = sum / 9;
@@ -927,6 +940,13 @@ float4 taa(float4 pos : SV_Position) : SV_Target {
     float wc = 0.1 / (1 + c.x);
     float wh = 0.9 / (1 + h.x);
     return float4(rgb((c * wc + h * wh) / (wc + wh)), alpha);
+}
+// the scene for FSR, its dither averaged back as TAA reads it
+float4 dither(float4 pos : SV_Position) : SV_Target {
+    int2 px = int2(pos.xy);
+    float2 size;
+    scene.GetDimensions(size.x, size.y);
+    return float4(scene_at(px, int2(size)), scene.Load(int3(px, 0)).a);
 }
 )";
 

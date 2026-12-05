@@ -1260,15 +1260,21 @@ POut main(PIn i) {
         case 6: shown = a >= g_alpha_ref; break;
     }
     uint coverage = 0xFFFFFFFF;
+    bool dithered = false;
     if (g_alpha_func & 0x100) {
         uint samples = g_alpha_func >> 9 & 15;
-        // with MSAA over host pixels, fine enough for the samples to smooth it
-        float2 cell = samples > 1 ? i.pos.xy : i.pos.xy * g_vpos_scale;
+        bool marked = (g_alpha_func & 0x2000) != 0;
+        // with MSAA or TAA over host pixels, which their samples or 2x2 quads average back
+        float2 cell = samples > 1 || marked ? i.pos.xy : i.pos.xy * g_vpos_scale;
         uint2 quad = uint2(floor(cell)) & 1;
         uint offset = g_alpha_func >> (16 + quad.x * 2 + quad.y * 4) & 3;
         uint covered = uint(clamp(floor(a * samples + 1 - (offset + 0.5) / 4), 0, float(samples)));
         shown = shown && covered > 0;
         coverage = (1u << covered) - 1;
+        // part of the quad stays uncovered while alpha misses its highest threshold
+        uint top = 0;
+        for (uint j = 0; j < 4; j++) top = max(top, g_alpha_func >> (16 + j * 2) & 3);
+        dithered = marked && a < (top + 0.5) / 4;
     }
     if (!shown) discard;
 )";
@@ -1285,7 +1291,8 @@ POut main(PIn i) {
         s += "    float2 mv = (i.prev.xy / i.prev.w - i.cur.xy / i.cur.w) * float2(0.5, -0.5);\n";
         // behind the camera last frame or past two screens: off screen, finite for FSR and half floats
         // w: a blended draw's motion covers where its alpha is over half
-        s += "    o.motion = float4(i.prev.w > 0 ? clamp(mv, -2, 2) : 2, 0, oC[0].w >= 0.5);\n";
+        s += F("    o.motion = float4(i.prev.w > 0 ? clamp(mv, -2, 2) : 2, %s, oC[0].w >= 0.5);\n",
+               opt_.alpha_test ? "dithered" : "0");
         // no previous position: kNoMotion, the scene end reprojects the depth there
         s += "    if (i.prev.w == 0) o.motion.xy = 32768;\n";
     }

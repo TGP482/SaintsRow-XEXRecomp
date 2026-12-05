@@ -74,7 +74,7 @@ constexpr DXGI_FORMAT kHdr10Format = DXGI_FORMAT_R10G10B10A2_UNORM;
 constexpr DXGI_FORMAT kOutFrameFormat = DXGI_FORMAT_R16G16B16A16_UNORM;  // the frame before PQ
 constexpr DXGI_FORMAT kSmaaEdgeFormat = DXGI_FORMAT_R8G8_UNORM;
 constexpr DXGI_FORMAT kSmaaWeightFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
-constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
+constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // z marks dither for TAA
 constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT kAoFormat = DXGI_FORMAT_R16G16_FLOAT;  // occlusion, view distance
 constexpr DXGI_FORMAT kCloudFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // in scatter, transmittance in a
@@ -778,6 +778,7 @@ private:
         bool reset = true;  // nothing carries over from the last frame
     } taa_;
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
+    bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
 
     // each stage's last variant, found again without a hash, vertex then pixel
@@ -1836,6 +1837,7 @@ void D3D11Backend::TitleDrawConstants(const State& s, const Bound& b, DrawConsta
     if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
         c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
+        if (jittered_) c.alpha_func = MarkAlphaDither(c.alpha_func);
     } else if (b.ds && b.w == motion_.width && Bits(s.Reg(kRbDepthControl), 1, 1)) {
         // the glow's redraw of the buildings ties with their depth, so it lands where they did
         c.ndc_offset[0] += after_jitter_[0];
@@ -3072,6 +3074,7 @@ void D3D11Backend::BeginMotion(const State& s, const MotionCamera& camera) {
     motion_.width = rt->width;
     motion_.draws = 0;
     motion_.matched = 0;
+    jittered_ = true;
     uint32_t i = taa_.jitters++ % kJitterPhases + 1;
     jitter_[0] = Halton(i, 2) - 0.5f;
     jitter_[1] = Halton(i, 3) - 0.5f;
@@ -3109,6 +3112,7 @@ void D3D11Backend::EndScene(const State& s) {
     if (Taa() && motion_.completed && rt && rt->key == motion_.rt_key) ResolveTemporal(*rt);
     jitter_[0] = 0;
     jitter_[1] = 0;
+    jittered_ = false;
 }
 
 bool D3D11Backend::EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples) {

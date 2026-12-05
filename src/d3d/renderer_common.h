@@ -43,6 +43,12 @@ inline uint32_t AlphaDither(const State& s, uint32_t host_samples) {
     return kAlphaDither | host_samples << 9 | (cc >> 24) << 16;
 }
 
+// under TAA's jitter the dither goes over host pixels and marks the motion target, so TAA averages each 2x2 quad back
+constexpr uint32_t kAlphaDitherMarked = 0x2000;
+inline uint32_t MarkAlphaDither(uint32_t alpha_func) {
+    return alpha_func & kAlphaDither ? alpha_func | kAlphaDitherMarked : alpha_func;
+}
+
 constexpr int kAoConstants = 56;  // kViewHlsl's b1
 constexpr int kCloudConstantsAt = 28;  // where its CloudView starts
 static_assert(kCloudConstantsAt + sizeof(CloudView) / sizeof(float) == kAoConstants, "kViewHlsl's CloudView");

@@ -87,7 +87,7 @@ constexpr VkFormat kHdr10Format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
 constexpr VkFormat kOutFrameFormat = VK_FORMAT_R16G16B16A16_UNORM;  // the frame before PQ
 constexpr VkFormat kSmaaEdgeFormat = VK_FORMAT_R8G8_UNORM;
 constexpr VkFormat kSmaaWeightFormat = VK_FORMAT_R8G8B8A8_UNORM;
-constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16_SFLOAT;
+constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // z marks dither for TAA
 constexpr VkFormat kTaaFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kUpscaledFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // FSR's output
 constexpr uint64_t kSceneTarget = 1ull << 62;  // targets_ key bit of a target at the scene's scale, before FSR
@@ -1186,6 +1186,7 @@ private:
     void BindMotion(const State& s, const DrawArgs& a, const ShaderInfo& vs);
     void CompleteMotion(Target& depth, const DrawConstants& d);
     void ResolveTemporal(Target& scene);
+    void ResolveDither(Target& scene, fsr::Frame& f);
     void DrawStretched(PassSrc src, Target& out);
     bool DrawSharpened(PassSrc src, PassSrc alpha, const float shift[2], Target& out);
 
@@ -1374,6 +1375,7 @@ private:
         bool reset = true;  // nothing carries over from the last frame
     } taa_;
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
+    bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
     MotionCamera motion_camera_;  // the open motion's
     // FSR: the scene's own targets between kClearSceneBegin and kClearSceneEnd, and its upscaled colour
@@ -3598,6 +3600,7 @@ void VulkanBackend::TitleDrawConstants(const State& s, const Bound& b, DrawConst
     if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
         c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
+        if (jittered_) c.alpha_func = MarkAlphaDither(c.alpha_func);
     } else if (b.ds && b.w == motion_.width && Bits(s.Reg(kRbDepthControl), 1, 1)) {
         // the glow's redraw of the buildings ties with their depth, so it lands where they did
         c.ndc_offset[0] += after_jitter_[0];
@@ -5535,6 +5538,7 @@ void VulkanBackend::BeginMotion(const State& s, const MotionCamera& camera) {
     // the phases per output pixel a scene pixel covers; frame generation alone draws the scene as the title does
     jitter_[0] = 0;
     jitter_[1] = 0;
+    jittered_ = jitter;
     if (jitter) {
         float ratio = scale_ / rt->scale;
         uint32_t phases = uint32_t(std::ceil(kJitterPhases * ratio * ratio));
@@ -5584,6 +5588,7 @@ void VulkanBackend::EndScene(const State& s) {
     upscale_.scene = false;
     jitter_[0] = 0;
     jitter_[1] = 0;
+    jittered_ = false;
 }
 
 bool VulkanBackend::EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples) {
@@ -5721,6 +5726,15 @@ void VulkanBackend::ResolveTemporal(Target& scene) {
     if (!DrawSharpened(history, history, none, scene)) DrawStretched(history, scene);
 }
 
+// FSR's colour from the TAA history's first target, the scene with alpha to mask's dither averaged back
+void VulkanBackend::ResolveDither(Target& scene, fsr::Frame& f) {
+    if (!EnsurePassTarget(taa_.history[0], kTaaFormat, scene.w, scene.h)) return;
+    const float p[8] = {};
+    if (!FullPass(kTaaHlsl, "vs", "dither", Out(taa_.history[0]), {Src(scene), {}, Src(motion_.done)}, p)) return;
+    Transition(taa_.history[0].img, kShaderRead);
+    f.color = {nullptr, uint32_t(kTaaFormat), scene.w, scene.h, taa_.history[0].img.image};
+}
+
 // src over the whole of out
 void VulkanBackend::DrawStretched(PassSrc src, Target& out) {
     PassConstants c;
@@ -5778,6 +5792,7 @@ void VulkanBackend::Upscale(Target& scene, Target* depth) {
     bool ok = false;
     if (inputs && EnsureUpscaled(out->w, out->h)) {
         f.output = {nullptr, uint32_t(kUpscaledFormat), out->w, out->h, upscale_.out.image};
+        ResolveDither(scene, f);
         for (Image* i : {&scene.img, &depth->img, &motion_.done.img}) Transition(*i, kShaderRead);
         Transition(upscale_.out, kStorage);
         EndRendering();

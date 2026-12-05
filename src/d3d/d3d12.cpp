@@ -140,7 +140,7 @@ constexpr DXGI_FORMAT kCloudFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT kSkyMaskFormat = DXGI_FORMAT_R8_UNORM;
 constexpr uint32_t kShadowMaskRtv = kCloudRtv + 2;  // the stencil volumes' mask and its casters' distance
 constexpr uint32_t kMotionRtv = kShadowMaskRtv + 1;  // motion vectors as the draws wrote them, then completed
-constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
+constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // z marks dither for TAA
 constexpr uint32_t kTaaRtv = kMotionRtv + 2;  // TAA's two histories, this frame's and the last
 constexpr uint32_t kHudlessRtv = kTaaRtv + 2;  // frame generation's two back buffers without the HUD
 constexpr uint32_t kMotionDepthRtv = kHudlessRtv + 2;  // frame generation's depth: a multisampled scene's sample 0
@@ -976,6 +976,7 @@ private:
     static bool Taa() { return sr::Get().taa; }
     bool EnsureHistory(uint32_t w, uint32_t h);
     void ResolveTemporal(Target& scene);
+    void ResolveDither(Target& scene, fsr::Frame& f);
     bool DrawSharpened(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, ID3D12Resource* alpha, DXGI_FORMAT alpha_fmt,
                        const float shift[2], Target& out);
     void RenderUi();
@@ -1150,6 +1151,7 @@ private:
         bool reset = true;  // nothing carries over from the last frame, for TAA and FSR
     } taa_;
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
+    bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
     // FSR: the scene's own targets between kClearSceneBegin and kClearSceneEnd, and its upscaled colour
     struct Upscaled {
@@ -3110,6 +3112,7 @@ void D3D12Backend::FillDrawConstants(const State& s, const Bound& b, DrawConstan
     if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
         c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
+        if (jittered_) c.alpha_func = MarkAlphaDither(c.alpha_func);
     } else if (b.ds && b.w == motion_.width && Bits(s.Reg(kRbDepthControl), 1, 1)) {
         // the glow's redraw of the buildings ties with their depth, so it lands where they did
         c.ndc_offset[0] += after_jitter_[0];
@@ -4473,7 +4476,8 @@ void D3D12Backend::BeginMotion(const State& s, const MotionCamera& camera) {
     motion_.matched = 0;
     jitter_[0] = 0;
     jitter_[1] = 0;
-    if (Taa() || upscale_.scene) {
+    jittered_ = Taa() || upscale_.scene;
+    if (jittered_) {
         float ratio = scale_ / rt->scale;
         uint32_t phases = uint32_t(std::ceil(kJitterPhases * ratio * ratio));
         uint32_t i = taa_.jitters++ % phases + 1;
@@ -4525,6 +4529,7 @@ void D3D12Backend::EndScene(const State& s) {
     upscale_.scene = false;
     jitter_[0] = 0;
     jitter_[1] = 0;
+    jittered_ = false;
 }
 
 // FSR
@@ -4564,6 +4569,7 @@ void D3D12Backend::Upscale(Target& scene, Target* depth) {
     if (inputs && EnsureUpscaled(out->w, out->h)) {
         f.output = {upscale_.out.Get(), 0, upscale_.w, upscale_.h};
         Transition(upscale_.out.Get(), upscale_.out_state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ResolveDither(scene, f);
         ok = fsr::Upscale(L().cl.Get(), f);
         Begin();  // FSR's passes left their heaps and root signature bound
         if (ok) PrepareGeneration(f);
@@ -5023,6 +5029,18 @@ void D3D12Backend::ResolveTemporal(Target& scene) {
     const float none[2] = {};
     bool sharpened = DrawSharpened(history, taa_.state[now], history, kTaaFormat, none, scene);
     if (!sharpened) DrawStretched(history, taa_.state[now], kTaaFormat, scene);
+}
+
+// FSR's colour from the TAA history's first target, the scene with alpha to mask's dither averaged back
+void D3D12Backend::ResolveDither(Target& scene, fsr::Frame& f) {
+    if (!EnsureHistory(scene.w, scene.h)) return;
+    Transition(taa_.history[0].Get(), taa_.state[0], D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource* const src[3] = {scene.res.Get(), nullptr, motion_.done.Get()};
+    const DXGI_FORMAT fmt[3] = {ReadFormat(scene), kTaaFormat, kMotionFormat};
+    const float p[8] = {};
+    if (!DrawPass(kTaaHlsl, "vs", "dither", kTaaFormat, Rtv(kTaaRtv), scene.w, scene.h, src, fmt, p, -1)) return;
+    Transition(taa_.history[0].Get(), taa_.state[0], D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    f.color = {taa_.history[0].Get(), uint32_t(kTaaFormat), scene.w, scene.h};
 }
 
 // TAA's or FSR's frame into out through AMD CAS, alpha from alpha shift uv over, readable by shaders; false when its

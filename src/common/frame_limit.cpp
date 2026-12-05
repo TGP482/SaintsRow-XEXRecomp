@@ -2,6 +2,7 @@
 // Havok steps (1/30 s) in play (82201668, 82370A68); with no floor only MAX FRAME RATE paces the frame. The long
 // frame clamp at 827AA6DC stays, the game still steps by the frame time it measures.
 #include <bit>
+#include <cmath>
 
 #include "common/cutscene_ticks.h"
 #include "xdk/hle.h"
@@ -30,11 +31,16 @@ void HoldTime() {
 
 // a tick steps by its own time and the held frames' since the last one
 void AddHeldTime() {
+    float own = std::bit_cast<float>(R32(SYM_FrameTime));
     for (uint32_t i = 0; i < kTimes; i++) {
         float t = std::bit_cast<float>(R32(Times()[i])) + g_held[i];
         W32(Times()[i], std::bit_cast<uint32_t>(t));
         g_held[i] = 0;
     }
+    // Frame_Limit gave GameMs this frame's ms, the held frames' were drawn over
+    float total = std::bit_cast<float>(R32(SYM_FrameTime));
+    long held_ms = std::lround(total * 1000.0f) - std::lround(own * 1000.0f);
+    W32(SYM_GameMs, R32(SYM_GameMs) + uint32_t(held_ms));
 }
 
 }  // namespace

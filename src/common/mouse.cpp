@@ -31,9 +31,7 @@ constexpr int32_t kZoomMode = 12;
 
 // Player
 constexpr uint32_t kOrientation = 0x20;  // 3x3 matrix
-constexpr uint32_t kVehicle = 0x9C0;  // handle of the vehicle the player is in, 0 on foot
-constexpr uint32_t kControlFlags = 0x1170;  // u32, 3 on foot, 5 in a vehicle (821680F0)
-constexpr uint32_t kVehicleControls = 4;
+constexpr uint32_t kVehicleControls = 4;  // XDK_Human_ControlFlags bit
 
 constexpr UINT_PTR kCursorTimer = 0x53524D53;  // "SRMS", no other timer on the window
 constexpr UINT kCursorPollMs = 16;
@@ -330,7 +328,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(PlayerControls_Update));
 PPC_FUNC(GUEST(PlayerControls_Update)) {
     GUEST_ORIG(PlayerControls_Update)(ctx, base);
     uint32_t player = kernel::R32(SYM_Player);
-    bool vehicle = player && (kernel::R32(player + kControlFlags) & kVehicleControls);
+    bool vehicle = player && (kernel::R32(player + XDK_Human_ControlFlags) & kVehicleControls);
     g_in_vehicle.store(vehicle, std::memory_order_relaxed);
     sr::UpdateWeaponKeys(ctx, StickShown());
 }
@@ -576,7 +574,7 @@ namespace {
 void UpdateTurn(PPCContext& ctx) {
     double turn = TakeTurn();
     uint32_t player = kernel::R32(SYM_Player);
-    bool free = player && !kernel::R32(player + kVehicle) && !kernel::R8(SYM_CustomizeTurnLocked);
+    bool free = player && !kernel::R32(player + XDK_Human_Vehicle) && !kernel::R8(SYM_CustomizeTurnLocked);
     if (turn == 0 || !free) return;
     ctx.f[1] = turn;
     kernel::CallGuest(ctx, SYM_Matrix_Turn, {player + kOrientation});

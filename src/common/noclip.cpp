@@ -22,7 +22,6 @@ namespace {
 
 // human
 constexpr uint32_t kPosition = 0x14;  // x, y, z with y up
-constexpr uint32_t kVehicle = 0x9C0;  // handle of the vehicle it is in, 0 on foot
 // Camera: its 3x3 matrix rows
 constexpr uint32_t kCameraRight = 0x50;
 constexpr uint32_t kCameraForward = 0x68;
@@ -91,7 +90,7 @@ void NoclipPad(input::Pad& pad) {
     static bool was_key = false;
     bool key = K::ActionHeld(K::kNoclip);
     uint32_t player = R32(SYM_Player);
-    bool on_foot = player && !R32(player + kVehicle);
+    bool on_foot = player && !R32(player + XDK_Human_Vehicle);
     if (!Get().noclip || !on_foot) g_on = false;
     else if (key && !was_key) g_on = !g_on;
     was_key = key;

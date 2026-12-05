@@ -14,7 +14,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - Recomp settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with F10 by default.
 <img width="1920" height="1080" alt="{988AF24A-D7BA-4AD8-B0FC-51F71DAC170E}" src="https://github.com/user-attachments/assets/46256f12-25a6-4801-929a-a5bd617e430f" />
 
-- The USA demo is supported too: put the demo disc's files in a `demo` folder. 
+- The USA demo is supported too: put the demo disc's files inside the `demo` folder. 
 - Put your own songs in the `music` folder to play them from the in game MP3 player. Each folder inside it is a playlist.
 
 ## Features
@@ -57,8 +57,8 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
 
 ### Input
-- **Mouse and Keyboard** - Full keyboard and mouse support with raw input.
-- **Controller** - Controller
+- **Mouse and Keyboard** - Full keyboard and mouse support with raw input, adjustable horizontal and vertical sensitivity, inverted look and rebindable controls.
+- **Controller** - Controller with SDL3 support, buttons can be rebound from the Controller page. Defaults match the Xbox 360 layout.
 - **Aim Assist** - Enables or disables controller aim assist.
 - **Vibration Strength** - Scales the controller's vibration from 10% to 200%.
 - **Custom Controls** - Adds a Custom layout after Scheme C in the game's controller options.
@@ -114,7 +114,4 @@ Run `build.bat`. The first build recompiles the game and takes a while. The exe 
 
 ## Credits
 
-- [Xbox 360 XEX Recomp](https://github.com/TGP482/Xbox360XEX-Recomp), the recompiler and runtime this is built on.
-- [toml++](https://github.com/marzer/tomlplusplus) for the configs, [Dear ImGui](https://github.com/ocornut/imgui) for the settings overlay and [SDL](https://github.com/libsdl-org/SDL) for the window, input and controllers.
-- [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) for sharpening TAA and FSR 3 under the MIT license.
 - AMD FSR 3, built from the open source [AMD FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) under the MIT license. AMD, FSR and FidelityFX are trademarks of Advanced Micro Devices, Inc.

@@ -3,6 +3,7 @@
 // Each opens on a list of its categories, then a category's rows, the F10 panel's own; Left and Right change a
 // value, A on a bind waits for the key, B goes back up. The pages run in the CONTROLS page's menu state (0x16) with
 // its build and input replaced, so the game draws them as any options page, a value in a one choice widget.
+// The pause menu INFO tab's ACHIEVEMENTS runs the same page in its own state (0x26) instead of the console's guide.
 #include "common/options_menu.h"
 
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include <windows.h>
 
 #include "app/app.h"
+#include "common/achievements.h"
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/pad_binds.h"
@@ -46,6 +48,9 @@ constexpr uint32_t kOptionsState = 0x15;
 constexpr uint32_t kPauseContext = 2;  // Options_Context in the pause menu
 constexpr uint32_t kPauseOptionsState = 0x2B;
 constexpr uint16_t kPastPauseCases = 4;  // the pause tab's A switch knows items 0 to 3, QUIT GAME 3
+constexpr uint32_t kInfoState = 0x20;
+constexpr uint32_t kAchievementsState = 0x26;
+constexpr uint32_t kInfoAchievements = 5;  // ACHIEVEMENTS in InfoItems
 // the input actions the options pages read
 constexpr uint32_t kUp = 0x25;
 constexpr uint32_t kDown = 0x26;
@@ -65,9 +70,10 @@ constexpr uint32_t kChoiceBytes = 0x340;
 constexpr uint32_t kMaxRows = 48;
 constexpr uint32_t kTextChars = 64;
 constexpr uint32_t kTextBytes = kTextChars * 2;
+constexpr uint32_t kHintChars = 256;
 
 // guest block: the header's title and subtitle pointers, the two capture prompts, then per row a label, a value text
-// and a widget
+// and a widget, then the hint line
 struct Block {
     uint32_t header = 0;
     uint32_t title = 0;
@@ -75,6 +81,7 @@ struct Block {
     uint32_t labels = 0;
     uint32_t values = 0;
     uint32_t widgets = 0;
+    uint32_t hint = 0;
 };
 Block g_block;
 
@@ -85,11 +92,13 @@ std::vector<O::Row> g_rows;  // the rows on the list now, in list order
 int g_capture = -1;  // the list item of the bind waiting for a key
 int g_pause_item = -1;  // the pause tab's item A picked, while its switch sees the item it knows
 bool g_capture_armed = false;
+bool g_achievements = false;  // the INFO tab's ACHIEVEMENTS page is up, in place of g_page's
 constexpr char kResetLabel[] = "Reset to Default";
+constexpr char kAchievementsResetLabel[] = "Reset Achievements";
 
 bool EnsureBlock() {
     if (g_block.header) return true;
-    uint32_t size = 16 + kTextBytes * 3 + kMaxRows * (kTextBytes * 2 + kChoiceBytes);
+    uint32_t size = 16 + kTextBytes * 3 + kMaxRows * (kTextBytes * 2 + kChoiceBytes) + kHintChars * 2;
     uint32_t base = mem::AllocSystem(size);
     if (!base) return false;
     g_block.header = base;
@@ -98,6 +107,7 @@ bool EnsureBlock() {
     g_block.labels = g_block.prompts + kTextBytes * 2;
     g_block.values = g_block.labels + kMaxRows * kTextBytes;
     g_block.widgets = g_block.values + kMaxRows * kTextBytes;
+    g_block.hint = g_block.widgets + kMaxRows * kChoiceBytes;
     return true;
 }
 
@@ -161,11 +171,26 @@ std::u16string TitleCase(std::u16string text) {
     return text;
 }
 
-void PutText(uint32_t at, std::string_view text) {
-    std::u16string title = TitleCase(sr::Utf16(sr::Translate(text)));
+void PutUtf16(uint32_t at, const std::u16string& text, uint32_t chars) {
     uint32_t n = 0;
-    for (; n < title.size() && n + 1 < kTextChars; n++) W16(at + n * 2, uint16_t(title[n]));
+    for (; n < text.size() && n + 1 < chars; n++) W16(at + n * 2, uint16_t(text[n]));
     W16(at + n * 2, 0);
+}
+
+void PutText(uint32_t at, std::string_view text) {
+    PutUtf16(at, TitleCase(sr::Utf16(sr::Translate(text))), kTextChars);
+}
+
+// achievement names keep the SPA's own case
+void PutLabel(uint32_t at, const O::Row& row) {
+    if (g_achievements && row.kind == O::Row::Value) PutUtf16(at, sr::Utf16(row.label), kTextChars);
+    else PutText(at, row.label);
+}
+
+std::vector<O::Row> PageRows() { return g_achievements ? sr::achievements::Rows() : O::Rows(g_page); }
+
+std::string RowValue(const O::Row& row) {
+    return g_achievements ? sr::achievements::Value(row) : O::Value(row);
 }
 
 // a guest call that leaves the hook's own return address as it was
@@ -182,7 +207,7 @@ bool Pressed(PPCContext& ctx, uint32_t fn, std::initializer_list<uint32_t> args)
 
 uint32_t Widget(uint32_t row) { return g_block.widgets + row * kChoiceBytes; }
 
-void UpdateValue(uint32_t row) { PutText(g_block.values + row * kTextBytes, O::Value(g_rows[row])); }
+void UpdateValue(uint32_t row) { PutText(g_block.values + row * kTextBytes, RowValue(g_rows[row])); }
 
 // what a bind row shows while it waits for its key or button
 uint32_t Prompt(O::Row::Kind kind) {
@@ -215,12 +240,12 @@ uint32_t ValueWidget(uint32_t row) {
 // the page's categories, then RESET TO DEFAULT; or the category's rows
 void FillRows() {
     g_rows.clear();
-    std::vector<O::Row> all = O::Rows(g_page);
+    std::vector<O::Row> all = PageRows();
     if (g_category < 0) {
         for (const O::Row& r : all) {
             if (r.kind == O::Row::Heading) g_rows.push_back(r);
         }
-        g_rows.push_back({O::Row::Heading, -1, kResetLabel});
+        g_rows.push_back({O::Row::Heading, -1, g_achievements ? kAchievementsResetLabel : kResetLabel});
         return;
     }
     for (size_t i = size_t(g_category) + 1; i < all.size() && all[i].kind != O::Row::Heading; i++) {
@@ -233,10 +258,12 @@ void Build(PPCContext& ctx, int selected) {
     if (!EnsureBlock()) return;
     FillRows();
     if (g_rows.size() > kMaxRows) g_rows.resize(kMaxRows);
-    std::string title = O::PageTitle(g_page);
-    if (g_category >= 0) title = O::Rows(g_page)[size_t(g_category)].label;
+    std::string title = g_achievements ? "" : O::PageTitle(g_page);
+    if (g_category >= 0) title = PageRows()[size_t(g_category)].label;
     PutText(g_block.title, title);
     uint32_t options_title = R32(SYM_OptionsTitle);
+    if (g_achievements) options_title = R32(SYM_InfoItems + kInfoAchievements * 4);
+    uint32_t header_lines = title.empty() ? 1 : 2;
     // the front end frames the page itself, the pause menu keeps its own frame
     if (Call(ctx, SYM_Options_Context, {}) == 0) {
         Call(ctx, SYM_Menu_ResetTitle, {});
@@ -249,12 +276,14 @@ void Build(PPCContext& ctx, int selected) {
     }
     W32(g_block.header, options_title);
     W32(g_block.header + 4, g_block.title);
-    Call(ctx, SYM_Menu_Init, {g_block.header, 2, 0, 1, 0});
+    Call(ctx, SYM_Menu_Init, {g_block.header, header_lines, 0, 1, 0});
     for (uint32_t i = 0; i < g_rows.size(); i++) {
         const O::Row& r = g_rows[i];
         uint32_t label = g_block.labels + i * kTextBytes;
-        PutText(label, r.label);
-        uint32_t widget = r.kind == O::Row::Heading ? 0 : ValueWidget(i);
+        PutLabel(label, r);
+        // an achievements heading shows its count, the reset row none
+        bool counted = g_achievements && r.id >= 0;
+        uint32_t widget = r.kind == O::Row::Heading && !counted ? 0 : ValueWidget(i);
         Call(ctx, SYM_Menu_AddItem, {label, widget, i == uint32_t(selected), 0xFFFFFFFFu, 1, 0});
     }
     uint32_t list = R32(SYM_MenuList);
@@ -273,7 +302,7 @@ void Open(PPCContext& ctx, int category, int selected) {
 
 // the category's heading index on its page
 int CategoryIndex(int item) {
-    std::vector<O::Row> all = O::Rows(g_page);
+    std::vector<O::Row> all = PageRows();
     int seen = -1;
     for (size_t i = 0; i < all.size(); i++) {
         if (all[i].kind == O::Row::Heading && ++seen == item) return int(i);
@@ -282,7 +311,7 @@ int CategoryIndex(int item) {
 }
 
 int CategoryItem(int category) {
-    std::vector<O::Row> all = O::Rows(g_page);
+    std::vector<O::Row> all = PageRows();
     int seen = -1;
     for (int i = 0; i <= category && i < int(all.size()); i++) {
         if (all[size_t(i)].kind == O::Row::Heading) seen++;
@@ -320,14 +349,25 @@ void Back(PPCContext& ctx) {
     }
     g_page = -1;
     W32(SYM_MenuRebuild, 1);
+    if (g_achievements) {
+        g_achievements = false;
+        W32(SYM_MenuState, kInfoState);
+        return;
+    }
     bool pause = Call(ctx, SYM_Options_Context, {}) == kPauseContext;
     W32(SYM_MenuState, pause ? kPauseOptionsState : kOptionsState);
 }
 
 void Confirm(PPCContext& ctx, uint32_t item) {
     const O::Row& r = g_rows[item];
+    if (g_achievements && g_category >= 0) return;
     Call(ctx, SYM_Menu_PlaySound, {R32(SYM_SelectSound), 1, 1});
     // RESET TO DEFAULT is the categories' last item
+    if (g_category < 0 && item + 1 == g_rows.size() && g_achievements) {
+        sr::achievements::Reset();
+        Open(ctx, -1, int(item));
+        return;
+    }
     if (g_category < 0 && item + 1 == g_rows.size()) {
         O::Reset(g_page);
         return;
@@ -348,10 +388,19 @@ void Confirm(PPCContext& ctx, uint32_t item) {
 
 void Change(PPCContext& ctx, uint32_t item, int step) {
     const O::Row& r = g_rows[item];
-    if (g_category < 0 || r.kind != O::Row::Value) return;
+    if (g_category < 0 || r.kind != O::Row::Value || g_achievements) return;
     O::Step(r, step);
     UpdateValue(item);
     Call(ctx, SYM_Menu_PlaySound, {R32(SYM_SelectSound), 0, 1});
+}
+
+// the selected achievement's description on the frame's hint line
+void UpdateHint() {
+    uint32_t item = R16(R32(SYM_MenuList) + kListSelected);
+    std::string text = item < g_rows.size() ? sr::achievements::Description(g_rows[item]) : "";
+    PutUtf16(g_block.hint, sr::Utf16(text), kHintChars);
+    W32(SYM_MenuHint, g_block.hint);
+    W32(SYM_MenuHint - 4, 0);
 }
 
 // as the CONTROLS page reads its input
@@ -372,6 +421,7 @@ void Input(PPCContext& ctx) {
         else if (valid && Pressed(ctx, SYM_Input_Held, {kLeft})) Change(ctx, item, -1);
         else if (valid && Pressed(ctx, SYM_Input_Held, {kRight})) Change(ctx, item, 1);
     }
+    if (g_achievements) UpdateHint();
     Call(ctx, SYM_Menu_InputEnd, {});
 }
 
@@ -379,6 +429,7 @@ void Input(PPCContext& ctx) {
 void OpenPage(uint32_t item) {
     g_page = int(item - kOptionsItems);
     g_category = -1;
+    g_achievements = false;
     W32(SYM_MenuRebuild, 1);
     W32(SYM_MenuState, kControlsState);
 }
@@ -458,6 +509,24 @@ PPC_FUNC(GUEST(Controls_Build)) {
 PPC_FUNC(GUEST(Controls_Input)) {
     if (g_page < 0) {
         GUEST_ORIG(Controls_Input)(ctx, base);
+        return;
+    }
+    Input(ctx);
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(InfoPage_Input));
+
+PPC_FUNC(GUEST(Achievements_Build)) {
+    if (!EnsureBlock()) return;
+    g_achievements = true;
+    g_page = -1;
+    sr::achievements::Refresh();
+    Open(ctx, -1, 0);
+}
+
+PPC_FUNC(GUEST(InfoPage_Input)) {
+    if (!g_achievements || R32(SYM_MenuStateNow) != kAchievementsState) {
+        GUEST_ORIG(InfoPage_Input)(ctx, base);
         return;
     }
     Input(ctx);

@@ -7,7 +7,8 @@
 // coloured word) and a plain line's glyphs anchor by the line, as a box's backdrop and border pieces do by the box;
 // drawn lines move their ends as a draw would. Off the render frame the game records 2D as commands drawn later, so the
 // fit state goes into that list with them. The loading, legal, mission start, complete, failed and unlock screens are
-// clamped: all of them about the centre, black at the sides. The confirm box sits at the centre, also in play.
+// clamped: all of them about the centre, black at the sides. The confirm box sits at the centre, also in play. A draw
+// inside a clip narrower than the screen (the minimap, the map) is placed as its clip is, never left whole.
 #include "common/hud_layout.h"
 
 #include <algorithm>
@@ -100,6 +101,14 @@ struct Pinned {
 };
 thread_local Pinned g_pin;
 
+// the clip rect while it covers less than the screen's width, and its centre
+struct ClipPart {
+    bool on = false;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+thread_local ClipPart g_clip;
+
 // the 2D centre's shape over the frame's: k narrows x about the centre of a 2D width; false at the game's own shape
 bool FitShape(float& k, float& width) {
     float cx = float(int32_t(R32(SYM_UiCentreX)));
@@ -108,6 +117,25 @@ bool FitShape(float& k, float& width) {
     k = cx / cy / sr::DisplayAspect();
     width = cx * 2.0f;
     return std::fabs(k - 1.0f) >= 0.002f;
+}
+
+void LatchClip(int32_t left, int32_t top, int32_t right, int32_t bottom) {
+    float k;
+    float width;
+    g_clip.on = FitShape(k, width) && left <= right && (left > 0 || right < int32_t(width) - 1);
+    g_clip.x = float(left + right + 1) * 0.5f;
+    g_clip.y = float(top + bottom + 1) * 0.5f;
+}
+
+// where a draw is placed from: its line's centre, else the part it is clipped to, else its own centre
+void PlaceFrom(float& x, float& y) {
+    if (g_pin.line) {
+        x = g_pin.line_x;
+        y = g_pin.line_y;
+    } else if (g_clip.on) {
+        x = g_clip.x;
+        y = g_clip.y;
+    }
 }
 
 // a 2D draw's target is the screen, not a render target the game draws into
@@ -176,7 +204,7 @@ Span DrawSpan() {
 // across the whole frame in play, or out of play as a fade (black) or a sliver of its texture stretched (bars, lines)
 // unless the menu background movie is showing
 bool StaysWhole(const Span& s) {
-    if (g_pin.clamped) return false;
+    if (g_pin.clamped || g_clip.on) return false;
     if (s.lo_x > 0.0f || s.hi_x < g_fit.width - 1.0f) return false;
     if (!g_fit.centred) return true;
     bool black = (R32(g_draw[0].vertices + kVertexColour) & 0xFFFFFF) == 0;
@@ -188,8 +216,9 @@ void PlaceDraw() {
     if (g_placed == g_draw.size()) return;
     if (g_anchor < 0.0f) {
         Span s = DrawSpan();
-        float x = g_pin.line ? g_pin.line_x : (s.lo_x + s.hi_x) * 0.5f;
-        float y = g_pin.line ? g_pin.line_y : (s.lo_y + s.hi_y) * 0.5f;
+        float x = (s.lo_x + s.hi_x) * 0.5f;
+        float y = (s.lo_y + s.hi_y) * 0.5f;
+        PlaceFrom(x, y);
         g_anchor = AnchorNear(x, y);
         bool whole = StaysWhole(s);
         g_k = whole ? 1.0f : g_fit.k;
@@ -450,13 +479,15 @@ PPC_FUNC(GUEST(Draw2D_End)) {
     GUEST_ORIG(Draw2D_End)(ctx, base);
 }
 
-// a part clipped to its own rect (the minimap) has the rect moved with it; the whole screen stays whole
+// a part clipped to its own rect (the minimap) has the rect moved with it, and its draws after it; the whole screen
+// stays whole
 PPC_FUNC(GUEST(Draw2D_Clip)) {
     sr::ScaleMinimapClip(ctx);
     int32_t left = int32_t(ctx.r[3]);
     int32_t top = int32_t(ctx.r[4]);
     int32_t right = int32_t(ctx.r[5]);
     int32_t bottom = int32_t(ctx.r[6]);
+    LatchClip(left, top, right, bottom);
     // a clip outside Hud_Draw is set between draws, so outside any fit
     bool own = !g_fit.on && !g_pin.held && !g_replaying;
     if (own) {
@@ -553,10 +584,11 @@ PPC_FUNC(GUEST(Draw_Line)) {
     if (own) BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::HudOnScreen(), true);
     double x1 = ctx.f[1];
     double x2 = ctx.f[3];
-    bool whole = std::min(x1, x2) <= 0.0 && std::max(x1, x2) >= g_fit.width - 1.0f;
+    bool whole = !g_clip.on && std::min(x1, x2) <= 0.0 && std::max(x1, x2) >= g_fit.width - 1.0f;
     if (placed && g_fit.on && !whole) {
-        float x = g_pin.line ? g_pin.line_x : float(x1 + x2) * 0.5f;
-        float y = g_pin.line ? g_pin.line_y : float(ctx.f[2] + ctx.f[4]) * 0.5f;
+        float x = float(x1 + x2) * 0.5f;
+        float y = float(ctx.f[2] + ctx.f[4]) * 0.5f;
+        PlaceFrom(x, y);
         float shift = AnchorNear(x, y) * (1.0f - g_fit.k) * g_fit.width;
         ctx.f[1] = (x1 + 0.5) * g_fit.k + shift - 0.5;
         ctx.f[3] = (x2 + 0.5) * g_fit.k + shift - 0.5;

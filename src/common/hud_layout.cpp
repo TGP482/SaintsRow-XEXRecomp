@@ -372,6 +372,28 @@ void DrawClamped(PPCContext& ctx, uint8_t* base, PPCFunc* draw) {
     DrawSideBars(ctx);
 }
 
+// r3 the vertex count; drawn at once, the guest draws the batch before at the next Begin
+void BeginBatch(PPCContext& ctx, uint8_t* base, PPCFunc* begin) {
+    uint32_t count = uint32_t(ctx.r[3]);
+    sr::ScaleMinimapBatches();
+    if (!g_fit.on && !g_pin.held && !g_replaying) {
+        BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::HudOnScreen(), true);
+        g_own_fit = g_fit.on;
+    }
+    if (g_fit.on && !g_fit.recorded) PlaceDraw();
+    begin(ctx, base);
+    if (g_fit.on && uint32_t(ctx.r[3])) g_draw.push_back({uint32_t(ctx.r[3]), count});
+    if (!g_replaying) sr::NoteMinimapBatch(uint32_t(ctx.r[3]), count);
+}
+
+void EndBatch(PPCContext& ctx, uint8_t* base, PPCFunc* end) {
+    sr::ScaleMinimapBatches();
+    if (g_fit.on) EndDraw();
+    if (g_own_fit) g_fit.on = false;
+    g_own_fit = false;
+    end(ctx, base);
+}
+
 }  // namespace
 
 namespace sr {
@@ -421,6 +443,8 @@ float UnfitMenuX(float x) {
 PPC_EXTERN_FUNC(GUEST_ORIG(Xtbl_ReadInt));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_Begin));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_End));
+PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_BeginList));
+PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_EndList));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_Clip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayClip));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw2D_ReplayVertices));
@@ -457,27 +481,14 @@ PPC_FUNC(GUEST(Xtbl_ReadInt)) {
     }
 }
 
-// r3 the vertex count; drawn at once, the guest draws the batch before at the next Begin
-PPC_FUNC(GUEST(Draw2D_Begin)) {
-    uint32_t count = uint32_t(ctx.r[3]);
-    sr::ScaleMinimapBatches();
-    if (!g_fit.on && !g_pin.held && !g_replaying) {
-        BeginFit(ctx, g_pin.centred || g_pin.clamped || !sr::HudOnScreen(), true);
-        g_own_fit = g_fit.on;
-    }
-    if (g_fit.on && !g_fit.recorded) PlaceDraw();
-    GUEST_ORIG(Draw2D_Begin)(ctx, base);
-    if (g_fit.on && uint32_t(ctx.r[3])) g_draw.push_back({uint32_t(ctx.r[3]), count});
-    if (!g_replaying) sr::NoteMinimapBatch(uint32_t(ctx.r[3]), count);
-}
+PPC_FUNC(GUEST(Draw2D_Begin)) { BeginBatch(ctx, base, GUEST_ORIG(Draw2D_Begin)); }
 
-PPC_FUNC(GUEST(Draw2D_End)) {
-    sr::ScaleMinimapBatches();
-    if (g_fit.on) EndDraw();
-    if (g_own_fit) g_fit.on = false;
-    g_own_fit = false;
-    GUEST_ORIG(Draw2D_End)(ctx, base);
-}
+PPC_FUNC(GUEST(Draw2D_End)) { EndBatch(ctx, base, GUEST_ORIG(Draw2D_End)); }
+
+// the map's territory fills, triangle lists placed as the strips are
+PPC_FUNC(GUEST(Draw2D_BeginList)) { BeginBatch(ctx, base, GUEST_ORIG(Draw2D_BeginList)); }
+
+PPC_FUNC(GUEST(Draw2D_EndList)) { EndBatch(ctx, base, GUEST_ORIG(Draw2D_EndList)); }
 
 // a part clipped to its own rect (the minimap) has the rect moved with it, and its draws after it; the whole screen
 // stays whole

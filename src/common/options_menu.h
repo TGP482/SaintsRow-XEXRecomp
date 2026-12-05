@@ -12,5 +12,7 @@ void AddOptionsItems(PPCContext& ctx);
 void PickOptionsItem(PPCContext& ctx);
 // Text_Draw about to draw: an achievement row's label gets its picture in front and moves right of it
 void AchievementRowIcon(PPCContext& ctx);
+// Draw_Image inside a value row's widget: its left and right arrows are left off
+bool ValueArrowsHidden();
 
 }  // namespace sr

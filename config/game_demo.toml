@@ -43,6 +43,7 @@ SchemePage_Input                     = 0
 SchemePage_Show                      = 0
 Controls_Build                       = 0x82301828
 Controls_Input                       = 0x823020C0
+Choice_Draw                          = 0
 Achievements_Build                   = 0  # not looked up in the demo
 InfoPage_Input                       = 0
 Crt_LongJmp                          = 0x8269AFC0

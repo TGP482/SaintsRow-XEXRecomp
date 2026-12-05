@@ -97,6 +97,7 @@ OptionsPick_return                   = 0x823491C8  # 82349018 played the select 
 Options_Context                      = 0x823494D0  # 0 in the front end, else the pause menu's options
 Controls_Build                       = 0x82345E38  # menu state 0x16 entered
 Controls_Input                       = 0x82346B98  # menu state 0x16 each frame
+Choice_Draw                          = 0x82292168  # (widget, item) a choice widget's row: box, arrows (Draw_Image) and text
 Achievements_Build                   = 0x822CBB50  # menu state 0x26 entered, the INFO tab's ACHIEVEMENTS: XShowAchievementsUI
 InfoPage_Input                       = 0x822C86C8  # the INFO tab's states 0x21, 0x25 and 0x26 each frame
 Display_Build                        = 0x82347478  # menu state 0x17 entered; Title Update 1 adds two V-SYNC rows, its 4th and 5th

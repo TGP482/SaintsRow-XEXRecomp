@@ -375,5 +375,8 @@ PPC_FUNC(GUEST(Text_DrawCentred)) {
 
 PPC_FUNC(GUEST(Draw_Image)) {
     NoteArrow(ctx);
+    uint32_t bitmap = uint32_t(ctx.r[3]);
+    bool arrow = SYM_ArrowLeftBitmap && (bitmap == R32(SYM_ArrowLeftBitmap) || bitmap == R32(SYM_ArrowRightBitmap));
+    if (arrow && sr::ValueArrowsHidden()) return;
     GUEST_ORIG(Draw_Image)(ctx, base);
 }

@@ -78,7 +78,7 @@ constexpr uint32_t kHintChars = 256;
 constexpr float kIconGap = 0.25f;  // of the icon's size, between it and the label
 
 // guest block: the header's title and subtitle pointers, the two capture prompts, then per row a label, a value text
-// and a widget, then the hint line
+// and a widget, then the hint line and the achievements page's heading
 struct Block {
     uint32_t header = 0;
     uint32_t title = 0;
@@ -88,6 +88,7 @@ struct Block {
     uint32_t widgets = 0;
     uint32_t hint = 0;
     uint32_t measure = 0;  // Text_Measure's {width, height}
+    uint32_t heading = 0;
 };
 Block g_block;
 
@@ -100,12 +101,14 @@ int g_pause_item = -1;  // the pause tab's item A picked, while its switch sees 
 bool g_capture_armed = false;
 bool g_achievements = false;  // the INFO tab's ACHIEVEMENTS page is up, in place of g_page's
 bool g_reset_confirmed = false;  // YES on the reset's confirm box, taken by the page's next input
+float g_row_icon = 0;  // an unselected achievement row's icon size
+uint32_t g_drawn_widget = 0;  // the choice widget Choice_Draw is drawing, 0 outside it
 constexpr char kResetLabel[] = "Reset to Default";
 constexpr char kAchievementsResetLabel[] = "Reset Achievements";
 
 bool EnsureBlock() {
     if (g_block.header) return true;
-    uint32_t size = 16 + kTextBytes * 3 + kMaxRows * (kTextBytes * 2 + kChoiceBytes) + kHintChars * 2 + 8;
+    uint32_t size = 16 + kTextBytes * 3 + kMaxRows * (kTextBytes * 2 + kChoiceBytes) + kHintChars * 2 + 8 + kTextBytes;
     uint32_t base = mem::AllocSystem(size);
     if (!base) return false;
     g_block.header = base;
@@ -116,6 +119,7 @@ bool EnsureBlock() {
     g_block.widgets = g_block.values + kMaxRows * kTextBytes;
     g_block.hint = g_block.widgets + kMaxRows * kChoiceBytes;
     g_block.measure = g_block.hint + kHintChars * 2;
+    g_block.heading = g_block.measure + 8;
     return true;
 }
 
@@ -136,6 +140,9 @@ char16_t LowerCase(char16_t c) {
 }
 
 bool IsLower(char16_t c) { return (c >= 'a' && c <= 'z') || (c >= 0xDF && c <= 0xFF && c != 0xF7); }
+
+// ß and ÿ have no Latin-1 capital
+char16_t UpperCase(char16_t c) { return IsLower(c) && c != 0xDF && c != 0xFF ? char16_t(c - 0x20) : c; }
 
 bool Has(std::span<const std::u16string_view> list, const std::u16string& word) {
     return std::ranges::find(list, word) != list.end();
@@ -211,6 +218,17 @@ std::string RowValue(const O::Row& row) {
     return g_achievements ? sr::achievements::Value(row) : O::Value(row);
 }
 
+// the INFO tab's ACHIEVEMENTS in the header font's capitals
+uint32_t PutHeading() {
+    uint32_t from = R32(SYM_InfoItems + kInfoAchievements * 4);
+    uint32_t n = 0;
+    for (; from && n + 1 < kTextChars && R16(from + n * 2); n++) {
+        W16(g_block.heading + n * 2, uint16_t(UpperCase(char16_t(R16(from + n * 2)))));
+    }
+    W16(g_block.heading + n * 2, 0);
+    return g_block.heading;
+}
+
 // a guest call that leaves the hook's own return address as it was
 uint64_t Call(PPCContext& ctx, uint32_t fn, std::initializer_list<uint32_t> args) {
     uint64_t lr = ctx.lr;
@@ -280,7 +298,7 @@ void Build(PPCContext& ctx, int selected) {
     if (g_category >= 0) title = PageRows()[size_t(g_category)].label;
     PutText(g_block.title, title);
     uint32_t options_title = R32(SYM_OptionsTitle);
-    if (g_achievements) options_title = R32(SYM_InfoItems + kInfoAchievements * 4);
+    if (g_achievements) options_title = PutHeading();
     uint32_t header_lines = title.empty() ? 1 : 2;
     // the front end frames the page itself, the pause menu keeps its own frame
     if (Call(ctx, SYM_Options_Context, {}) == 0) {
@@ -417,7 +435,7 @@ void UpdateHint() {
     std::string text = item < g_rows.size() ? sr::achievements::Description(g_rows[item]) : "";
     PutUtf16(g_block.hint, sr::Utf16(text), kHintChars);
     W32(SYM_MenuHint, g_block.hint);
-    W32(SYM_MenuHint - 4, 0);
+    W32(SYM_MenuHint - 4, g_category >= 0 ? 1 : 0);  // greyed where A does nothing, on the achievements
 }
 
 // as the CONTROLS page reads its input
@@ -469,6 +487,14 @@ void sr::AddOptionsItems(PPCContext& ctx) {
     ctx.r[3] = selection;
 }
 
+// binds are set by a key press and achievements are only shown, so neither steps left or right
+bool sr::ValueArrowsHidden() {
+    uint32_t offset = g_drawn_widget - g_block.widgets;
+    uint32_t row = offset / kChoiceBytes;
+    if (!g_drawn_widget || offset % kChoiceBytes || row >= g_rows.size()) return false;
+    return g_achievements || g_rows[row].kind == O::Row::Bind || g_rows[row].kind == O::Row::PadBind;
+}
+
 // Text_Draw (x, y, text, unused, font, render state, f1 scale): a square as tall as the line
 void sr::AchievementRowIcon(PPCContext& ctx) {
     uint32_t offset = uint32_t(ctx.r[5]) - g_block.labels;
@@ -480,11 +506,15 @@ void sr::AchievementRowIcon(PPCContext& ctx) {
     uint32_t text = uint32_t(saved.r[5]);
     uint32_t font = uint32_t(saved.r[7]);
     CallGuest(ctx, SYM_Text_Measure, {g_block.measure, g_block.measure + 4, text, 0xFFFFFFFFu, font});
-    float size = float(int32_t(R32(g_block.measure + 4)) * saved.f[1]);
+    float line = float(int32_t(R32(g_block.measure + 4)) * saved.f[1]);
+    // the selected row's label is drawn larger; its icon keeps the other rows' size, centred on its line
+    bool selected = row == R16(R32(SYM_MenuList) + kListSelected);
+    if (!selected) g_row_icon = line;
+    float size = selected && g_row_icon > 0 ? g_row_icon : line;
     float x = float(int32_t(saved.r[3]));
     float y = float(int32_t(saved.r[4]));
     bool locked = sr::achievements::Locked(g_rows[row]);
-    sr::achievement_icons::Draw(ctx, image, x, y, size, 1.0f, locked);
+    sr::achievement_icons::Draw(ctx, image, x, y + (line - size) / 2, size, 1.0f, locked);
     ctx = saved;
     ctx.r[3] = uint32_t(std::lround(x + size * (1 + kIconGap)));
 }
@@ -556,6 +586,13 @@ PPC_FUNC(GUEST(Controls_Input)) {
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(InfoPage_Input));
+PPC_EXTERN_FUNC(GUEST_ORIG(Choice_Draw));
+
+PPC_FUNC(GUEST(Choice_Draw)) {
+    g_drawn_widget = uint32_t(ctx.r[3]);
+    GUEST_ORIG(Choice_Draw)(ctx, base);
+    g_drawn_widget = 0;
+}
 
 PPC_FUNC(GUEST(Achievements_Build)) {
     if (!EnsureBlock()) return;

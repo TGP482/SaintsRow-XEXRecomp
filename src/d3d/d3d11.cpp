@@ -250,6 +250,7 @@ struct Variant {
     ShaderInfo info;
     std::vector<uint8_t> dxbc;
     std::atomic<bool> building{false};  // compiling on a build thread; dxbc is read once it is done
+    Wanted wanted{0};
     // the shader object a build thread made on device made_on, taken by the render thread's first draw
     ComPtr<ID3D11DeviceChild> made;
     ID3D11Device* made_on = nullptr;
@@ -1268,7 +1269,10 @@ Variant* D3D11Backend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
         last.shader = s;
         last.opt = opt;
     }
-    if (last.variant->building.load(std::memory_order_acquire)) return nullptr;
+    if (last.variant->building.load(std::memory_order_acquire)) {
+        Want(last.variant->wanted);
+        return nullptr;
+    }
     return last.variant->dxbc.empty() ? nullptr : last.variant;
 }
 
@@ -1283,11 +1287,12 @@ Variant* D3D11Backend::FindVariant(Shader* s, const ShaderOptions& opt) {
     if (FindHlsl(hlsl, profile, v->dxbc, ShaderTarget::Dxbc)) return v.get();
     if (Async()) {
         v->building = true;
+        Want(v->wanted);
         // a draw shows without motion while its motion variants build, so those wait behind the rest
         auto build = [variant = v.get(), hlsl = std::move(hlsl), profile, dev = dev_] {
             BuildVariant(*variant, hlsl, profile, dev);
         };
-        Post(std::move(build), !opt.motion);
+        PostShader(std::move(build), v->wanted, opt.motion);
     } else {
         BuildVariant(*v, hlsl, profile, nullptr);
     }

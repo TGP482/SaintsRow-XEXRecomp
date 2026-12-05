@@ -59,6 +59,7 @@ struct Variant {
     const Shader* source = nullptr;
     ShaderOptions opt;
     std::atomic<bool> building{false};  // compiling on a build thread; dxil and key are read once it is done
+    Wanted wanted{0};
 };
 
 // the variants this renderer built for a shader
@@ -2095,7 +2096,10 @@ Variant* D3D12Backend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
         last.shader = s;
         last.opt = opt;
     }
-    if (last.variant->building.load(std::memory_order_acquire)) return nullptr;
+    if (last.variant->building.load(std::memory_order_acquire)) {
+        Want(last.variant->wanted);
+        return nullptr;
+    }
     return last.variant->dxil.empty() ? nullptr : last.variant;
 }
 
@@ -2120,9 +2124,10 @@ Variant* D3D12Backend::FindVariant(Shader* s, const ShaderOptions& opt) {
         v->key = Hash64(v->dxil.data(), v->dxil.size());
     } else if (Async()) {
         v->building = true;
+        Want(v->wanted);
         // a draw shows without motion while its motion variants build, so those wait behind the rest
         auto build = [variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); };
-        Post(std::move(build), !opt.motion);
+        PostShader(std::move(build), v->wanted, opt.motion);
     } else {
         BuildVariant(*v, hlsl, profile);
     }

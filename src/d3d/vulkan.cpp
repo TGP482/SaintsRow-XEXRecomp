@@ -594,6 +594,7 @@ struct Variant {
     VkShaderModule module = VK_NULL_HANDLE;  // made on the render thread
     mutable uint64_t spirv_hash = 0;  // made on first use
     std::atomic<bool> building{false};  // compiling on a build thread; spirv is read once it is done
+    Wanted wanted{0};
 };
 
 // the variants this renderer built for a shader
@@ -2878,7 +2879,10 @@ Variant* VulkanBackend::EnsureVariant(Shader* s, const ShaderOptions& opt) {
         last.shader = s;
         last.opt = opt;
     }
-    if (last.variant->building.load(std::memory_order_acquire)) return nullptr;
+    if (last.variant->building.load(std::memory_order_acquire)) {
+        Want(last.variant->wanted);
+        return nullptr;
+    }
     return last.variant->spirv.empty() ? nullptr : last.variant;
 }
 
@@ -2893,9 +2897,10 @@ Variant* VulkanBackend::FindVariant(Shader* s, const ShaderOptions& opt) {
     if (FindHlsl(hlsl, profile, v->spirv, ShaderTarget::Spirv)) return v.get();
     if (Async()) {
         v->building = true;
+        Want(v->wanted);
         // a draw shows without motion while its motion variants build, so those wait behind the rest
         auto build = [variant = v.get(), hlsl = std::move(hlsl), profile] { BuildVariant(*variant, hlsl, profile); };
-        Post(std::move(build), !opt.motion);
+        PostShader(std::move(build), v->wanted, opt.motion);
     } else {
         BuildVariant(*v, hlsl, profile);
     }

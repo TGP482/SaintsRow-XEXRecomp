@@ -64,6 +64,16 @@ std::string Description(const Row& row) {
     return hidden ? a->locked_description : a->description;
 }
 
+uint32_t Image(const Row& row) {
+    const xam::Achievement* a = Find(row);
+    return a ? a->image : 0;
+}
+
+bool Locked(const Row& row) {
+    const xam::Achievement* a = Find(row);
+    return a && !a->unlocked;
+}
+
 void Reset() {
     xam::ResetAchievements();
     Refresh();

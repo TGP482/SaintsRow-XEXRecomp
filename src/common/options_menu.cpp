@@ -7,6 +7,7 @@
 #include "common/options_menu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -22,6 +23,7 @@
 #include <windows.h>
 
 #include "app/app.h"
+#include "common/achievement_icons.h"
 #include "common/achievements.h"
 #include "common/keys.h"
 #include "common/menu.h"
@@ -71,6 +73,7 @@ constexpr uint32_t kMaxRows = 48;
 constexpr uint32_t kTextChars = 64;
 constexpr uint32_t kTextBytes = kTextChars * 2;
 constexpr uint32_t kHintChars = 256;
+constexpr float kIconGap = 0.25f;  // of the icon's size, between it and the label
 
 // guest block: the header's title and subtitle pointers, the two capture prompts, then per row a label, a value text
 // and a widget, then the hint line
@@ -82,6 +85,7 @@ struct Block {
     uint32_t values = 0;
     uint32_t widgets = 0;
     uint32_t hint = 0;
+    uint32_t measure = 0;  // Text_Measure's {width, height}
 };
 Block g_block;
 
@@ -98,7 +102,7 @@ constexpr char kAchievementsResetLabel[] = "Reset Achievements";
 
 bool EnsureBlock() {
     if (g_block.header) return true;
-    uint32_t size = 16 + kTextBytes * 3 + kMaxRows * (kTextBytes * 2 + kChoiceBytes) + kHintChars * 2;
+    uint32_t size = 16 + kTextBytes * 3 + kMaxRows * (kTextBytes * 2 + kChoiceBytes) + kHintChars * 2 + 8;
     uint32_t base = mem::AllocSystem(size);
     if (!base) return false;
     g_block.header = base;
@@ -108,6 +112,7 @@ bool EnsureBlock() {
     g_block.values = g_block.labels + kMaxRows * kTextBytes;
     g_block.widgets = g_block.values + kMaxRows * kTextBytes;
     g_block.hint = g_block.widgets + kMaxRows * kChoiceBytes;
+    g_block.measure = g_block.hint + kHintChars * 2;
     return true;
 }
 
@@ -446,6 +451,26 @@ void sr::AddOptionsItems(PPCContext& ctx) {
         Call(ctx, SYM_Menu_AddItem, {label, 0, 0, 0xFFFFFFFFu, 1, 0});
     }
     ctx.r[3] = selection;
+}
+
+// Text_Draw (x, y, text, unused, font, render state, f1 scale): a square as tall as the line
+void sr::AchievementRowIcon(PPCContext& ctx) {
+    uint32_t offset = uint32_t(ctx.r[5]) - g_block.labels;
+    uint32_t row = offset / kTextBytes;
+    if (!g_achievements || g_category < 0 || offset % kTextBytes || row >= g_rows.size()) return;
+    uint32_t image = sr::achievements::Image(g_rows[row]);
+    if (!image) return;
+    PPCContext saved = ctx;
+    uint32_t text = uint32_t(saved.r[5]);
+    uint32_t font = uint32_t(saved.r[7]);
+    CallGuest(ctx, SYM_Text_Measure, {g_block.measure, g_block.measure + 4, text, 0xFFFFFFFFu, font});
+    float size = float(int32_t(R32(g_block.measure + 4)) * saved.f[1]);
+    float x = float(int32_t(saved.r[3]));
+    float y = float(int32_t(saved.r[4]));
+    bool locked = sr::achievements::Locked(g_rows[row]);
+    sr::achievement_icons::Draw(ctx, image, x, y, size, 1.0f, locked);
+    ctx = saved;
+    ctx.r[3] = uint32_t(std::lround(x + size * (1 + kIconGap)));
 }
 
 void sr::PickOptionsItem(PPCContext&) {

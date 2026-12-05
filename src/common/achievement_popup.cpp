@@ -1,6 +1,7 @@
 #include "common/achievement_popup.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -28,6 +29,7 @@ constexpr float kPadding = 10.0f / 480;
 constexpr float kTop = 24.0f / 480;
 constexpr uint32_t kScreenWidth = 0;  // Screen_Size returns {s32 width, s32 height}
 constexpr uint32_t kScreenHeight = 4;
+constexpr uint32_t kScreenFade = 0x80;  // r, g, b floats every 2D draw is multiplied by, the screen fade's
 constexpr uint32_t kTitleColour = 0xFFEDB92Du;  // the menus' gold
 constexpr uint32_t kNameColour = 0xFFFFFFFFu;
 constexpr uint32_t kDescriptionColour = 0xFFDCDCDCu;
@@ -35,8 +37,9 @@ constexpr uint32_t kPanelColour = 0xC0000000u;
 constexpr uint32_t kTextChars = 128;
 constexpr uint32_t kTextBytes = kTextChars * 2;
 
-// block: s32 measured width, s32 height, then the title, the name and the description in UTF-16
-constexpr uint32_t kBlockTitle = 8;
+// block: s32 measured width, s32 height, three fade floats, then the title, the name and the description in UTF-16
+constexpr uint32_t kBlockFade = 8;
+constexpr uint32_t kBlockTitle = 20;
 constexpr uint32_t kBlockName = kBlockTitle + kTextBytes;
 constexpr uint32_t kBlockDescription = kBlockName + kTextBytes;
 uint32_t g_block = 0;
@@ -97,6 +100,15 @@ void SetColour(PPCContext& ctx, uint32_t colour, float alpha) {
     CallGuest(ctx, SYM_Draw_SetColour, {colour >> 16 & 0xFF, colour >> 8 & 0xFF, colour & 0xFF, a});
 }
 
+// the fade's colour for the 2D draws after it
+void SetFade(PPCContext& ctx, float r, float g, float b) {
+    if (!SYM_Draw2D_Fade) return;
+    W32(g_block + kBlockFade, std::bit_cast<uint32_t>(r));
+    W32(g_block + kBlockFade + 4, std::bit_cast<uint32_t>(g));
+    W32(g_block + kBlockFade + 8, std::bit_cast<uint32_t>(b));
+    CallGuest(ctx, SYM_Draw2D_Fade, {g_block + kBlockFade});
+}
+
 void DrawText(PPCContext& ctx, uint32_t text, uint32_t font, float x, float y, float scale) {
     ctx.f[1] = scale;
     CallGuest(ctx, SYM_Text_Draw, {Px(x), Px(y), text, 0, font, SYM_Draw2DState});
@@ -140,6 +152,10 @@ void sr::achievement_popup::Draw(PPCContext& ctx) {
     float y = height * kTop;
     float alpha = float(std::clamp(std::min(age, kShowSeconds - age) / kFadeSeconds, 0.0, 1.0));
 
+    // a fading screen (the mission complete screen's) darkens every 2D draw; the popup stays bright over it
+    float fade[3];
+    for (uint32_t i = 0; i < 3; i++) fade[i] = GF(screen + kScreenFade + i * 4);
+    SetFade(ctx, 1, 1, 1);
     SetColour(ctx, kPanelColour, alpha);
     CallGuest(ctx, SYM_Draw_Rect, {Px(x), Px(y), Px(box_w), Px(box_h), SYM_Draw2DState});
     if (icon > 0) sr::achievement_icons::Draw(ctx, g_shown_one.image, x + pad, y + pad, icon, alpha);
@@ -150,4 +166,5 @@ void sr::achievement_popup::Draw(PPCContext& ctx) {
         DrawText(ctx, line.text, font, x + text_x, line_y, line.scale);
         line_y += height * line.size + gap;
     }
+    SetFade(ctx, fade[0], fade[1], fade[2]);
 }

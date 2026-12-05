@@ -140,6 +140,7 @@ Draw2D_Begin                         = 0x82641418  # (count, source) the next 2D
 Draw2D_End                           = 0x826414E8  # draws the last batch, or records the end off the render frame
 Draw2D_Texture                       = 0x8263E960  # (index) the texture the next 2D batch reads, -1 for none
 Draw2D_State                         = 0x82641370  # (render state) the next 2D batch's, binding the texture
+Draw2D_Fade                          = 0x8263EAC0  # (r, g, b floats) the screen fade's colour every later 2D draw is multiplied by
 Texture_Entry                        = 0x82645940  # (index) its texture table entry, +4 the record whose +0x44 is the D3D texture
 Draw2D_BeginList                     = 0x82641618  # Draw2D_Begin for triangle lists: the map's territory fills (822B2738)
 Draw2D_EndList                       = 0x826416F8  # Draw2D_End for them

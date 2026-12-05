@@ -10,5 +10,7 @@ namespace sr {
 void AddOptionsItems(PPCContext& ctx);
 // guest thread, Menu_PlaySound once A picked an OPTIONS item: the item picked is one of the port's
 void PickOptionsItem(PPCContext& ctx);
+// Text_Draw about to draw: an achievement row's label gets its picture in front and moves right of it
+void AchievementRowIcon(PPCContext& ctx);
 
 }  // namespace sr

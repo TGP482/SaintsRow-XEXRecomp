@@ -51,6 +51,7 @@ constexpr uint32_t kVertexColour = 0x10;
 constexpr uint32_t kVertexU = 0x14;
 constexpr uint32_t kVertexV = 0x18;
 constexpr uint32_t kTextureGrey = 0x80;  // the textured 2D shader doubles the colour
+constexpr uint32_t kDimGrey = 0x38;
 
 std::mutex g_lock;
 std::vector<uint32_t> g_entries;  // by index past kFirstIndex
@@ -134,11 +135,12 @@ void PutVertex(uint32_t at, float x, float y, float u, float v, uint32_t colour)
 
 }  // namespace
 
-void sr::achievement_icons::Draw(PPCContext& ctx, uint32_t image, float x, float y, float size, float alpha) {
+void sr::achievement_icons::Draw(PPCContext& ctx, uint32_t image, float x, float y, float size, float alpha, bool dim) {
     if (!SYM_Texture_Entry || !SYM_Draw2D_Texture || !SYM_Draw2D_State) return;
     int32_t index = Index(image);
     if (index < 0) return;
-    uint32_t colour = uint32_t(alpha * 255) << 24 | kTextureGrey << 16 | kTextureGrey << 8 | kTextureGrey;
+    uint32_t grey = dim ? kDimGrey : kTextureGrey;
+    uint32_t colour = uint32_t(alpha * 255) << 24 | grey << 16 | grey << 8 | grey;
     CallGuest(ctx, SYM_Draw2D_Texture, {uint32_t(index)});
     CallGuest(ctx, SYM_Draw2D_State, {SYM_Draw2DState});
     uint32_t v = uint32_t(CallGuest(ctx, SYM_Draw2D_Begin, {4, 0}));

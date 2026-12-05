@@ -561,7 +561,8 @@ std::string ControlKeys(Control control, uint16_t button) {
     return keys;
 }
 
-bool KbmActive() { return g_kbm; }
+// a keyboard no player has never counts, however the mouse moves
+bool KbmActive() { return g_kbm && input::KeyboardPort() >= 0; }
 
 bool TakeContinue() {
     uint64_t at = g_continue_ms.exchange(0);

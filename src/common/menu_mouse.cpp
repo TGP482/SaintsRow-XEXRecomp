@@ -1,7 +1,7 @@
 // The mouse in the game's menus: the row a moving cursor is over, its whole highlight bar, becomes the selection by
 // presses of up or down on the keyboard's pad, as the options pages keep their own index beside the list's; a left
 // click presses A. A click on a tab beside the current one pulls the trigger toward it, a click on the selected
-// row's value arrow presses left or right.
+// row's value arrow presses left or right, again and again while the click is held there.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -46,6 +46,8 @@ constexpr uint64_t kFreshMs = 100;  // older, the menu is no longer drawn or the
 constexpr uint64_t kClickMs = 1000;  // how long a click waits for the selection to reach its item
 constexpr uint64_t kHoldMs = 100;  // shorter than the menus' repeat delay
 constexpr uint64_t kReleaseMs = 50;
+constexpr uint64_t kRepeatDelayMs = 300;  // a click held on a value arrow steps again after this, then each kRepeatMs
+constexpr uint64_t kRepeatMs = 100;
 
 std::atomic<uint64_t> g_moved_ms{0};
 std::atomic<uint64_t> g_click_ms{0};
@@ -72,6 +74,8 @@ float g_selected_top = 0;
 float g_selected_bottom = 0;
 std::atomic<int> g_arrow{0};  // the selected row's value arrow under the cursor, -1 left, 1 right
 std::atomic<uint64_t> g_arrow_ms{0};
+int g_repeat_arrow = 0;  // pad thread: the arrow a held click steps, -1 left, 1 right, and its next step's time
+uint64_t g_repeat_ms = 0;
 
 uint64_t NowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
@@ -197,6 +201,12 @@ bool PullTab(input::Pad& pad, uint64_t now) {
     return true;
 }
 
+// the logical left button, which a swapped mouse has on the right
+bool LeftHeld() {
+    int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+    return (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
+
 void DropTarget() {
     g_target = 0;
     g_stepped_from = -1;
@@ -206,6 +216,7 @@ void DropTarget() {
 uint16_t MouseButton() {
     uint32_t list = R32(SYM_MenuList);
     int arrow = Recent(g_arrow_ms) ? g_arrow.load() : 0;
+    if (g_repeat_arrow && (arrow != g_repeat_arrow || !LeftHeld())) g_repeat_arrow = 0;
     if (!list || (!Recent(g_hover_ms) && !arrow)) {
         DropTarget();
         g_click_ms = 0;
@@ -214,12 +225,19 @@ uint16_t MouseButton() {
     int selected = R16(list + kListSelected);
     uint64_t click = g_click_ms.load();
     uint32_t hover = g_hover.load();
+    uint64_t now = NowMs();
     if (click && arrow) {
         g_click_ms = 0;
         DropTarget();
+        g_repeat_arrow = arrow;
+        g_repeat_ms = now + kRepeatDelayMs;
         return arrow < 0 ? input::kDpadLeft : input::kDpadRight;
     }
-    if (click && (NowMs() - click > kClickMs || !hover)) {
+    if (g_repeat_arrow && now >= g_repeat_ms) {
+        g_repeat_ms = now + kRepeatMs;
+        return g_repeat_arrow < 0 ? input::kDpadLeft : input::kDpadRight;
+    }
+    if (click && (now - click > kClickMs || !hover)) {
         g_click_ms = 0;
     } else if (click && int(hover) - 1 == selected) {
         g_click_ms = 0;

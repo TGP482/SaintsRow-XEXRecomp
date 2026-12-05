@@ -3462,7 +3462,9 @@ VkSampler VulkanBackend::Sampler(const TextureBinding& b, const uint32_t fetch[6
     si.minLod = float(t.mip_min);
     // the base map filter samples level mip_min alone
     si.maxLod = mip == 2 ? float(t.mip_min) + 0.25f : float(t.mip_max);
-    si.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+    // fetch dword 5 bits 0 and 1: black, white, then the two YCbCr blacks, kept black
+    bool white = (fetch[5] & 3) == 1;
+    si.borderColor = white ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
     uint64_t key = Hash64(&si.magFilter, offsetof(VkSamplerCreateInfo, unnormalizedCoordinates) -
                                              offsetof(VkSamplerCreateInfo, magFilter));
     auto [it, added] = samplers_.try_emplace(key, VK_NULL_HANDLE);

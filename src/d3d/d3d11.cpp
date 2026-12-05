@@ -1724,6 +1724,10 @@ ID3D11SamplerState* D3D11Backend::Sampler(const TextureBinding& b, const uint32_
     d.AddressU = AddressMode(t.clamp[0]);
     d.AddressV = AddressMode(t.clamp[1]);
     d.AddressW = AddressMode(t.clamp[2]);
+    // fetch dword 5 bits 0 and 1: black, white, then the two YCbCr blacks
+    static constexpr float kBorders[4][4] = {{0, 0, 0, 0}, {1, 1, 1, 1}, {0.5f, 0, 0.5f, 0}, {0, 0.5f, 0.5f, 0}};
+    const float(&border)[4] = kBorders[fetch[5] & 3];
+    std::copy(std::begin(border), std::end(border), d.BorderColor);
     d.MipLODBias = t.lod_bias / 32.0f;
     d.MinLOD = float(t.mip_min);
     // the base map filter samples level mip_min alone

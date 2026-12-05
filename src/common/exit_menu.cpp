@@ -1,6 +1,10 @@
 // Exit to Desktop: an item after EXTRAS on the main menu. Picking it opens the game's own confirm box, as the quit
-// dialog at 8281D460 is built, with the WARNING title and YES / NO; YES closes the window.
+// dialog at 8281D460 is built, with the WARNING title and YES / NO; YES closes the window. Other pages ask through
+// the same box (sr::Confirm).
+#include "common/exit_menu.h"
+
 #include <string_view>
+#include <utility>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -35,6 +39,7 @@ constexpr uint32_t kBoxWidth = 0x2C;
 constexpr uint32_t kBoxBytes = 0x30;
 constexpr uint32_t kYes = 1;
 constexpr uint32_t kBack = 2;
+constexpr uint32_t kQuestionChars = 128;
 
 constexpr char kWarningKey[] = "MENU_TITLE_WARNING";
 
@@ -53,13 +58,13 @@ Texts Local() {
     }
 }
 
-// block: the box, the item's text, the question, the warning key
+// block: the box, the item's text, the warning key, then the question asked
 uint32_t g_box = 0;
 uint32_t g_item = 0;
-uint32_t g_question = 0;
 uint32_t g_warning_key = 0;
+uint32_t g_question = 0;
 int g_exit_index = -1;
-bool g_asking = false;
+void (*g_on_yes)() = nullptr;  // the box asking, null when none
 
 uint32_t PutWide(uint32_t& at, std::u16string_view text) {
     uint32_t start = at;
@@ -75,20 +80,28 @@ uint32_t PutWide(uint32_t& at, std::u16string_view text) {
 bool EnsureBlock() {
     if (g_box) return true;
     Texts texts = Local();
-    uint32_t size = kBoxBytes + uint32_t(texts.item.size() + texts.question.size()) * 2 + sizeof(kWarningKey) + 16;
+    uint32_t size = kBoxBytes + uint32_t(texts.item.size()) * 2 + sizeof(kWarningKey) + kQuestionChars * 2 + 16;
     uint32_t block = mem::AllocSystem(size);
     if (!block) return false;
     uint32_t at = block + kBoxBytes;
     g_item = PutWide(at, texts.item);
-    g_question = PutWide(at, texts.question);
     g_warning_key = at;
     for (uint32_t i = 0; i < sizeof(kWarningKey); i++) W8(at + i, uint8_t(kWarningKey[i]));
+    g_question = (at + sizeof(kWarningKey) + 3) & ~3u;
     g_box = block;
     return true;
 }
 
+void ClosePc() { PostMessageW(static_cast<HWND>(app::Window()), WM_CLOSE, 0, 0); }
+
+}  // namespace
+
 // the box as the game builds its quit dialog, its strings in the game's language
-void Ask(PPCContext& ctx) {
+void sr::Confirm(PPCContext& ctx, std::u16string_view question, void (*on_yes)()) {
+    if (!EnsureBlock()) return;
+    uint32_t n = 0;
+    for (; n < question.size() && n + 1 < kQuestionChars; n++) W16(g_question + n * 2, uint16_t(question[n]));
+    W16(g_question + n * 2, 0);
     for (uint32_t i = 0; i < kBoxBytes; i += 4) W32(g_box + i, 0);
     W32(g_box, SYM_QuitBoxVtable);
     W32(g_box + kBoxCallback, SYM_QuitBox_Result);
@@ -97,11 +110,9 @@ void Ask(PPCContext& ctx) {
     W32(g_box + kBoxYes, R32(SYM_YesText));
     W32(g_box + kBoxNo, R32(SYM_NoText));
     W32(g_box + kBoxWidth, 0x42F00000);  // 120.0f
-    g_asking = true;
+    g_on_yes = on_yes;
     CallGuest(ctx, SYM_Screen_Push, {g_box, 1});
 }
-
-}  // namespace
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Menu_SetSelection));
 PPC_EXTERN_FUNC(GUEST_ORIG(Menu_PlaySound));
@@ -129,18 +140,20 @@ PPC_FUNC(GUEST(Menu_PlaySound)) {
     bool options = uint32_t(ctx.lr) == SYM_OptionsPick_return;
     GUEST_ORIG(Menu_PlaySound)(ctx, base);
     if (options) sr::PickOptionsItem(ctx);
-    if (main_menu && g_exit_index >= 0 && R16(R32(SYM_MenuList) + kListSelected) == g_exit_index) Ask(ctx);
+    if (main_menu && g_exit_index >= 0 && R16(R32(SYM_MenuList) + kListSelected) == g_exit_index) {
+        sr::Confirm(ctx, Local().question, ClosePc);
+    }
 }
 
 // the quit dialog's result; for our box only its closing work runs, as for back
 PPC_FUNC(GUEST(QuitBox_Result)) {
-    if (!g_asking) {
+    if (!g_on_yes) {
         GUEST_ORIG(QuitBox_Result)(ctx, base);
         return;
     }
-    g_asking = false;
+    void (*on_yes)() = std::exchange(g_on_yes, nullptr);
     bool yes = uint32_t(ctx.r[3]) == kYes;
     ctx.r[3] = kBack;
     GUEST_ORIG(QuitBox_Result)(ctx, base);
-    if (yes) PostMessageW(static_cast<HWND>(app::Window()), WM_CLOSE, 0, 0);
+    if (yes) on_yes();
 }

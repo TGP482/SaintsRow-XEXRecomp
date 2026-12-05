@@ -149,6 +149,7 @@ enum RowId {
     kItemGlow,
     kSkipIntros,
     kTutorials,
+    kAchievementNotification,
     kMinimapSize,
     kPauseOnFocusLoss,
     kLanguage,
@@ -211,6 +212,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kTutorials, "TUTORIALS"},
+    {Kind::Value, kAchievementNotification, "ACHIEVEMENT NOTIFICATION"},
     {Kind::Value, kMinimapSize, "MINIMAP SIZE"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
     {Kind::Value, kLanguage, "LANGUAGE"},
@@ -676,6 +678,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().tutorials, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().tutorials));
             break;
+        case kAchievementNotification:
+            Flip(Get().achievement_notification, step);
+            std::snprintf(text, sizeof(text), "%s", OnOff(Get().achievement_notification));
+            break;
         case kMinimapSize:
             StepName(Get().minimap_size, kMinimapSizeNames, step, text);
             break;
@@ -854,6 +860,7 @@ void RestoreDefaults(int page) {
     s.aniso = def.aniso;
     Get().skip_intros = Settings{}.skip_intros;
     Get().tutorials = Settings{}.tutorials;
+    Get().achievement_notification = Settings{}.achievement_notification;
     Get().minimap_size = Settings{}.minimap_size;
     s.pause_on_focus_loss = def.pause_on_focus_loss;
     s.language = def.language;

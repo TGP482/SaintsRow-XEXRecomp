@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -25,6 +26,7 @@
 #include "app/app.h"
 #include "common/achievement_icons.h"
 #include "common/achievements.h"
+#include "common/exit_menu.h"
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/pad_binds.h"
@@ -97,6 +99,7 @@ int g_capture = -1;  // the list item of the bind waiting for a key
 int g_pause_item = -1;  // the pause tab's item A picked, while its switch sees the item it knows
 bool g_capture_armed = false;
 bool g_achievements = false;  // the INFO tab's ACHIEVEMENTS page is up, in place of g_page's
+bool g_reset_confirmed = false;  // YES on the reset's confirm box, taken by the page's next input
 constexpr char kResetLabel[] = "Reset to Default";
 constexpr char kAchievementsResetLabel[] = "Reset Achievements";
 
@@ -114,6 +117,16 @@ bool EnsureBlock() {
     g_block.hint = g_block.widgets + kMaxRows * kChoiceBytes;
     g_block.measure = g_block.hint + kHintChars * 2;
     return true;
+}
+
+std::u16string_view ResetQuestion() {
+    switch (app::BootLanguage()) {
+        case app::kFrench: return u"Voulez-vous vraiment réinitialiser tous les succès ?";
+        case app::kGerman: return u"Möchtest du wirklich alle Erfolge zurücksetzen?";
+        case app::kItalian: return u"Vuoi davvero azzerare tutti gli obiettivi?";
+        case app::kSpanish: return u"¿Seguro que quieres restablecer todos los logros?";
+        default: return u"Are you sure you want to reset every achievement?";
+    }
 }
 
 // lower case for ASCII and the Latin-1 capitals the translations use
@@ -369,8 +382,7 @@ void Confirm(PPCContext& ctx, uint32_t item) {
     Call(ctx, SYM_Menu_PlaySound, {R32(SYM_SelectSound), 1, 1});
     // RESET TO DEFAULT is the categories' last item
     if (g_category < 0 && item + 1 == g_rows.size() && g_achievements) {
-        sr::achievements::Reset();
-        Open(ctx, -1, int(item));
+        sr::Confirm(ctx, ResetQuestion(), [] { g_reset_confirmed = true; });
         return;
     }
     if (g_category < 0 && item + 1 == g_rows.size()) {
@@ -410,6 +422,10 @@ void UpdateHint() {
 
 // as the CONTROLS page reads its input
 void Input(PPCContext& ctx) {
+    if (std::exchange(g_reset_confirmed, false) && g_achievements) {
+        sr::achievements::Reset();
+        Open(ctx, -1, int(g_rows.size()) - 1);
+    }
     uint32_t list = R32(SYM_MenuList);
     if (g_capture >= 0) {
         PollCapture(ctx);

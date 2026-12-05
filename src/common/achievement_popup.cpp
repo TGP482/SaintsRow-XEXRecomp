@@ -8,6 +8,7 @@
 #include <string>
 
 #include "common/achievement_icons.h"
+#include "common/settings.h"
 #include "common/translations.h"
 #include "kernel/memory.h"
 #include "xam/xam.h"
@@ -117,6 +118,13 @@ void DrawText(PPCContext& ctx, uint32_t text, uint32_t font, float x, float y, f
 }  // namespace
 
 void sr::achievement_popup::Draw(PPCContext& ctx) {
+    // off, unlocks are dropped rather than shown once it is on again
+    if (!sr::Get().achievement_notification) {
+        xam::TakeUnlocked();
+        g_queue.clear();
+        g_showing = false;
+        return;
+    }
     double age = Age();
     if (age < 0) return;
     if (!g_block) g_block = mem::AllocSystem(kBlockDescription + kTextBytes);

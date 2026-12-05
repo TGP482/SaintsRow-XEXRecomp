@@ -37,6 +37,7 @@ void LoadSettings(const void* table) {
     s.fov = std::clamp(t["fov"].value_or(s.fov), 45u, 140u);
     s.skip_intros = t["skip_intros"].value_or(s.skip_intros);
     s.tutorials = t["tutorials"].value_or(s.tutorials);
+    s.achievement_notification = t["achievement_notification"].value_or(s.achievement_notification);
     s.minimap_size = std::min(t["minimap_size"].value_or(s.minimap_size), 2u);
     s.fps_counter = t["fps_counter"].value_or(s.fps_counter);
     s.hdr_output = t["hdr_output"].value_or(s.hdr_output);
@@ -86,6 +87,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("fov", int64_t(s.fov));
     t.insert_or_assign("skip_intros", s.skip_intros);
     t.insert_or_assign("tutorials", s.tutorials);
+    t.insert_or_assign("achievement_notification", s.achievement_notification);
     t.insert_or_assign("minimap_size", int64_t(s.minimap_size));
     t.insert_or_assign("fps_counter", s.fps_counter);
     t.insert_or_assign("hdr_output", s.hdr_output);

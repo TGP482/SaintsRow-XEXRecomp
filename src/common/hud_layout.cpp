@@ -20,6 +20,7 @@
 #include "common/aspect.h"
 #include "common/minimap.h"
 #include "common/mouse.h"
+#include "common/prompts.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -506,6 +507,7 @@ PPC_FUNC(GUEST(Draw2D_ReplayVertices)) {
 
 // each run between tags is its own Text_Draw, so each fitted alone pulled the line apart
 PPC_FUNC(GUEST(Text_DrawTagged)) {
+    if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
     float k;
     float width;
     if (g_pin.line || !FitShape(k, width) || !LatchLine(ctx)) {
@@ -521,6 +523,7 @@ PPC_FUNC(GUEST(Text_DrawTagged)) {
 
 // the HUD's own lines (the CD pickup) and recorded text going to the device
 PPC_FUNC(GUEST(Text_DrawAt)) {
+    if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
     uint32_t x = uint32_t(int32_t(std::lround(ctx.f[1])));
     int32_t y = int32_t(std::lround(ctx.f[2]));
     bool pinned = PinTextLine(ctx, {x, y, ctx.f[3], uint32_t(ctx.r[5]), uint32_t(ctx.r[7])});

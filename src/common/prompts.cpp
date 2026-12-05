@@ -255,44 +255,136 @@ std::string BitmapKey(uint32_t bitmap) {
     return key.empty() ? key : "(" + key + ")";
 }
 
-bool IsLetter(uint16_t c) { return (c | 0x20) >= 'a' && (c | 0x20) <= 'z'; }
+bool IsLetter(char16_t c) { return (c | 0x20) >= 'a' && (c | 0x20) <= 'z'; }
 
-// where START stands as a word in the text, 0 for nowhere
-uint32_t FindStart(uint32_t text) {
-    constexpr char16_t kWord[] = u"START";
-    constexpr uint32_t kLength = 5;
-    uint16_t before = 0;
-    for (uint32_t at = text, n = 0; n < kCopyChars && R16(at); at += 2, n++) {
-        uint32_t i = 0;
-        while (i < kLength && R16(at + i * 2) == kWord[i]) i++;
-        if (i == kLength && !IsLetter(before) && !IsLetter(R16(at + kLength * 2))) return at;
-        before = R16(at);
+// a tag or START may be in the text, read without copying it
+bool MayChange(uint32_t text) {
+    uint16_t last = 0;
+    for (uint32_t n = 0; n < kCopyChars; n++) {
+        uint16_t c = R16(text + n * 2);
+        if (!c) return false;
+        if ((last == '<' && c == 'b') || (last == 'S' && c == 'T')) return true;
+        last = c;
     }
-    return 0;
+    return false;
+}
+
+std::u16string ReadText(uint32_t text) {
+    std::u16string s;
+    for (uint16_t c; s.size() + 1 < kCopyChars && (c = R16(text + uint32_t(s.size()) * 2));) s += char16_t(c);
+    return s;
+}
+
+// the letters of the word ending before end, trailing spaces skipped
+size_t WordStart(const std::u16string& s, size_t& end) {
+    while (end && s[end - 1] == ' ') end--;
+    size_t begin = end;
+    while (begin && IsLetter(s[begin - 1])) begin--;
+    return begin;
+}
+
+bool Is(const std::u16string& s, size_t begin, size_t end, std::string_view word) {
+    if (end - begin != word.size()) return false;
+    for (size_t i = 0; i < word.size(); i++) {
+        if ((s[begin + i] | 0x20) != word[i]) return false;
+    }
+    return true;
+}
+
+bool IsMouse(const std::string& key) {
+    return key == "LMB" || key == "RMB" || key == "MMB" || key == "MOUSE" || key.starts_with("Mouse") ||
+           key.starts_with("Wheel");
+}
+
+// "Pull and hold the" before the key at end becomes "Click and hold the" or "Press and hold the", case kept
+bool FixVerb(std::u16string& s, size_t end, bool mouse) {
+    size_t begin = WordStart(s, end);
+    if (Is(s, begin, end, "the") || Is(s, begin, end, "both")) {
+        end = begin;
+        begin = WordStart(s, end);
+    }
+    if (Is(s, begin, end, "hold") || Is(s, begin, end, "holding")) {
+        end = begin;
+        begin = WordStart(s, end);
+        if (!Is(s, begin, end, "and")) return false;
+        end = begin;
+        begin = WordStart(s, end);
+    }
+    bool ing = Is(s, begin, end, "pulling") || Is(s, begin, end, "pressing") || Is(s, begin, end, "clicking");
+    if (!ing && !Is(s, begin, end, "pull") && !Is(s, begin, end, "press") && !Is(s, begin, end, "click")) return false;
+    std::string_view to = mouse ? (ing ? "clicking" : "click") : (ing ? "pressing" : "press");
+    bool first_upper = s[begin] < 'a';
+    bool all_upper = first_upper && s[begin + 1] < 'a';
+    std::u16string word(to.begin(), to.end());
+    for (size_t i = 0; i < word.size(); i++) {
+        if (all_upper || (i == 0 && first_upper)) word[i] -= 0x20;
+    }
+    if (s.compare(begin, end - begin, word) == 0) return false;
+    s.replace(begin, end - begin, word);
+    return true;
+}
+
+// the verb before every bound tag; the tags stay for the text loop
+bool FixVerbs(std::u16string& s) {
+    constexpr std::u16string_view kTagText = u"<btn ";
+    bool changed = false;
+    for (size_t at = s.find(kTagText); at != std::u16string::npos; at = s.find(kTagText, at + kTagChars)) {
+        size_t close = s.find(u'>', at);
+        if (close == std::u16string::npos) break;
+        std::string name;
+        for (size_t i = at + kTagChars; i < close; i++) name += char(s[i]);
+        std::string key = KeyText(Lower(name));
+        if (key.empty()) continue;
+        size_t before = s.size();
+        if (!FixVerb(s, at, IsMouse(key))) continue;
+        at = at + s.size() - before;
+        changed = true;
+    }
+    return changed;
+}
+
+// START as a word names the pause key
+bool SwapStart(std::u16string& s) {
+    constexpr size_t kLength = 5;
+    std::string key = K::KeyLabel(K::Key(K::kPause, 0));
+    for (size_t i = 0; !key.empty() && i + kLength <= s.size(); i++) {
+        if (s.compare(i, kLength, u"START") != 0) continue;
+        bool alone = (i == 0 || !IsLetter(s[i - 1])) && (i + kLength == s.size() || !IsLetter(s[i + kLength]));
+        if (!alone) continue;
+        std::string label = "(" + Label(key) + ")";
+        s.replace(i, kLength, std::u16string(label.begin(), label.end()));
+        return true;
+    }
+    return false;
 }
 
 }  // namespace
 
 uint32_t sr::PcText(uint32_t text) {
-    uint32_t start = K::KbmActive() && text ? FindStart(text) : 0;
-    std::string key = start ? K::KeyLabel(K::Key(K::kPause, 0)) : std::string();
-    if (key.empty()) return 0;
-    uint32_t copy = NextCopy();
+    if (!K::KbmActive() || !text || !MayChange(text)) return 0;
+    std::u16string s = ReadText(text);
+    bool changed = FixVerbs(s);
+    changed |= SwapStart(s);
+    uint32_t copy = changed ? NextCopy() : 0;
     if (!copy) return 0;
     uint32_t n = 0;
-    for (uint32_t at = text; at < start; at += 2) W16(copy + n++ * 2, R16(at));
-    for (char c : "(" + Label(key) + ")") W16(copy + n++ * 2, uint8_t(c));
-    constexpr uint32_t kStartBytes = 10;
-    for (uint16_t c; n + 1 < kCopyChars && (c = R16(start + kStartBytes)); start += 2) W16(copy + n++ * 2, c);
+    for (; n < s.size() && n + 1 < kCopyChars; n++) W16(copy + n * 2, uint16_t(s[n]));
     W16(copy + n * 2, 0);
     return copy;
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_Measure));
+PPC_EXTERN_FUNC(GUEST_ORIG(Text_MeasureTagged));
 
 PPC_FUNC(GUEST(Text_Measure)) {
     if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
     GUEST_ORIG(Text_Measure)(ctx, base);
+}
+
+// a tagged line splits at its tags, so its verbs are fitted to the keys before
+PPC_FUNC(GUEST(Text_MeasureTagged)) {
+    if (uint32_t copy = sr::PcText(uint32_t(ctx.r[5]))) ctx.r[5] = copy;
+    GUEST_ORIG(Text_MeasureTagged)(ctx, base);
 }
 
 namespace {

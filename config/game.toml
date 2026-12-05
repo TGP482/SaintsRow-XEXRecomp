@@ -528,6 +528,15 @@ at = 0x824982D8
 call = "MoverVelocity"
 on_false = 0x824982DC
 
+[[hook]]  # the radio stations' update (82564888) once a frame, before its station loop
+at = 0x825648B0
+call = "RadioClockStep"
+
+[[hook]]  # 82564888, f1 the frame's milliseconds rounded up (826FE038) that a station's song clock steps by
+at = 0x82564914
+call = "RadioClockMs"
+regs = ["f1"]
+
 # jump tables the scan cannot bound: the index's check is before a reload or a join (Ghidra)
 [[switch]]
 at = 0x821E5298  # halfword copy tail, the table after the bctr; index 0 to 4 as the bctr at 821E5260

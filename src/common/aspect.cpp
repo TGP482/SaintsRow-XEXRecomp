@@ -22,7 +22,6 @@ constexpr uint32_t kBackBufferWidth = 0x08;
 constexpr uint32_t kBackBufferHeight = 0x0C;
 constexpr uint32_t kScreenPixelAspect = 0x10;
 constexpr uint32_t kScreenSize = 0xB0;
-constexpr uint32_t kCopyStride = 0xC0;
 constexpr uint32_t kCopies = 6;
 
 // the quad Movie_Draw (82107768) passes DrawVerticesUP: 4 vertices of x, y, z, u, v; 0 top left, 1 top right,
@@ -67,7 +66,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(View_Setup));
 PPC_FUNC(GUEST(View_Setup)) {
     UpdatePixelAspect(SYM_Screen);
     UpdatePixelAspect(SYM_Screen + kScreenSize);
-    for (uint32_t i = 0; i < kCopies; i++) UpdatePixelAspect(SYM_ScreenCopies + i * kCopyStride);
+    for (uint32_t i = 0; i < kCopies; i++) UpdatePixelAspect(SYM_ScreenCopies + i * XDK_Screen_CopyStride);
     GUEST_ORIG(View_Setup)(ctx, base);
 }
 

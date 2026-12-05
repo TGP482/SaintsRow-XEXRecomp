@@ -26,15 +26,7 @@
 
 namespace {
 
-// Camera
-constexpr uint32_t kCameraAimSlow = 0x134;  // float, the look's scale under aim assist, 1 for none
-constexpr uint32_t kCameraPitch = 0x160;  // float radians, clamped by Camera_Pitch
-constexpr uint32_t kCameraHeading = 0x164;  // float radians, the yaw zoomed in turns from (8210CFE0)
-constexpr uint32_t kCameraLevelAtOnce = 0x1B4;  // u8, the pitch levels at once when LookTimer runs out, else eases
-constexpr uint32_t kCameraFlags = 0x1C4;  // u8
-constexpr uint8_t kEasingBehind = 0x80;
-constexpr uint8_t kEasedBehind = 0x40;
-constexpr uint32_t kCameraMode = 0x9E4;  // s32, 12 zoomed in (8210F648)
+// Camera: its fields are the config's XDK_Camera_ layout, the demo's sit elsewhere
 constexpr int32_t kZoomMode = 12;
 
 // Player
@@ -290,7 +282,7 @@ bool RadialShown() { return g_radial.Now(); }
 
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 
-bool Zoomed() { return int32_t(kernel::R32(SYM_Camera + kCameraMode)) == kZoomMode; }
+bool Zoomed() { return int32_t(kernel::R32(SYM_Camera + XDK_Camera_Mode)) == kZoomMode; }
 
 int TakeWheel() {
     int delta = g_wheel.load();
@@ -348,9 +340,11 @@ namespace {
 // look input as the camera update (8210D518) marks the stick's, which it only sees by the turn rates: an easing back
 // behind ends, and a driven vehicle's camera waits before following again
 void MarkLook(PPCContext& ctx, uint32_t velocity) {
-    uint8_t flags = kernel::R8(SYM_Camera + kCameraFlags);
-    if (flags & kEasingBehind) kernel::W8(SYM_Camera + kCameraFlags, uint8_t((flags & ~kEasingBehind) | kEasedBehind));
-    kernel::W8(SYM_Camera + kCameraLevelAtOnce, 0);
+    uint32_t flags_at = SYM_Camera + XDK_Camera_Flags;
+    uint8_t flags = kernel::R8(flags_at);
+    uint8_t easing = uint8_t(XDK_Camera_EasingBehind);
+    if (flags & easing) kernel::W8(flags_at, uint8_t((flags & ~easing) | XDK_Camera_EasedBehind));
+    if (XDK_Camera_LevelAtOnce) kernel::W8(SYM_Camera + XDK_Camera_LevelAtOnce, 0);
     double dt = ctx.f[1];
     bool driving = uint8_t(kernel::CallGuest(ctx, SYM_Camera_FollowsVehicle, {})) != 0;
     if (driving) {
@@ -367,7 +361,7 @@ void MarkLook(PPCContext& ctx, uint32_t velocity) {
 
 // zoomed in, Camera_Yaw turns the heading it keeps by the stick alone, so the mouse's turn goes into it too
 void TurnZoomedHeading(double yaw) {
-    uint32_t at = SYM_Camera + kCameraHeading;
+    uint32_t at = SYM_Camera + XDK_Camera_Heading;
     float heading = float(std::remainder(double(GF(at)) + yaw, 2.0 * std::numbers::pi));
     uint32_t raw;
     std::memcpy(&raw, &heading, 4);
@@ -395,7 +389,7 @@ PPC_FUNC(GUEST(Camera_Yaw)) {
 
 // before the pitch limits apply; the gyro's recenter levels the view
 PPC_FUNC(GUEST(Camera_Pitch)) {
-    uint32_t at = SYM_Camera + kCameraPitch;
+    uint32_t at = SYM_Camera + XDK_Camera_Pitch;
     double turn = StickShown() ? 0.0 : TakePitch() + g_gyro.pitch;
     float pitch = g_gyro.recenter ? 0.0f : GF(at) + float(turn);
     g_gyro = {};
@@ -631,8 +625,9 @@ PPC_FUNC(GUEST(AimAssist_Apply)) {
     GUEST_ORIG(AimAssist_Apply)(ctx, base);
     kernel::W8(SYM_AimAssistSlow, slow);
     kernel::W8(SYM_AimAssistSteer, steer);
+    if (!XDK_Camera_AimSlow) return;
     float none = 1.0f;
     uint32_t raw;
     std::memcpy(&raw, &none, 4);
-    kernel::W32(SYM_Camera + kCameraAimSlow, raw);
+    kernel::W32(SYM_Camera + XDK_Camera_AimSlow, raw);
 }

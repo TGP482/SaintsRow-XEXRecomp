@@ -380,6 +380,14 @@ Human_Respect = 0xE4C
 Human_RespectPerBar = 0xE58
 WeaponType_Bytes = 0x200  # (82549660)
 MenuList_BarInset = 0x158
+Camera_AimSlow = 0  # not found in the demo yet
+Camera_Pitch = 0x16C  # (820FFEF0)
+Camera_Heading = 0x170  # (82100350)
+Camera_LevelAtOnce = 0  # its Camera_Pitch eases the pitch level always
+Camera_Flags = 0x1CC
+Camera_EasingBehind = 0x20  # its flags sit two bits lower
+Camera_EasedBehind = 0x10
+Camera_Mode = 0x9EC  # Camera_Pitch reads it off 82748B18 +4
 
 [[hook]]  # Menu_DrawList's row loop, a row on screen (src/common/menu_mouse.cpp)
 at = 0x8226222C

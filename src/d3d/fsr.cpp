@@ -33,6 +33,7 @@ namespace fsr {
 namespace {
 
 bool g_files = false;  // FSR\shaders is beside the exe
+bool g_renderer = false;  // Direct3D 12 or Vulkan is up, the renderers FSR runs on
 bool g_sr = false;
 bool g_fg = false;
 ID3D12Device* g_device = nullptr;
@@ -213,6 +214,7 @@ void Load() {
 }
 
 void SetDevice(ID3D12Device* dev) {
+    g_renderer = true;
     if (!g_files) return;
     g_device = dev;
     g_sr = Available(FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE);
@@ -222,6 +224,7 @@ void SetDevice(ID3D12Device* dev) {
 }
 
 void SetDevice(VkDevice_T* dev, VkPhysicalDevice_T* gpu, void* get_device_proc) {
+    g_renderer = true;
     if (!g_files) return;
     g_vulkan = true;
     vulkan::SetDevice(dev, gpu, get_device_proc);
@@ -234,6 +237,7 @@ void SetDevice(VkDevice_T* dev, VkPhysicalDevice_T* gpu, void* get_device_proc) 
 bool OnVulkan() { return g_vulkan; }
 
 void Shutdown() {
+    g_renderer = false;
     if (!g_files) return;
     Destroy(g_generate);
     Destroy(g_upscale);
@@ -243,15 +247,19 @@ void Shutdown() {
     g_vulkan = false;
 }
 
-Status UpscalingStatus() {
-    if (g_sr) return Status::Ready;
-    return g_files ? Status::NotSupported : Status::MissingFiles;
+namespace {
+
+// a renderer FSR does not run on reads NOT SUPPORTED whether the files are there or not
+Status StatusOf(bool available) {
+    if (available) return Status::Ready;
+    return g_files || !g_renderer ? Status::NotSupported : Status::MissingFiles;
 }
 
-Status GenerationStatus() {
-    if (g_fg) return Status::Ready;
-    return g_files ? Status::NotSupported : Status::MissingFiles;
-}
+}  // namespace
+
+Status UpscalingStatus() { return StatusOf(g_sr); }
+
+Status GenerationStatus() { return StatusOf(g_fg); }
 
 const char* StatusNote(Status s) {
     switch (s) {

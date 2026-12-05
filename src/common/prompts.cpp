@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <span>
 #include <string>
 #include <string_view>
@@ -504,11 +505,70 @@ PPC_FUNC(GUEST(Text_MeasureTagged)) {
 
 namespace {
 
+// the demo's confirm box (82279918) places its labels after the icons by BitmapSizes, both slots as wide as its no
+// icon; the retail box draws tagged text instead
+constexpr double kBoxTextScale = 0.87;  // the box labels' scale, of the menu scale
+constexpr std::string_view kBoxButtons[] = {"a", "b"};
+
+struct BoxIcon {
+    uint32_t bitmap = kNoIcon;
+    uint32_t width = 0;  // the game's own
+};
+BoxIcon g_box_icons[std::size(kBoxButtons)];
+thread_local bool g_box_keys = false;
+
+// the prompt icon showing button, kNoIcon for none
+uint32_t IconFor(std::string_view button) {
+    for (int i = 0; i < kIconSlots; i++) {
+        uint32_t bitmap = R32(SYM_PromptIcons + uint32_t(i) * 4);
+        if (IconButton(bitmap) == button) return bitmap;
+    }
+    return kNoIcon;
+}
+
+// a key and a space at the box's label scale, in icon pixels at the same menu scale
+uint32_t BoxKeyWidth(PPCContext& ctx, const std::string& key) {
+    static const uint32_t size = mem::AllocSystem(8);
+    uint32_t text = size ? CopyWithHead(key + " ", 0) : 0;
+    if (!text) return 0;
+    CallGuest(ctx, SYM_Text_Measure, {size, size + 4, text, 0xFFFFFFFFu, R32(SYM_MenuFont)});
+    return uint32_t(std::ceil(int32_t(R32(size)) * kBoxTextScale));
+}
+
+}  // namespace
+
+void sr::ApplyBoxKeys(PPCContext& ctx) {
+    if (!K::KbmActive()) return;
+    uint32_t widest = 0;
+    for (size_t i = 0; i < std::size(kBoxButtons); i++) {
+        uint32_t bitmap = IconFor(kBoxButtons[i]);
+        std::string key = bitmap == kNoIcon ? std::string() : BitmapKey(bitmap);
+        if (key.empty()) continue;
+        g_box_icons[i] = {bitmap, R32(SYM_BitmapSizes + bitmap * kBitmapEntry)};
+        widest = std::max(widest, BoxKeyWidth(ctx, key));
+    }
+    for (const BoxIcon& icon : g_box_icons) {
+        if (icon.bitmap != kNoIcon && widest) W32(SYM_BitmapSizes + icon.bitmap * kBitmapEntry, widest);
+    }
+    g_box_keys = true;
+}
+
+void sr::RestoreBoxKeys() {
+    for (BoxIcon& icon : g_box_icons) {
+        if (icon.bitmap != kNoIcon) W32(SYM_BitmapSizes + icon.bitmap * kBitmapEntry, icon.width);
+        icon = {};
+    }
+    g_box_keys = false;
+}
+
+namespace {
+
 // a button bitmap's key as text, centred where the bitmap goes, in the colour the game set for it; at the font's
 // own size or fitted to the bitmap; false to draw the bitmap
 bool DrawKey(PPCContext& ctx, uint32_t state, bool normal_size) {
     uint32_t bitmap = uint32_t(ctx.r[3]);
     std::string key = BitmapKey(bitmap);
+    if (g_box_keys && !key.empty()) key += ' ';
     static const uint32_t size = mem::AllocSystem(8);
     uint32_t text = key.empty() || !size ? 0 : CopyWithHead(key, 0);
     if (!text) return false;
@@ -518,9 +578,16 @@ bool DrawKey(PPCContext& ctx, uint32_t state, bool normal_size) {
     uint32_t font = R32(SYM_MenuFont);
     CallGuest(ctx, SYM_Text_Measure, {size, size + 4, text, 0xFFFFFFFFu, font});
     double width = std::max(1, int32_t(R32(size)));
-    double fit = R32(SYM_BitmapSizes + bitmap * kBitmapEntry) * kKeyFitWidths / width;
+    double slot = R32(SYM_BitmapSizes + bitmap * kBitmapEntry);
+    double fit = slot * kKeyFitWidths / width;
     double scale = normal_size ? kNormalTextScale : bitmap_scale * std::min(kKeyTextScale, fit);
-    uint32_t left = uint32_t(int(x - int32_t(R32(size)) * scale / 2));
+    double left_x = x - width * scale / 2;
+    // a box key ends where its icon's slot does, so the label follows it
+    if (g_box_keys) {
+        scale = bitmap_scale * kBoxTextScale;
+        left_x = x + slot * bitmap_scale / 2 - width * scale;
+    }
+    uint32_t left = uint32_t(int(left_x));
     uint32_t top = uint32_t(int(y - int32_t(R32(size + 4)) * scale / 2));
     ctx.f[1] = scale;
     CallGuest(ctx, SYM_Text_Draw, {left, top, text, 0, font, state});

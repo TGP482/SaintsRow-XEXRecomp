@@ -628,6 +628,8 @@ PPC_FUNC(GUEST(Startup_Draw)) { DrawClamped(ctx, base, GUEST_ORIG(Startup_Draw))
 // in play its pieces and lines fitted as the HUD, each by its own side
 PPC_FUNC(GUEST(ConfirmBox_Draw)) {
     sr::CentreFit(ctx, true);
+    sr::ApplyBoxKeys(ctx);
     GUEST_ORIG(ConfirmBox_Draw)(ctx, base);
+    sr::RestoreBoxKeys();
     sr::CentreFit(ctx, false);
 }

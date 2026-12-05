@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,7 @@
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/pad_binds.h"
+#include "common/translations.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -99,36 +101,70 @@ bool EnsureBlock() {
     return true;
 }
 
-// the panel's upper case words in title case; acronyms, mixed case words and key names stay as they are
-std::string TitleCase(std::string_view text) {
-    static constexpr std::string_view kAcronyms[] = {"HDR", "MSAA", "SMAA", "TAA", "FSR3", "FPS", "PNG", "DDS", "HUD",
-                                                     "LMB", "RMB", "MMB", "LB", "RB", "LT", "RT", "LS", "RS"};
-    static constexpr std::string_view kSmallWords[] = {"AND", "OR", "TO", "OF"};
-    std::string out(text);
+// lower case for ASCII and the Latin-1 capitals the translations use
+char16_t LowerCase(char16_t c) {
+    bool upper = (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7);
+    return upper ? char16_t(c + 0x20) : c;
+}
+
+bool IsLower(char16_t c) { return (c >= 'a' && c <= 'z') || (c >= 0xDF && c <= 0xFF && c != 0xF7); }
+
+bool Has(std::span<const std::u16string_view> list, const std::u16string& word) {
+    return std::ranges::find(list, word) != list.end();
+}
+
+// the words a title keeps in lower case after its first, in the language the game booted with
+std::span<const std::u16string_view> SmallWords() {
+    static constexpr std::u16string_view kEnglish[] = {u"AND", u"OR", u"TO", u"OF"};
+    static constexpr std::u16string_view kFrench[] = {u"ET", u"OU", u"DE",  u"DU",  u"DES",  u"LA", u"LE", u"LES",
+                                                      u"EN", u"SUR", u"PAR", u"POUR", u"AU", u"AUX", u"À"};
+    static constexpr std::u16string_view kGerman[] = {u"UND", u"ODER", u"VON", u"ZU",  u"MIT", u"IM",
+                                                      u"DER", u"DIE",  u"DAS", u"DES", u"BEIM"};
+    static constexpr std::u16string_view kItalian[] = {u"E",  u"O",   u"DI",  u"DA", u"DEL", u"DELLA", u"DELLE", u"DEI",
+                                                       u"IN", u"PER", u"CON", u"SU", u"A",   u"AL",    u"ALLA"};
+    static constexpr std::u16string_view kSpanish[] = {u"Y",   u"O",  u"DE",  u"DEL", u"LA",   u"EL", u"LOS",
+                                                       u"LAS", u"EN", u"POR", u"CON", u"PARA", u"AL", u"A"};
+    switch (app::BootLanguage()) {
+        case app::kFrench: return kFrench;
+        case app::kGerman: return kGerman;
+        case app::kItalian: return kItalian;
+        case app::kSpanish: return kSpanish;
+        default: return kEnglish;
+    }
+}
+
+// the panel's upper case words in title case; acronyms, mixed case words and key names stay as they are. A key a
+// value names beside " / " is no small word, and an elided article (D'AFFICHAGE) is lower case after the first word
+std::u16string TitleCase(std::u16string text) {
+    static constexpr std::u16string_view kAcronyms[] = {u"HDR", u"MSAA", u"SMAA", u"TAA", u"FSR3", u"FPS", u"PNG",
+                                                        u"DDS", u"HUD", u"LMB", u"RMB", u"MMB", u"LB",   u"RB",
+                                                        u"LT",  u"RT",  u"LS",  u"RS",  u"IP"};
     size_t start = 0;
-    while (start < out.size()) {
-        size_t end = std::min(out.find(' ', start), out.size());
-        std::string_view word = std::string_view(out).substr(start, end - start);
+    while (start < text.size()) {
+        size_t end = std::min(text.find(u' ', start), text.size());
+        std::u16string word = text.substr(start, end - start);
         // an API's own spelling
-        if (word == "DIRECTX") out.replace(start, word.size(), "DirectX");
-        bool upper = std::none_of(word.begin(), word.end(), [](char c) { return c >= 'a' && c <= 'z'; });
-        bool acronym = std::ranges::find(kAcronyms, word) != std::end(kAcronyms);
-        bool small = start > 0 && std::ranges::find(kSmallWords, word) != std::end(kSmallWords);
+        if (word == u"DIRECTX") {
+            word = u"DirectX";
+            text.replace(start, word.size(), word);
+        }
+        bool upper = std::none_of(word.begin(), word.end(), IsLower);
+        bool acronym = Has(kAcronyms, word);
+        bool key = (start >= 2 && text[start - 2] == u'/') || (end + 1 < text.size() && text[end + 1] == u'/');
+        bool elided = word.size() > 2 && word[1] == u'\'';
+        bool small = start > 0 && (elided || (Has(SmallWords(), word) && !key));
         if (upper && !acronym) {
-            size_t first = small ? start : start + 1;
-            for (size_t i = first; i < end; i++) {
-                if (out[i] >= 'A' && out[i] <= 'Z') out[i] = char(out[i] - 'A' + 'a');
-            }
+            for (size_t i = small ? start : start + 1; i < end; i++) text[i] = LowerCase(text[i]);
         }
         start = end + 1;
     }
-    return out;
+    return text;
 }
 
 void PutText(uint32_t at, std::string_view text) {
-    std::string title = TitleCase(text);
+    std::u16string title = TitleCase(sr::Utf16(sr::Translate(text)));
     uint32_t n = 0;
-    for (; n < title.size() && n + 1 < kTextChars; n++) W16(at + n * 2, uint8_t(title[n]));
+    for (; n < title.size() && n + 1 < kTextChars; n++) W16(at + n * 2, uint16_t(title[n]));
     W16(at + n * 2, 0);
 }
 

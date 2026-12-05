@@ -33,6 +33,7 @@
 #include "common/pad_binds.h"
 #include "common/panel_colors.h"
 #include "common/settings.h"
+#include "common/translations.h"
 #include "core/input.h"
 #include "d3d/fsr.h"
 #include "d3d/occlusion.h"
@@ -871,7 +872,7 @@ void Section(const char* title) {
     float em = ImGui::GetFontSize();
     ImGui::Dummy(ImVec2(0, em * 0.5f));
     ImGui::PushStyleColor(ImGuiCol_Text, kHeading);
-    ImGui::TextUnformatted(title);
+    ImGui::TextUnformatted(Translate(title).c_str());
     ImGui::PopStyleColor();
     ImGui::Separator();
     ImGui::Dummy(ImVec2(0, em * 0.2f));
@@ -880,8 +881,9 @@ void Section(const char* title) {
 constexpr float kValueEms = 12.0f;  // the value column's width
 
 // label left, arrows and value right, the row is the only nav stop; a focused row's text is black on the gold
-int OptionRow(const char* label, const char* value) {
+int OptionRow(const char* label, const char* english_value) {
     const ImGuiStyle& style = ImGui::GetStyle();
+    std::string value = Translate(english_value);
     float em = ImGui::GetFontSize();
     float row_w = ImGui::GetContentRegionAvail().x;
     float row_h = ImGui::GetFrameHeight();
@@ -903,18 +905,18 @@ int OptionRow(const char* label, const char* value) {
     ImGui::SetCursorPos(ImVec2(row_x + style.ItemInnerSpacing.x, row_y));
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, text_colour);
-    ImGui::TextUnformatted(label);
+    ImGui::TextUnformatted(Translate(label).c_str());
     ImGui::PopStyleColor();
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav | ImGuiItemFlags_ButtonRepeat, true);  // held arrows keep stepping
     float block_x = row_x + row_w - block_w;
     ImGui::SetCursorPos(ImVec2(block_x, row_y));
     if (ImGui::ArrowButton("##dec", ImGuiDir_Left)) step = -1;
     float value_x = block_x + row_h + style.ItemSpacing.x;
-    float pad = (value_w - ImGui::CalcTextSize(value).x) * 0.5f;
+    float pad = (value_w - ImGui::CalcTextSize(value.c_str()).x) * 0.5f;
     ImGui::SetCursorPos(ImVec2(value_x + std::max(pad, 0.0f), row_y));
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, text_colour);
-    ImGui::TextUnformatted(value);
+    ImGui::TextUnformatted(value.c_str());
     ImGui::PopStyleColor();
     ImGui::SetCursorPos(ImVec2(value_x + value_w + style.ItemSpacing.x, row_y));
     if (ImGui::ArrowButton("##inc", ImGuiDir_Right)) step = 1;
@@ -976,7 +978,7 @@ int BindRow(const char* label, const std::array<std::string, 2>& keys, int count
     ImGui::PushID(label);
     ImGui::SetCursorPos(ImVec2(row_x + style.ItemInnerSpacing.x, row_y));
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
+    ImGui::TextUnformatted(Translate(label).c_str());
     for (int i = 0; i < count; i++) {
         float x = value_end - float(count - i) * box_w - float(count - 1 - i) * style.ItemSpacing.x;
         ImGui::SetCursorPos(ImVec2(x, row_y));
@@ -990,7 +992,8 @@ int BindRow(const char* label, const std::array<std::string, 2>& keys, int count
         bool lit = capturing == i || focused || hovered;
         ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                                                   ImGui::GetColorU32(lit ? ImGuiCol_Header : ImGuiCol_FrameBg));
-        const char* value = capturing == i ? prompt : keys[i].c_str();
+        std::string text = Translate(capturing == i ? prompt : keys[i].c_str());
+        const char* value = text.c_str();
         float pad = (box_w - ImGui::CalcTextSize(value).x) * 0.5f;
         ImGui::SetCursorPos(ImVec2(x + std::max(pad, 0.0f), row_y));
         ImGui::AlignTextToFramePadding();
@@ -1107,7 +1110,7 @@ void JoinRow(const Row& r) {
     ImGui::SetCursorPos(ImVec2(row_x + style.ItemInnerSpacing.x, row_y));
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(kText));
-    ImGui::TextUnformatted(r.label);
+    ImGui::TextUnformatted(Translate(r.label).c_str());
     ImGui::PopStyleColor();
     ImGui::SetCursorPos(ImVec2(row_x + row_w - block_w, row_y));
     ImGui::SetNextItemWidth(block_w);
@@ -1204,7 +1207,9 @@ void DrawTabs() {
         for (int i = 0; i < count; i++) {
             ImGui::SetNextItemWidth(w);
             ImGui::PushStyleColor(ImGuiCol_Text, i == g_page ? kLitText : kText);
-            if (ImGui::BeginTabItem(kPages[i], nullptr, set && i == g_page ? ImGuiTabItemFlags_SetSelected : 0)) {
+            std::string tab = Translate(kPages[i]) + "###" + kPages[i];
+            ImGuiTabItemFlags flags = set && i == g_page ? ImGuiTabItemFlags_SetSelected : 0;
+            if (ImGui::BeginTabItem(tab.c_str(), nullptr, flags)) {
                 if (!set && i != g_page) {
                     g_page = i;
                     g_capture = -1;
@@ -1228,21 +1233,21 @@ void DrawFooter() {
     else if (g_page != kSettingsPage && g_hovered_box >= 0) hint = "Right click or Delete clears the key";
     else if (g_page == kDebugPage) hint = "Enter or a click plays it in game, a mission only outside a mission";
     ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-    ImGui::TextUnformatted(hint);
+    ImGui::TextUnformatted(Translate(hint).c_str());
     ImGui::PopStyleColor();
     float bw = em * 8;
     float buttons_pad = ImGui::GetContentRegionAvail().x - bw * 3 - ImGui::GetStyle().ItemSpacing.x * 2;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(buttons_pad, 0.0f));
-    if (ImGui::Button("Back", ImVec2(bw, 0))) ToggleMenu();
+    if (ImGui::Button(Translate("Back").c_str(), ImVec2(bw, 0))) ToggleMenu();
     ImGui::SameLine();
-    if (ImGui::Button("Defaults", ImVec2(bw, 0))) {
+    if (ImGui::Button(Translate("Defaults").c_str(), ImVec2(bw, 0))) {
         g_capture = -1;
         if (g_page == kSettingsPage) g_display_held = false;
         RestoreDefaults(g_page);
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!g_display_held);
-    if (ImGui::Button("Apply", ImVec2(bw, 0))) Apply();
+    if (ImGui::Button(Translate("Apply").c_str(), ImVec2(bw, 0))) Apply();
     ImGui::EndDisabled();
 }
 
@@ -1259,10 +1264,10 @@ void DrawPanel() {
     constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar;
     if (ImGui::Begin("##settings", nullptr, kFlags)) {
-        const char* title = "SETTINGS";
-        float title_pad = (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(title).x) * 0.5f;
+        std::string title = Translate("SETTINGS");
+        float title_pad = (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(title.c_str()).x) * 0.5f;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(title_pad, 0.0f));
-        ImGui::TextUnformatted(title);
+        ImGui::TextUnformatted(title.c_str());
         DrawTabs();
         float footer = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing() + em;
         ImGui::BeginChild("##rows", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);

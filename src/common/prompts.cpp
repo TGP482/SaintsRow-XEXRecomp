@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -13,6 +14,7 @@
 
 #include "common/keys.h"
 #include "common/mouse.h"
+#include "app/app.h"
 #include "core/input.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -324,6 +326,110 @@ bool FixVerb(std::u16string& s, size_t end, bool mouse) {
     return true;
 }
 
+// the other languages' press verbs right before a tag, or right after it in German, with their mouse forms; longest
+// first, holds ("appuie longuement sur", "mantén presionado") left as they are
+struct Verb {
+    std::u16string_view from;
+    std::u16string_view key;
+    std::u16string_view mouse;
+};
+
+constexpr Verb kFrenchBefore[] = {
+    {u"appuie encore sur", u"appuie encore sur", u"clique encore sur"},
+    {u"appuyant sur", u"appuyant sur", u"cliquant sur"},
+    {u"appuie sur", u"appuie sur", u"clique sur"},
+};
+constexpr Verb kGermanBefore[] = {
+    {u"drücken von", u"drücken von", u"klicken von"},
+    {u"ziehen von", u"drücken von", u"klicken von"},
+    {u"drückst", u"drückst", u"klickst"},
+    {u"drücke", u"drücke", u"klicke"},
+};
+constexpr Verb kGermanAfter[] = {
+    {u"drückst", u"drückst", u"klickst"},
+    {u"drücken", u"drücken", u"klicken"},
+    {u"ziehst", u"drückst", u"klickst"},
+    {u"ziehen", u"drücken", u"klicken"},
+};
+constexpr Verb kItalianBefore[] = {
+    {u"premendo", u"premendo", u"cliccando"},
+    {u"premi", u"premi", u"clicca"},
+};
+constexpr Verb kSpanishBefore[] = {
+    {u"presionando", u"presionando", u"haciendo clic en"},
+    {u"presionar", u"presionar", u"hacer clic en"},
+    {u"presionas", u"presionas", u"haces clic en"},
+    {u"presiona", u"presiona", u"haz clic en"},
+};
+
+struct Verbs {
+    std::span<const Verb> before;
+    std::span<const Verb> after;
+};
+
+// English has its own rule, FixVerb
+Verbs LanguageVerbs() {
+    switch (app::BootLanguage()) {
+        case app::kFrench: return {kFrenchBefore, {}};
+        case app::kGerman: return {kGermanBefore, kGermanAfter};
+        case app::kItalian: return {kItalianBefore, {}};
+        case app::kSpanish: return {kSpanishBefore, {}};
+        default: return {};
+    }
+}
+
+// Latin-1 letters lower case, enough for the accents these verbs carry
+char16_t Lower16(char16_t c) {
+    bool upper = (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7);
+    return upper ? char16_t(c + 0x20) : c;
+}
+
+bool WordChar(char16_t c) { return IsLetter(c) || (c >= 0xC0 && c <= 0xFF && c != 0xD7 && c != 0xF7); }
+
+bool SameWords(const std::u16string& s, size_t at, std::u16string_view words) {
+    if (at + words.size() > s.size()) return false;
+    for (size_t i = 0; i < words.size(); i++) {
+        if (Lower16(s[at + i]) != words[i]) return false;
+    }
+    bool starts = at == 0 || !WordChar(s[at - 1]);
+    bool ends = at + words.size() == s.size() || !WordChar(s[at + words.size()]);
+    return starts && ends;
+}
+
+// the replacement in the case the text had it: all capitals, a capital first, or none
+std::u16string CaseOf(const std::u16string& s, size_t at, std::u16string_view to) {
+    std::u16string out(to);
+    bool first_upper = Lower16(s[at]) != s[at];
+    bool all_upper = first_upper && at + 1 < s.size() && Lower16(s[at + 1]) != s[at + 1];
+    for (size_t i = 0; i < out.size(); i++) {
+        bool upper = all_upper || (i == 0 && first_upper);
+        bool lower = out[i] >= 'a' && out[i] <= 'z';
+        if (upper && (lower || (out[i] >= 0xE0 && out[i] <= 0xFE && out[i] != 0xF7))) out[i] -= 0x20;
+    }
+    return out;
+}
+
+// a verb from the list ending at end (spaces before end skipped) or starting at start, swapped for its form
+bool SwapVerb(std::u16string& s, size_t& end, std::span<const Verb> verbs, bool mouse, bool after) {
+    size_t at = end;
+    if (after) {
+        while (at < s.size() && s[at] == ' ') at++;
+    } else {
+        while (at && s[at - 1] == ' ') at--;
+    }
+    for (const Verb& v : verbs) {
+        if (!after && at < v.from.size()) continue;
+        size_t from = after ? at : at - v.from.size();
+        if (!SameWords(s, from, v.from)) continue;
+        std::u16string to = CaseOf(s, from, mouse ? v.mouse : v.key);
+        if (s.compare(from, v.from.size(), to) == 0) return false;
+        s.replace(from, v.from.size(), to);
+        if (!after) end = end + to.size() - v.from.size();
+        return true;
+    }
+    return false;
+}
+
 // the verb before every bound tag; the tags stay for the text loop
 bool FixVerbs(std::u16string& s) {
     constexpr std::u16string_view kTagText = u"<btn ";
@@ -335,10 +441,18 @@ bool FixVerbs(std::u16string& s) {
         for (size_t i = at + kTagChars; i < close; i++) name += char(s[i]);
         std::string key = KeyText(Lower(name));
         if (key.empty()) continue;
-        size_t before = s.size();
-        if (!FixVerb(s, at, IsMouse(key))) continue;
-        at = at + s.size() - before;
-        changed = true;
+        bool mouse = IsMouse(key);
+        static const Verbs verbs = LanguageVerbs();
+        if (verbs.before.empty()) {
+            size_t before = s.size();
+            if (!FixVerb(s, at, mouse)) continue;
+            at = at + s.size() - before;
+            changed = true;
+            continue;
+        }
+        changed |= SwapVerb(s, at, verbs.before, mouse, false);
+        size_t after = s.find(u'>', at) + 1;
+        changed |= SwapVerb(s, after, verbs.after, mouse, true);
     }
     return changed;
 }

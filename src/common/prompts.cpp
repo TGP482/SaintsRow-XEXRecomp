@@ -14,6 +14,7 @@
 
 #include "common/keys.h"
 #include "common/mouse.h"
+#include "common/options_menu.h"
 #include "app/app.h"
 #include "core/input.h"
 #include "kernel/memory.h"
@@ -564,7 +565,12 @@ PPC_FUNC(GUEST(Prompt_Measure)) {
     GUEST_ORIG(Prompt_Measure)(ctx, base);
 }
 
-PPC_FUNC(GUEST(Prompt_Draw)) {
+namespace {
+
+// Prompt_Draw's (f1 x, f2 y, f3 alpha, r5 text, r6 icon, r7 pressed icon, r8 align, r9 u8 greyed)
+constexpr uint32_t kAlignLeft = 0;
+
+void DrawPrompt(PPCContext& ctx, uint8_t* base) {
     uint32_t bitmap = uint32_t(ctx.r[6]) != kNoIcon ? uint32_t(ctx.r[6]) : uint32_t(ctx.r[7]);
     uint32_t copy = PromptCopy(uint32_t(ctx.r[5]), bitmap);
     if (copy) {
@@ -573,6 +579,45 @@ PPC_FUNC(GUEST(Prompt_Draw)) {
         ctx.r[7] = kNoIcon;
     }
     GUEST_ORIG(Prompt_Draw)(ctx, base);
+}
+
+int32_t IconSlot(uint32_t bitmap) {
+    for (int32_t i = 0; i < kIconSlots; i++) {
+        if (R32(SYM_PromptIcons + uint32_t(i) * 4) == bitmap) return i;
+    }
+    return -1;
+}
+
+// the key or icon alone as a greyed prompt draws it, then the text where Prompt_Measure puts it after them
+void DrawKeyGreyed(PPCContext& ctx, uint8_t* base) {
+    static const uint32_t empty = [] {
+        uint32_t at = mem::AllocSystem(2);
+        if (at) W16(at, 0);
+        return at;
+    }();
+    if (!empty) return DrawPrompt(ctx, base);
+    PPCContext args = ctx;
+    uint32_t bitmap = uint32_t(args.r[6]) != kNoIcon ? uint32_t(args.r[6]) : uint32_t(args.r[7]);
+    ctx.r[5] = empty;
+    ctx.r[9] = 1;
+    DrawPrompt(ctx, base);
+    ctx = args;
+    CallGuest(ctx, SYM_Prompt_Measure, {empty, uint32_t(IconSlot(bitmap))});
+    double key_width = ctx.f[1];
+    ctx = args;
+    ctx.f[1] = args.f[1] + key_width;
+    ctx.r[6] = kNoIcon;
+    ctx.r[7] = kNoIcon;
+    ctx.r[9] = 0;
+    DrawPrompt(ctx, base);
+}
+
+}  // namespace
+
+PPC_FUNC(GUEST(Prompt_Draw)) {
+    bool split = sr::PromptKeyGreyed(uint32_t(ctx.r[5])) && uint32_t(ctx.r[8]) == kAlignLeft;
+    if (split) DrawKeyGreyed(ctx, base);
+    else DrawPrompt(ctx, base);
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_ButtonTag));

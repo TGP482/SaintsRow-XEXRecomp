@@ -435,7 +435,7 @@ void UpdateHint() {
     std::string text = item < g_rows.size() ? sr::achievements::Description(g_rows[item]) : "";
     PutUtf16(g_block.hint, sr::Utf16(text), kHintChars);
     W32(SYM_MenuHint, g_block.hint);
-    W32(SYM_MenuHint - 4, g_category >= 0 ? 1 : 0);  // greyed where A does nothing, on the achievements
+    W8(SYM_MenuHint - 4, 0);
 }
 
 // as the CONTROLS page reads its input
@@ -486,6 +486,9 @@ void sr::AddOptionsItems(PPCContext& ctx) {
     }
     ctx.r[3] = selection;
 }
+
+// A does nothing on an achievement, so the hint line's key is greyed and its text is not
+bool sr::PromptKeyGreyed(uint32_t text) { return g_achievements && g_category >= 0 && text && text == g_block.hint; }
 
 // binds are set by a key press and achievements are only shown, so neither steps left or right
 bool sr::ValueArrowsHidden() {

@@ -29,6 +29,7 @@
 #include "common/exit_menu.h"
 #include "common/keys.h"
 #include "common/menu.h"
+#include "common/mouse.h"
 #include "common/pad_binds.h"
 #include "common/translations.h"
 #include "kernel/memory.h"
@@ -440,6 +441,7 @@ void UpdateHint() {
 
 // as the CONTROLS page reads its input
 void Input(PPCContext& ctx) {
+    sr::NoteListPage();
     if (std::exchange(g_reset_confirmed, false) && g_achievements) {
         sr::achievements::Reset();
         Open(ctx, -1, int(g_rows.size()) - 1);

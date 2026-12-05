@@ -42,6 +42,8 @@ void NoteMenuMouse(uint32_t msg);
 void MenuMousePad(input::Pad& pad);
 // game thread, before a state's frame runs its menu: the selection jumps to the row under a moving cursor
 void MenuMouseJump(PPCContext& ctx);
+// game thread: a recomp page read its input; it acts on the list's selection, so the hover may jump there
+void NoteListPage();
 
 // GameInfo hooks
 void MouseWindow(void* hwnd);

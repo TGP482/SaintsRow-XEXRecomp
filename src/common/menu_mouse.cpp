@@ -1,8 +1,8 @@
-// The mouse in the game's menus: the row a moving cursor is over, its whole highlight bar, becomes the selection: it
-// jumps beside the row, then a press of up or down on the keyboard's pad finishes the move through the page's own
-// input, as the pages keep their own index beside the list's; a left click presses A. A click on a tab beside the current one pulls the
-// trigger toward it, a click on the selected row's value arrow presses left or right, again and again while the click
-// is held there.
+// The mouse in the game's menus: the row a moving cursor is over, its whole highlight bar, becomes the selection by
+// presses of up or down on the keyboard's pad. Where the page acts on the list's selection it first jumps beside the
+// row, so one press finishes the move; pages counting their own index take every step as a press. A left click
+// presses A. A click on a tab beside the current one pulls the trigger toward it, a click on the selected row's value
+// arrow presses left or right, again and again while the click is held there.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -54,7 +54,8 @@ constexpr uint64_t kRepeatDelayMs = 300;  // a click held on a value arrow steps
 constexpr uint64_t kRepeatMs = 100;
 
 std::atomic<uint64_t> g_moved_ms{0};
-std::atomic<uint64_t> g_options_ms{0};  // the OPTIONS page last read its input
+std::atomic<uint64_t> g_options_ms{0};  // the OPTIONS page last took input
+std::atomic<uint64_t> g_list_page_ms{0};  // a recomp page last read its input
 std::atomic<uint64_t> g_click_ms{0};
 // rows by their index plus one, 0 for none
 std::atomic<uint32_t> g_hover{0};  // the row under the cursor
@@ -265,17 +266,19 @@ uint16_t MouseButton() {
 }
 
 // the selection jumps silently to the enabled row beside the target on its own side, as Menu_Up and Menu_Down
-// leave it (8228CBA0), so the one press left moves it through the page's own input
+// leave it (8228CBA0), so the one press left moves it through the page's own input; only OPTIONS and the recomp
+// pages act on the list's selection, others count their own index a press at a time (8229C2B8, 822F2780)
 void JumpBesideTarget(PPCContext& ctx) {
     uint32_t list = R32(SYM_MenuList);
     uint32_t target = g_target.load();
-    if (!SYM_Menu_Highlight || !list || !target) return;
+    bool options = NowMs() - g_options_ms.load() < kOptionsFreshMs;
+    if (!SYM_Menu_Highlight || !list || !target || (!options && !Recent(g_list_page_ms))) return;
     int index = int(target) - 1;
     int selected = R16(list + kListSelected);
     int count = R16(list + kListCount);
     if (index >= count || selected >= count || !R8(list + kListEnabled + index)) return;
     // the OPTIONS page takes no step for 150 ms after one; the mouse's press need not wait
-    if (SYM_OptionsStepTimer && NowMs() - g_options_ms.load() < kOptionsFreshMs) {
+    if (SYM_OptionsStepTimer && options) {
         CallGuest(ctx, SYM_Timer_Start, {SYM_OptionsStepTimer, 0});
     }
     int step = index < selected ? 1 : -1;
@@ -298,6 +301,8 @@ void sr::NoteMenuMouse(uint32_t msg) {
     if (msg == WM_MOUSEMOVE) g_moved_ms = NowMs();
     if (msg == WM_LBUTTONDOWN) g_click_ms = NowMs();
 }
+
+void sr::NoteListPage() { g_list_page_ms = NowMs(); }
 
 void sr::MenuMouseJump(PPCContext& ctx) {
     if (!g_target.load()) return;
@@ -346,11 +351,11 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Text_Draw));
 PPC_EXTERN_FUNC(GUEST_ORIG(Text_DrawCentred));
 PPC_EXTERN_FUNC(GUEST_ORIG(Draw_Image));
 
-// the OPTIONS page reads its input each frame once its 150 ms step wait has passed
+// the OPTIONS page asks each frame once its 150 ms step wait has passed, and takes input on a yes
 PPC_FUNC(GUEST(Menu_InputReady)) {
     bool options = uint32_t(ctx.lr) == SYM_OptionsReady_return;
     GUEST_ORIG(Menu_InputReady)(ctx, base);
-    if (options) g_options_ms = NowMs();
+    if (options && (ctx.r[3] & 0xFF)) g_options_ms = NowMs();
 }
 
 PPC_FUNC(GUEST(Menu_DrawList)) {

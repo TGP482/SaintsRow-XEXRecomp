@@ -625,6 +625,9 @@ constexpr uint32_t kContinue = 0x42;
 // the help box manager's START actions (82223610); START's pause action 0x24 is left alone, shops poll it
 bool HelpBoxContinue(uint32_t action) { return action == 0x50 || action == 0x35; }
 
+// the mission complete screen reads START as A and B as quit, where the pause key presses B
+thread_local bool g_own_buttons = false;
+
 void NoteAction(uint32_t action) {
     for (uint32_t a : kMenuActions)
         if (a == action) sr::NoteMenuShown();
@@ -635,6 +638,7 @@ void NoteAction(uint32_t action) {
 PPC_EXTERN_FUNC(GUEST_ORIG(Input_Pressed));
 PPC_EXTERN_FUNC(GUEST_ORIG(Input_Held));
 PPC_EXTERN_FUNC(GUEST_ORIG(Input_JustPressed));
+PPC_EXTERN_FUNC(GUEST_ORIG(MissionComplete_Update));
 
 // on the keyboard Enter and the pause key also continue, as the help boxes print the pause key for START
 PPC_FUNC(GUEST(Input_Pressed)) {
@@ -653,6 +657,12 @@ PPC_FUNC(GUEST(Input_Held)) {
 PPC_FUNC(GUEST(Input_JustPressed)) {
     uint32_t action = uint32_t(ctx.r[3]);
     GUEST_ORIG(Input_JustPressed)(ctx, base);
-    bool take = !(ctx.r[3] & 0xFF) && HelpBoxContinue(action) && sr::keys::KbmActive();
+    bool take = !(ctx.r[3] & 0xFF) && HelpBoxContinue(action) && sr::keys::KbmActive() && !g_own_buttons;
     if (take && sr::keys::TakeContinue()) ctx.r[3] = 1;
+}
+
+PPC_FUNC(GUEST(MissionComplete_Update)) {
+    g_own_buttons = true;
+    GUEST_ORIG(MissionComplete_Update)(ctx, base);
+    g_own_buttons = false;
 }

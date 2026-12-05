@@ -146,6 +146,7 @@ DrawLineReplay_return                = 0x8264CDD0  # 8264CBA8 replayed a recorde
 Draw_Frame                           = 0x8228D650  # (f1 x, f2 y, f3 width, f4 height) a box's backdrop and border pieces
 MissionTitle_Draw                    = 0x821F64A0  # a mission's start card: the backdrop 8229B270, the gang logo, its name
 MissionComplete_Draw                 = 0x822A66E8  # the mission complete screen (8281C958, vtable 82060724 +0xC)
+MissionComplete_Update               = 0x822A5150  # A or START continues, B quits a side mission between stages
 MissionFailed_Draw                   = 0x822A6DD8  # the mission failed screen (8281CC24, vtable 8206073C +0xC)
 Unlockable_Draw                      = 0x822A7E28  # the unlock screen (8281CE78, vtable 82060920 +0xC): new missions, strongholds, rewards
 ConfirmBox_Draw                      = 0x822A2110  # the confirm box (QuitBoxVtable +0xC): title, text, yes and no, centred

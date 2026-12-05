@@ -2,7 +2,8 @@
 // that, or widened by as much as it is narrower, about the frame side its nearest cluster sits against, so every part
 // keeps its shape and its offset from the screen edge. Clusters are the layout's groups, placed from the 2D centre.
 // Every other 2D draw to the screen fits itself: with the HUD up as the HUD does (the cash, messages), else about the
-// frame's centre (menus, the map, the main menu, loading screens). Fades and bars across the whole frame stay whole,
+// frame's centre (menus, the map, the main menu, loading screens), each about its own centre on a frame narrower
+// than the game's shape so the layout keeps its places. Fades and bars across the whole frame stay whole,
 // but bars over the menu background movie keep its shape; a whole image across it is narrowed. A tagged line's runs (a
 // coloured word) and a plain line's glyphs anchor by the line, as a box's backdrop and border pieces do by the box;
 // drawn lines move their ends as a draw would. Off the render frame the game records 2D as commands drawn later, so the
@@ -83,8 +84,9 @@ thread_local Fit g_fit;
 // the batches of the draw in progress, from its first Begin to its End; the first placed decides its anchor
 thread_local std::vector<Batch> g_draw;
 thread_local size_t g_placed = 0;
-thread_local float g_anchor = -1.0f;
+thread_local bool g_decided = false;  // the draw's g_about and g_k are set
 thread_local float g_k = 1.0f;  // the fit's, 1 for a draw across the whole frame
+thread_local float g_about = 0.0f;  // the x the draw is widened or narrowed about
 thread_local bool g_own_fit = false;  // a fit begun by a 2D draw outside Hud_Draw, ended with it
 thread_local int g_replaying = 0;  // recorded 2D going to the device, placed when it was recorded
 thread_local uint32_t g_measure = 0;  // Text_MeasureTagged's {width, height}
@@ -212,23 +214,27 @@ bool StaysWhole(const Span& s) {
     return black || (!menu_movie && s.hi_u - s.lo_u < kSliver);
 }
 
+// a menu, our own centred 2D or a clamped screen on a frame narrower than the game's shape: each draw is widened about
+// its own centre, else about the side it sits against
+bool OwnCentre() { return g_fit.k > 1.0f && (g_fit.centred || g_pin.clamped) && !g_pin.left; }
+
 void PlaceDraw() {
     if (g_placed == g_draw.size()) return;
-    if (g_anchor < 0.0f) {
+    if (!g_decided) {
         Span s = DrawSpan();
         float x = (s.lo_x + s.hi_x) * 0.5f;
         float y = (s.lo_y + s.hi_y) * 0.5f;
         PlaceFrom(x, y);
-        g_anchor = AnchorNear(x, y);
+        g_decided = true;
+        g_about = OwnCentre() ? x + 0.5f : AnchorNear(x, y) * g_fit.width;
         bool whole = StaysWhole(s);
         g_k = whole ? 1.0f : g_fit.k;
     }
     float k = g_k;
-    float shift = g_anchor * (1.0f - k) * g_fit.width;
     for (size_t b = g_placed; b < g_draw.size(); b++) {
         for (uint32_t i = 0; i < g_draw[b].count; i++) {
             uint32_t v = g_draw[b].vertices + i * kVertexStride;
-            W32(v, std::bit_cast<uint32_t>((GF(v) + 0.5f) * k + shift - 0.5f));
+            W32(v, std::bit_cast<uint32_t>(g_about + (GF(v) + 0.5f - g_about) * k - 0.5f));
         }
     }
     g_placed = g_draw.size();
@@ -238,7 +244,7 @@ void EndDraw() {
     PlaceDraw();
     g_draw.clear();
     g_placed = 0;
-    g_anchor = -1.0f;
+    g_decided = false;
 }
 
 // the 2D draws after it narrowed to the game's shape: the HUD's about its clusters' sides, a menu's about the centre;
@@ -433,7 +439,7 @@ void UnpinTextLine(PPCContext& ctx) {
 float UnfitMenuX(float x) {
     float k;
     float width;
-    if (!FitShape(k, width)) return x;
+    if (!FitShape(k, width) || k > 1.0f) return x;
     float shift = 0.5f * (1.0f - k) * width;
     return (x + 0.5f - shift) / k - 0.5f;
 }
@@ -509,10 +515,10 @@ PPC_FUNC(GUEST(Draw2D_Clip)) {
     bool whole = left <= 0 && right >= int32_t(g_fit.width) - 1;
     if ((g_fit.on || own) && !whole && left <= right) {
         float k = g_fit.k;
-        float anchor = AnchorNear((left + right + 1) * 0.5f, (top + bottom + 1) * 0.5f);
-        float shift = anchor * (1.0f - k) * g_fit.width;
-        ctx.r[3] = uint32_t(int32_t(std::floor(left * k + shift)));
-        ctx.r[5] = uint32_t(int32_t(std::ceil((right + 1) * k + shift)) - 1);
+        float cx = (left + right + 1) * 0.5f;
+        float about = OwnCentre() ? cx : AnchorNear(cx, (top + bottom + 1) * 0.5f) * g_fit.width;
+        ctx.r[3] = uint32_t(int32_t(std::floor(about + (left - about) * k)));
+        ctx.r[5] = uint32_t(int32_t(std::ceil(about + (right + 1 - about) * k)) - 1);
     }
     GUEST_ORIG(Draw2D_Clip)(ctx, base);
 }
@@ -600,9 +606,9 @@ PPC_FUNC(GUEST(Draw_Line)) {
         float x = float(x1 + x2) * 0.5f;
         float y = float(ctx.f[2] + ctx.f[4]) * 0.5f;
         PlaceFrom(x, y);
-        float shift = AnchorNear(x, y) * (1.0f - g_fit.k) * g_fit.width;
-        ctx.f[1] = (x1 + 0.5) * g_fit.k + shift - 0.5;
-        ctx.f[3] = (x2 + 0.5) * g_fit.k + shift - 0.5;
+        double about = OwnCentre() ? x + 0.5f : AnchorNear(x, y) * g_fit.width;
+        ctx.f[1] = about + (x1 + 0.5 - about) * g_fit.k - 0.5;
+        ctx.f[3] = about + (x2 + 0.5 - about) * g_fit.k - 0.5;
     }
     if (own) g_fit.on = false;
     GUEST_ORIG(Draw_Line)(ctx, base);

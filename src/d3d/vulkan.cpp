@@ -1449,7 +1449,7 @@ private:
     std::mutex built_lock_;
     std::atomic<bool> built_ready_{false};
     bool cache_control_ = false;  // a pipeline can be asked of the cache alone
-    uint64_t pipelines_made_ = 0;
+    std::atomic<uint64_t> pipelines_made_{0};  // the build threads add recorded pipelines
     uint64_t pipelines_saved_ = 0;  // pipelines_made_ at the last cache write
     std::chrono::steady_clock::time_point cache_saved_ = std::chrono::steady_clock::now();
     std::unordered_map<uint64_t, VkPipeline> pass_pipelines_;  // null when a pass's shaders failed
@@ -3118,6 +3118,8 @@ void VulkanBackend::MakeListed(const ListedState& s, const std::vector<uint8_t>&
     vkDestroyShaderModule(device_, vm, nullptr);
     vkDestroyShaderModule(device_, pm, nullptr);
     if (!made) return;
+    // so the cache file is written with it
+    pipelines_made_++;
     uint64_t ps_hash = ps ? Hash64(ps->data(), ps->size()) : 0;
     uint64_t key = PipelineHash(k, Hash64(vs.data(), vs.size()), ps_hash);
     std::lock_guard lock(listed_lock_);

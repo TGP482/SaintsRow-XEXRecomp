@@ -9,6 +9,7 @@
 #include "common/settings.h"
 #include "common/translations.h"
 #include "d3d/pipeline_list.h"
+#include "gpu/compiler.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -19,6 +20,7 @@ namespace {
 constexpr uint32_t kScreenWidth = 0;  // Screen_Size returns {s32 width, s32 height}
 constexpr auto kNewLoad = std::chrono::seconds(1);  // a gap in state 7's frames longer than this starts a new load
 constexpr uint32_t kMaxChars = 63;
+constexpr uint32_t kBoostMs = 250;  // outlasts a frame, so the boost ends soon after the hold
 
 // block: s32 measured width, s32 height, then the text in UTF-16
 constexpr uint32_t kBlockText = 8;
@@ -80,6 +82,8 @@ PPC_FUNC(GUEST(Loading_Frame)) {
     int percent = Percent();
     uint32_t result = R32(SYM_LoadResult);
     bool hold = percent >= 0 && result != 0;
+    // the game waits on the builds alone
+    if (hold) gpu::BoostBuilds(kBoostMs);
     if (hold) W32(SYM_LoadResult, 0);
     GUEST_ORIG(Loading_Frame)(ctx, base);
     if (hold) W32(SYM_LoadResult, result);

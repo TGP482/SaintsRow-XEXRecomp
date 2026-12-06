@@ -2302,6 +2302,21 @@ const std::vector<ListedPipeline>& BuiltInPipelines() {
 
 std::filesystem::path PipelineListPath() { return app::ExeDir() / "pipeline_list.bin"; }
 
+// the built in list and every pipeline the player's own runs recorded beside the exe, each once; read before the
+// recorder rewrites that file
+const std::vector<ListedPipeline>& ListedEntries() {
+    static const std::vector<ListedPipeline> list = [] {
+        std::vector<char> file = ReadWhole(PipelineListPath());
+        std::vector<ListedPipeline> merged = BuiltInPipelines();
+        std::vector<ListedPipeline> recorded = ParsePipelineList(file.data(), file.size());
+        merged.insert(merged.end(), recorded.begin(), recorded.end());
+        std::unordered_set<uint64_t> seen;
+        std::erase_if(merged, [&](const ListedPipeline& e) { return !seen.insert(Hash64(&e, sizeof(e))).second; });
+        return merged;
+    }();
+    return list;
+}
+
 // what pipeline_list.bin holds so far, started from the built in list
 struct ListRecorder {
     std::ofstream out;
@@ -2309,14 +2324,13 @@ struct ListRecorder {
 };
 
 ListRecorder OpenRecorder() {
-    std::vector<char> file = ReadWhole(PipelineListPath());
-    std::vector<ListedPipeline> earlier = ParsePipelineList(file.data(), file.size());
-    if (earlier.empty()) earlier = BuiltInPipelines();
+    const std::vector<ListedPipeline>& earlier = ListedEntries();
     ListRecorder r;
     r.out.open(PipelineListPath(), std::ios::binary | std::ios::trunc);
     r.out.write(reinterpret_cast<const char*>(kPipelineListHeader), sizeof(kPipelineListHeader));
     for (const ListedPipeline& e : earlier) {
-        if (r.recorded.insert(Hash64(&e, sizeof(e))).second) r.out.write(reinterpret_cast<const char*>(&e), sizeof(e));
+        r.recorded.insert(Hash64(&e, sizeof(e)));
+        r.out.write(reinterpret_cast<const char*>(&e), sizeof(e));
     }
     r.out.flush();
     return r;
@@ -2356,16 +2370,58 @@ struct ListedCode {
     size_t dwords = 0;
 };
 
-// a recorded variant translated and compiled as a draw does it, so its DXIL and hash match the draw's
-std::vector<uint8_t> ListedDxil(uint64_t hash, const ListedCode& s, const ShaderOptions& opt) {
-    uint64_t key = VariantKey(hash, opt);
+// Direct3D 11 and Vulkan draw motion only with TAA, Vulkan also with FSR and frame generation
+bool TargetMotion(ShaderTarget target) {
+    bool spirv_motion = target == ShaderTarget::Spirv && (sr::Get().fsr || sr::Get().frame_generation);
+    return sr::Get().taa || spirv_motion;
+}
+
+// a recorded variant's options as target's draws ask for it; only Direct3D 12 binds samplers from the heap
+ShaderOptions TargetOptions(ShaderOptions opt, ShaderTarget target) {
+    if (target == ShaderTarget::Dxil) return opt;
+    opt.sampler_heap = false;
+    opt.motion = opt.motion && TargetMotion(target);
+    return opt;
+}
+
+const wchar_t* TargetProfile(ShaderTarget target, ShaderStage stage) {
+    if (target == ShaderTarget::Dxbc) return DxbcProfile(stage);
+    return target == ShaderTarget::Spirv ? SpirvProfile(stage) : Profile(stage);
+}
+
+uint64_t ListedVariantKey(uint64_t hash, const ShaderOptions& opt, ShaderTarget target) {
+    return Hash64(&target, sizeof(target), VariantKey(hash, opt));
+}
+
+// a recorded variant, built once however many entries share it
+struct ListedVariant {
+    std::once_flag once;
     ShaderInfo info;
-    std::vector<uint8_t> dxil;
-    if (FindTranslated(key, info, dxil)) return dxil;
-    std::string hlsl = TranslateShader(s.stage, s.code, s.dwords, opt, info);
-    if (!CompileHlsl(hlsl, Profile(s.stage), dxil)) return {};
-    KeepTranslation(key, info, KeyHlsl(hlsl, Profile(s.stage)));
-    return dxil;
+    std::vector<uint8_t> code;  // empty when it failed
+};
+std::mutex g_listed_variants_lock;
+std::unordered_map<uint64_t, std::unique_ptr<ListedVariant>> g_listed_variants;
+
+// translated and compiled as a draw does it, so its code and hash match the draw's; opt already TargetOptions'
+const ListedVariant& BuildListedVariant(uint64_t hash, const ListedCode& c, const ShaderOptions& opt,
+                                        ShaderTarget target) {
+    ListedVariant* v = nullptr;
+    {
+        std::lock_guard lock(g_listed_variants_lock);
+        auto& slot = g_listed_variants[ListedVariantKey(hash, opt, target)];
+        if (!slot) slot = std::make_unique<ListedVariant>();
+        v = slot.get();
+    }
+    std::call_once(v->once, [&] {
+        const wchar_t* profile = TargetProfile(target, c.stage);
+        std::string hlsl = TranslateShader(c.stage, c.code, c.dwords, opt, v->info, target);
+        if (!CompileHlsl(hlsl, profile, v->code, target)) {
+            v->code.clear();
+            return;
+        }
+        if (target == ShaderTarget::Dxil) KeepTranslation(VariantKey(hash, opt), v->info, KeyHlsl(hlsl, profile));
+    });
+    return *v;
 }
 
 // Direct3D 12's: made with the live renderer, while it is this one
@@ -2374,17 +2430,17 @@ void MakeListedDxil(const ListedPipeline& e, const ListedCode& vs_code, const Li
         std::shared_lock lock(g_d3d12_lock);
         if (!g_d3d12) return;
     }
-    std::vector<uint8_t> vs = ListedDxil(e.vs_shader, vs_code, e.vs_opt);
-    std::vector<uint8_t> ps;
-    if (ps_code) ps = ListedDxil(e.ps_shader, *ps_code, e.ps_opt);
-    if (vs.empty() || (ps_code && ps.empty())) return;
+    const ListedVariant& vs = BuildListedVariant(e.vs_shader, vs_code, e.vs_opt, ShaderTarget::Dxil);
+    const ListedVariant* ps = nullptr;
+    if (ps_code) ps = &BuildListedVariant(e.ps_shader, *ps_code, e.ps_opt, ShaderTarget::Dxil);
+    if (vs.code.empty() || (ps && ps->code.empty())) return;
     PipelineKey k = e.key;
-    k.vs = Hash64(vs.data(), vs.size());
-    k.ps = ps_code ? Hash64(ps.data(), ps.size()) : 0;
+    k.vs = Hash64(vs.code.data(), vs.code.size());
+    k.ps = ps ? Hash64(ps->code.data(), ps->code.size()) : 0;
     D3D12_SHADER_BYTECODE ps_bytes{};
-    if (ps_code) ps_bytes = {ps.data(), ps.size()};
+    if (ps) ps_bytes = {ps->code.data(), ps->code.size()};
     std::shared_lock lock(g_d3d12_lock);
-    if (g_d3d12) g_d3d12->MakeListed(k, {vs.data(), vs.size()}, ps_bytes);
+    if (g_d3d12) g_d3d12->MakeListed(k, {vs.code.data(), vs.code.size()}, ps_bytes);
 }
 
 // the entry's state as Vulkan's draws key it: a colour slot only where the pixel shader writes it
@@ -2411,24 +2467,12 @@ ListedState VulkanState(const PipelineKey& k, const ShaderInfo& ps, bool motion)
 // or, on Vulkan, FSR and frame generation
 void CompileListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
     if (e.key.stream_out) return;
-    bool spirv_motion = target == ShaderTarget::Spirv && (sr::Get().fsr || sr::Get().frame_generation);
-    bool motion = sr::Get().taa || spirv_motion;
-    auto compile = [motion, target](const ListedCode& c, ShaderOptions opt, ShaderInfo& info,
-                                    std::vector<uint8_t>& out) {
-        opt.sampler_heap = false;
-        opt.motion = opt.motion && motion;
-        std::string hlsl = TranslateShader(c.stage, c.code, c.dwords, opt, info, target);
-        const wchar_t* profile = target == ShaderTarget::Spirv ? SpirvProfile(c.stage) : DxbcProfile(c.stage);
-        return CompileHlsl(hlsl, profile, out, target);
-    };
-    ShaderInfo vs_info;
-    ShaderInfo ps_info;
-    std::vector<uint8_t> vs;
-    std::vector<uint8_t> ps;
-    bool ok = compile(vs_code, e.vs_opt, vs_info, vs);
-    if (ps_code) ok = compile(*ps_code, e.ps_opt, ps_info, ps) && ok;
-    if (!ok || target != ShaderTarget::Spirv) return;
-    MakeListedVulkan(VulkanState(e.key, ps_info, motion), vs, ps_code ? &ps : nullptr);
+    const ListedVariant& vs = BuildListedVariant(e.vs_shader, vs_code, TargetOptions(e.vs_opt, target), target);
+    const ListedVariant* ps = nullptr;
+    if (ps_code) ps = &BuildListedVariant(e.ps_shader, *ps_code, TargetOptions(e.ps_opt, target), target);
+    if (vs.code.empty() || (ps && ps->code.empty()) || target != ShaderTarget::Spirv) return;
+    ShaderInfo ps_info = ps ? ps->info : ShaderInfo{};
+    MakeListedVulkan(VulkanState(e.key, ps_info, TargetMotion(target)), vs.code, ps ? &ps->code : nullptr);
 }
 
 void BuildListed(const ListedPipeline& e, const ListedCode& vs_code, const ListedCode* ps_code, ShaderTarget target) {
@@ -2464,6 +2508,7 @@ struct ListedShaders {
     std::unordered_map<uint64_t, ListedCode> code;  // by Shader::hash
     std::unordered_map<uint64_t, std::vector<size_t>> uses;
     std::vector<bool> queued;
+    std::unordered_set<uint64_t> variants_queued;  // by ListedVariantKey
     bool started = false;
     bool live = false;  // a renderer listed for
     ShaderTarget target = ShaderTarget::Dxil;  // its compiler
@@ -2476,7 +2521,7 @@ std::atomic<uint32_t> g_listed_generation{0};  // a build queued for a renderer 
 ListedShaders& Listed() {
     static ListedShaders l = [] {
         ListedShaders made;
-        const std::vector<ListedPipeline>& list = BuiltInPipelines();
+        const std::vector<ListedPipeline>& list = ListedEntries();
         made.queued.resize(list.size());
         for (size_t i = 0; i < list.size(); i++) {
             made.uses[list[i].vs_shader].push_back(i);
@@ -2492,18 +2537,47 @@ const ListedCode* FindCode(const ListedShaders& l, uint64_t hash) {
     return it == l.code.end() ? nullptr : &it->second;
 }
 
-// on a build thread once both its shaders are known
+// on a build thread, so the entries sharing it find it built
+void QueueVariant(ListedShaders& l, uint64_t hash, const ShaderOptions& recorded) {
+    const ListedCode* c = FindCode(l, hash);
+    ShaderOptions opt = TargetOptions(recorded, l.target);
+    if (!l.variants_queued.insert(ListedVariantKey(hash, opt, l.target)).second) return;
+    g_listed_queued++;
+    Post([hash, c, opt, target = l.target, generation = g_listed_generation.load()] {
+        if (generation == g_listed_generation) BuildListedVariant(hash, *c, opt, target);
+        g_listed_done++;
+    });
+}
+
+// an entry's variants not queued yet, once both its shaders are known; RTAO's streamed out draws wait for a draw
+// outside Direct3D 12
+void QueueVariants(ListedShaders& l, size_t i) {
+    const ListedPipeline& e = ListedEntries()[i];
+    bool known = FindCode(l, e.vs_shader) && (!e.ps_shader || FindCode(l, e.ps_shader));
+    if (l.queued[i] || !known || (e.key.stream_out && l.target != ShaderTarget::Dxil)) return;
+    QueueVariant(l, e.vs_shader, e.vs_opt);
+    if (e.ps_shader) QueueVariant(l, e.ps_shader, e.ps_opt);
+}
+
+// on a build thread once both its shaders are known, behind its variants
 void QueueEntry(ListedShaders& l, size_t i) {
-    const ListedPipeline& e = BuiltInPipelines()[i];
+    const ListedPipeline& e = ListedEntries()[i];
     const ListedCode* vs = FindCode(l, e.vs_shader);
     const ListedCode* ps = e.ps_shader ? FindCode(l, e.ps_shader) : nullptr;
     if (l.queued[i] || !vs || (e.ps_shader && !ps)) return;
+    QueueVariants(l, i);
     l.queued[i] = true;
     g_listed_queued++;
     Post([&e, vs, ps, target = l.target, generation = g_listed_generation.load()] {
         if (generation == g_listed_generation) BuildListed(e, *vs, ps, target);
         g_listed_done++;
     });
+}
+
+// every variant ahead of every pipeline, so a pipeline seldom waits on another thread's compile
+void QueueAll(ListedShaders& l) {
+    for (size_t i = 0; i < l.queued.size(); i++) QueueVariants(l, i);
+    for (size_t i = 0; i < l.queued.size(); i++) QueueEntry(l, i);
 }
 
 ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PipelineKey& k, const Variant& vs, const Variant* ps) {
@@ -6474,7 +6548,7 @@ void StartListedPipelines() {
     for (const ArchiveShader& a : ArchiveShaders()) {
         l.code.try_emplace(a.hash, ListedCode{a.stage, a.code.data(), a.code.size()});
     }
-    for (size_t i = 0; i < BuiltInPipelines().size(); i++) QueueEntry(l, i);
+    QueueAll(l);
 }
 
 void QueueListed(const Shader& s) {
@@ -6495,7 +6569,8 @@ void ListPipelinesFor(ShaderTarget target) {
     g_listed_generation++;
     if (!l.started) return;
     std::fill(l.queued.begin(), l.queued.end(), false);
-    for (size_t i = 0; i < BuiltInPipelines().size(); i++) QueueEntry(l, i);
+    l.variants_queued.clear();
+    QueueAll(l);
 }
 
 }  // namespace gpu

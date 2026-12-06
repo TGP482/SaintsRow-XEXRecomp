@@ -39,7 +39,7 @@ void LoadSettings(const void* table) {
     s.skip_intros = t["skip_intros"].value_or(s.skip_intros);
     s.tutorials = t["tutorials"].value_or(s.tutorials);
     s.achievement_notification = t["achievement_notification"].value_or(s.achievement_notification);
-    s.minimap_size = std::min(t["minimap_size"].value_or(s.minimap_size), 2u);
+    s.minimap_size = std::min(t["minimap_size"].value_or(s.minimap_size), 3u);
     s.fps_counter = t["fps_counter"].value_or(s.fps_counter);
     s.hdr_output = t["hdr_output"].value_or(s.hdr_output);
     s.colour_blind = std::min(t["colour_blind"].value_or(s.colour_blind), 3u);

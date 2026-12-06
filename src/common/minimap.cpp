@@ -20,7 +20,8 @@ constexpr uint32_t kVertexStride = 0x1C;  // x, y first
 constexpr uint32_t kBitmapEntry = 0x14;   // BitmapSizes: u32 width, height
 constexpr uint32_t kMostBitmaps = 0x4000;
 constexpr uint32_t kMostSide = 4096;  // texels; past it the bitmap is not loaded
-constexpr float kScales[] = {1.0f, 0.93636364f, 0.87272727f};  // large as the game, medium halfway, small
+// large as the game, medium halfway, small, very small one more step
+constexpr float kScales[] = {1.0f, 0.93636364f, 0.87272727f, 0.80909091f};
 
 struct Batch {
     uint32_t vertices;

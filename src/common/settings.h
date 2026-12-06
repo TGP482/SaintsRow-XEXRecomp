@@ -9,7 +9,7 @@ namespace sr {
 struct Settings {
     bool skip_intros = false;  // the THQ and Volition logo movies and the legal screen at boot
     bool tutorials = true;  // the help boxes that explain the game as it goes
-    uint32_t minimap_size = 0;  // 0 large as the game, 1 medium, 2 small
+    uint32_t minimap_size = 0;  // 0 large as the game, 1 medium, 2 small, 3 very small
     bool fps_counter = false;  // the frame rate at the top left
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia

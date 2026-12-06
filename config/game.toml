@@ -172,6 +172,9 @@ Draw_SetColour                       = 0x8263E7D8  # (r, g, b, a) for the 2D dra
 Screen_Size                          = 0x8263D818  # the 2D target's {width, height}
 Screen_SafeX                         = 0x8263DEB8  # the side margin in pixels
 Screen_SafeY                         = 0x8263DFB0  # the top and bottom margin in pixels
+# loading screens hold while recorded pipelines compile (src/common/loading_shaders.cpp), with Text_Draw and Text_Measure
+Loading_Frame                        = 0x82282498  # game state 7's frame: its screen until LoadResult is set, then the fade out and the next state
+Screen_SafeBottom                    = 0x8263E028  # the last line above the bottom margin, where the GAME_LOADING label ends (821FF568)
 # the mouse in the game's menus (src/common/menu_mouse.cpp), with Text_Draw, Input_Held and Input_Confirm
 Menu_DrawList                        = 0x82289F50  # (list, f1 centre x, f2 centre y, f3 width, f4 height, f5 alpha) its rows
 Text_DrawCentred                     = 0x8228E2C0  # (text, font) f1 centre x, f2 centre y, f3 scale
@@ -339,6 +342,7 @@ Objects = 0x830866D4  # object pointer per handle's low 16 bits, 0x10 apart, 0x1
 AnimPlayersLive = 0x8283E7C4  # the anim players in use, a ring through +0x1F50 (826F38D0)
 ParticleSystems = 0x829CD0E4  # the live particle systems, a ring through +0x120 (8217D0C8)
 GameMs = 0x83710328  # u32 ms of game time Frame_Limit adds up; Frame_Build hands it to the particles (827DDC18)
+LoadResult = 0x827B0954  # s32, 0 while state 7 loads, then 1 for the game, -1 for the front end (82282498)
 LegalBitmap = 0x827D5EE0  # s32, the legal screen the startup draw (821FF2A0) fades over the first load, -1 for none
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
 PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)

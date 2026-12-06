@@ -148,6 +148,7 @@ enum RowId {
     kShadowFilter,
     kDrawDistance,
     kItemGlow,
+    kShaderCompilation,
     kSkipIntros,
     kTutorials,
     kAchievementNotification,
@@ -210,6 +211,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kShadowFilter, "SHADOW FILTERING"},
     {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Value, kItemGlow, "ITEM GLOW"},
+    {Kind::Value, kShaderCompilation, "SHADER COMPILATION"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kTutorials, "TUTORIALS"},
@@ -658,6 +660,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().item_glow, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().item_glow));
             break;
+        case kShaderCompilation:
+            Flip(Get().loading_shaders, step);
+            std::snprintf(text, sizeof(text), "%s", Get().loading_shaders ? "LOADING SCREENS" : "ASYNC");
+            break;
         case kAntiAliasing:
             StepAntiAliasing(s, step, text);
             break;
@@ -855,6 +861,7 @@ void RestoreDefaults(int page) {
     Get().shadow_filter = Settings{}.shadow_filter;
     Get().draw_distance = Settings{}.draw_distance;
     Get().item_glow = Settings{}.item_glow;
+    Get().loading_shaders = Settings{}.loading_shaders;
     s.fps_cap = def.fps_cap;
     Get().fps_counter = Settings{}.fps_counter;
     s.msaa = def.msaa;

@@ -23,6 +23,7 @@ struct Settings {
     uint32_t shadow_filter = 0;  // the sun shadow map's edges, kFilterSharp as the game
     uint32_t draw_distance = 1;  // multiplier on the game's object draw, LOD and shadow distances, 1 is stock
     bool item_glow = true;  // the glow on dropped cash and weapons
+    bool loading_shaders = true;  // the recorded shaders and pipelines compile while loading screens hold, else async
     bool achievement_notification = true;  // the popup when an achievement unlocks
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     uint32_t fov = 75;  // horizontal degrees at 16:9, 45 to 140; 75 is the game's on foot

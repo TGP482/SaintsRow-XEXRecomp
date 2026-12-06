@@ -16,12 +16,6 @@ namespace {
 
 constexpr const char* kShaderArchive = "game:\\packfiles\\shaders.vpp_xbox2";
 
-struct ArchiveShader {
-    ShaderStage stage = ShaderStage::Vertex;
-    std::vector<uint32_t> code;
-    int8_t vpos = -1;  // pixel: the register VPOS lands in, as a draw links it
-};
-
 uint32_t Be32(const std::vector<uint8_t>& b, size_t at) {
     uint32_t v;
     std::memcpy(&v, &b[at], 4);
@@ -45,20 +39,12 @@ std::vector<ArchiveShader> ReadArchive(const std::vector<uint8_t>& file) {
         a.stage = magic & 1 ? ShaderStage::Vertex : ShaderStage::Pixel;
         a.code.resize(code_bytes / 4);
         for (size_t i = 0; i < a.code.size(); i++) a.code[i] = Be32(file, code_at + i * 4);
+        a.hash = Hash64(a.code.data(), a.code.size() * 4);
         // SQ_PROGRAM_CNTL param_gen, the register from SQ_CONTEXT_MISC
         bool vpos = Be32(file, info + XDK_ShaderInfo_ProgramControl) >> 18 & 1;
         if (vpos) a.vpos = int8_t(Be32(file, info + XDK_ShaderInfo_ContextMisc) >> 8 & 0xFF);
         shaders.push_back(std::move(a));
     }
-    return shaders;
-}
-
-const std::vector<ArchiveShader>& ArchiveShaders() {
-    static const std::vector<ArchiveShader> shaders = [] {
-        std::vector<uint8_t> file;
-        if (!kernel::ReadGameFile(kShaderArchive, file)) return std::vector<ArchiveShader>{};
-        return ReadArchive(file);
-    }();
     return shaders;
 }
 
@@ -74,6 +60,15 @@ void Build(const ArchiveShader& a, ShaderTarget target, bool sampler_heap, const
 }
 
 }  // namespace
+
+const std::vector<ArchiveShader>& ArchiveShaders() {
+    static const std::vector<ArchiveShader> shaders = [] {
+        std::vector<uint8_t> file;
+        if (!kernel::ReadGameFile(kShaderArchive, file)) return std::vector<ArchiveShader>{};
+        return ReadArchive(file);
+    }();
+    return shaders;
+}
 
 void BuildArchiveShaders(ShaderTarget target, bool sampler_heap, const wchar_t* vs_profile, const wchar_t* ps_profile) {
     static std::atomic<bool> started[kShaderTargets];

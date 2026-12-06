@@ -192,6 +192,11 @@ MainMenu_Process                     = 0x822861F0  # (state) each frame: moves t
 Screen_Push                          = 0x8229B6C8  # (screen, 1) opens a screen over the current one
 QuitBox_Result                       = 0x822B6DE0  # (1 yes, 2 back) the quit dialog's callback
 Strings_Get                          = 0x8251EBC8  # (key) its UTF-16 text in the game's language
+# the DOWNLOADABLE CONTENT page without its marketplace row (src/common/downloads_menu.cpp), with Strings_Get
+Downloads_Enter                      = 0x82327E08  # the page entered: its row 0, Live_SignInUpdate, then Downloads_Build
+Downloads_Build                      = 0x823277F0  # its rows, the one DownloadsCursor names selected, then its prompts
+Downloads_Input                      = 0x82327F80  # the page each frame: Live_SignInUpdate, then its row by DownloadsCursor
+Live_SignInUpdate                    = 0x82337C68  # latches LiveSignedIn from the sign in state, true when it changed
 # the boot movies (src/common/intro.cpp)
 Movie_Play                           = 0x821FB318  # (name, file, fullscreen), opens and starts a Bink movie
 IntroFirstMovie_return               = 0x82282798  # 822826B0 starts logo_thq_hd.bik
@@ -305,6 +310,9 @@ MenuFreeItems = 0x82FFB6BC  # the ring of list items Menu_AddItem takes from
 ArrowLeftBitmap = 0x82FFE5D0  # u32, the bitmap of a value row's left arrow (82292168)
 ArrowRightBitmap = 0x82FFE5D4  # u32, its right arrow
 DisplayCursor = 0x8370EB28  # u32, the DISPLAY page's own row beside the list's (8370DDCC +0xD5C)
+DownloadsCursor = 0x8370E864  # u32, the DOWNLOADABLE CONTENT page's own row: 0 the marketplace, 1 the downloaded content
+MarketplaceKey = 0x82068B74  # the string key of that page's Open Xbox Live Marketplace row
+LiveSignedIn = 0x827AED68  # u8, signed in to Xbox Live; the page opens downloaded content and hides SIGN IN only with it
 MenuState = 0x8370DDB0  # u32, the front end's menu state: 0x15 OPTIONS, 0x16 CONTROLS
 MenuStateNow = 0x8370DDAC  # u32, the menu state running now
 InfoItems = 0x8370E220  # 6 UTF-16 pointers, the pause INFO tab's items (822C7E80), ACHIEVEMENTS last
@@ -655,3 +663,4 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x8370EA34 = 0x835F341C  # SchemePageVehicle
 0x8282B4F4 = 0x8284BE3C  # OptionsStepTimer
 0x8370EB28 = 0x835F3510  # DisplayCursor
+0x8370E864 = 0x835F324C  # DownloadsCursor

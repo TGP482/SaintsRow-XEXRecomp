@@ -10,7 +10,7 @@ using namespace kernel;
 
 namespace {
 
-constexpr char kText[] = "XEX Recomp V1";
+constexpr char kText[] = "XEX Recomp V2";
 constexpr float kScale = 0.67f;  // the logo's own scale
 constexpr uint32_t kScreenHeight = 4;  // Screen_Size returns {s32 width, s32 height}
 

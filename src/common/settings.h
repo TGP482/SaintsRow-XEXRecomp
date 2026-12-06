@@ -23,6 +23,7 @@ struct Settings {
     uint32_t shadow_filter = 0;  // the sun shadow map's edges, kFilterSharp as the game
     uint32_t draw_distance = 1;  // multiplier on the game's object draw, LOD and shadow distances, 1 is stock
     bool item_glow = true;  // the glow on dropped cash and weapons
+    bool depth_of_field = true;  // the cutscenes' blur on what is out of focus
     bool loading_shaders = true;  // the recorded shaders and pipelines compile while loading screens hold, else async
     bool achievement_notification = true;  // the popup when an achievement unlocks
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary

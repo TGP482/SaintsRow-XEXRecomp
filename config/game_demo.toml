@@ -297,6 +297,7 @@ Draw2DImmediate = 0x8273A190
 Draw2DState = 0x82776680
 FadeAmount = 0x83760698
 FadeState = 0x83760694
+FbParamsRender = 0x82970E48
 FloatOne = 0x8207FB54
 FloatZero = 0x8207FB48
 FogColour = 0x8274C6EC
@@ -436,6 +437,10 @@ call = "MotionSceneEnd"
 [[hook]]  # 82180B78 after 824A7390, the scene's end when it drew no effects
 at = 0x82180D28
 call = "MotionSceneEnd"
+
+[[hook]]  # Frame_Build (82177348) once it copied the full screen effect params for the renderer
+at = 0x8217762C
+call = "DepthOfFieldCopied"
 
 [[hook]]  # the render loop (82177A00) past the scene, before it draws the 2D the game queued
 at = 0x82177B70

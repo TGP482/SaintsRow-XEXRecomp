@@ -302,6 +302,7 @@ Screen = 0x82839930  # the screen info Screen_Size gives off the render thread, 
 Draw2DState = 0x82839AA0  # what every 2D draw passes
 ScreenCopies = 0x840B5040  # six copies of it Screen_CopyStride apart, which 8263DCF0 selects for render targets
 HudShown = 0x827AEDF2  # u8, the show_hud console toggle the game sets for films and menus
+FbParamsRender = 0x829D4D78  # the full screen effects' params the renderer draws with, Frame_Build copies them each frame
 ItemGlows = 0x827AD06F  # u8, the Item_glows console toggle, set by default; only Items_Render reads it
 ConsoleSliding = 0x83710222  # u8, the console's draw (826261D0) slides it toward ConsoleOpen's state while set
 ConsoleOpen = 0x83710223  # u8, the debug console is down and reads the keys; retail never sets it
@@ -496,6 +497,10 @@ call = "MotionSceneEnd"
 at = 0x82193C2C
 call = "MotionSceneEnd"
 
+[[hook]]  # Frame_Build once it copied the game's full screen effect params for the renderer (src/game/depth_of_field.cpp)
+at = 0x82188C10
+call = "DepthOfFieldCopied"
+
 [[hook]]  # the render loop (82188FB8) past the scene, before it draws the 2D the game queued
 at = 0x821891D8
 call = "MotionHudBegin"
@@ -638,6 +643,7 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x82282798 = 0x822933DC  # IntroFirstMovie_return, after Movie_Play
 0x82191400 = 0x821A19C0  # MotionPassStart, the fog end's load
 0x821891D8 = 0x8219962C  # MotionHudBegin, the 2D queue's count load
+0x82188C10 = 0x82198F58  # DepthOfFieldCopied, after the params' copy
 # data only reached from a base address: 829E1348 moved to 82A01DD0, 82FF5EC8 to 82ED8B68, 830866C8 to 82F6A5E0
 0x829E1370 = 0x82A01DF8  # BasePassSlot
 0x829E1374 = 0x82A01DFC  # BasePassGroup

@@ -1185,7 +1185,7 @@ private:
     static bool Taa() { return sr::Get().taa; }
     void BeginMotion(const State& s, const MotionCamera& camera);
     void EndMotion(const State& s);
-    void EndScene(const State& s);
+    void EndScene(const State& s, const MotionBlur& blur);
     bool EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples);
     bool MotionWanted(const State& s, const ShaderInfo& ps) const;
     bool MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs, Variant*& ps);
@@ -1193,6 +1193,7 @@ private:
     void CompleteMotion(Target& depth, const DrawConstants& d);
     void ResolveTemporal(Target& scene);
     void ResolveDither(Target& scene, fsr::Frame& f);
+    void BlurMotion(Target& out, const MotionBlur& blur);
     void DrawStretched(PassSrc src, Target& out);
     bool DrawSharpened(PassSrc src, PassSrc alpha, const float shift[2], Target& out);
 
@@ -1202,7 +1203,7 @@ private:
     float BaseScale() const;
     float SceneScale() const;
     void BeginScene() { upscale_.scene = Fsr(); }
-    void Upscale(Target& scene, Target* depth);
+    Target* Upscale(Target& scene, Target* depth);
     bool SceneInputs(Target& color, Target* depth, fsr::Frame& f);
     Image& SceneDepth(Target& depth) { return motion_.samples > 1 ? motion_.depth.img : depth.img; }
     bool EnsureUpscaled(uint32_t w, uint32_t h);
@@ -1380,6 +1381,7 @@ private:
         uint32_t jitters = 0;
         bool reset = true;  // nothing carries over from the last frame
     } taa_;
+    PassTarget blurred_;  // MOTION BLUR's frame, at the size of what it blurs
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
     bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
@@ -4181,7 +4183,8 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
         return;
     }
     if (flags & kClearSceneEnd) {
-        EndScene(s);
+        OcclusionArgs a = rect ? UnpackOcclusion(color, z, stencil, *rect) : OcclusionArgs{};
+        EndScene(s, {a.proj[0], a.proj[1]});
         return;
     }
     if (flags & kClearOcclusion) {
@@ -5678,8 +5681,9 @@ void VulkanBackend::EndMotion(const State& s) {
     }
 }
 
-// the scene's end: its motion completed, then TAA over its colour target or FSR into the title's; once a frame
-void VulkanBackend::EndScene(const State& s) {
+// the scene's end: its motion completed, then TAA over its colour target or FSR into the title's, then MOTION BLUR;
+// once a frame
+void VulkanBackend::EndScene(const State& s, const MotionBlur& blur) {
     if (!motion_.open && !upscale_.scene) return;
     EndMotion(s);
     uint32_t height = TargetHeight(s);
@@ -5688,9 +5692,12 @@ void VulkanBackend::EndScene(const State& s) {
     fsr::Frame f;
     // read before TAA's resolve, which sets the next reset
     bool inputs = generation_swap_ && !upscale_.scene && rt && SceneInputs(*rt, ds, f);
-    if (upscale_.scene && rt) Upscale(*rt, ds);
-    else if (Taa() && motion_.completed && rt && rt->key == motion_.rt_key) ResolveTemporal(*rt);
+    bool ours = motion_.completed && rt && rt->key == motion_.rt_key;
+    Target* shown = rt;
+    if (upscale_.scene && rt) shown = Upscale(*rt, ds);
+    else if (Taa() && ours) ResolveTemporal(*rt);
     if (inputs) PrepareGeneration(f, *ds);
+    if (ours && shown && blur.scale > 0) BlurMotion(*shown, blur);
     upscale_.scene = false;
     jitter_[0] = 0;
     jitter_[1] = 0;
@@ -5841,6 +5848,16 @@ void VulkanBackend::ResolveDither(Target& scene, fsr::Frame& f) {
     f.color = {nullptr, uint32_t(kTaaFormat), scene.w, scene.h, taa_.history[0].img.image};
 }
 
+// MOTION BLUR
+
+// the scene smeared along this frame's motion, drawn aside and stretched back over itself
+void VulkanBackend::BlurMotion(Target& out, const MotionBlur& blur) {
+    if (out.samples > 1 || !EnsurePassTarget(blurred_, kTaaFormat, out.w, out.h)) return;
+    const float p[8] = {blur.scale, blur.most};
+    if (!FullPass(kMotionBlurHlsl, "vs", "blur", Out(blurred_), {Src(out), Src(motion_.done)}, p)) return;
+    DrawStretched(Src(blurred_), out);
+}
+
 // src over the whole of out
 void VulkanBackend::DrawStretched(PassSrc src, Target& out) {
     PassConstants c;
@@ -5886,14 +5903,14 @@ float VulkanBackend::SceneScale() const {
 
 // the scene's colour upscaled into the title's target of its surface, which the rest of the frame draws on, and its
 // depth over the title's, which the glow tests against
-void VulkanBackend::Upscale(Target& scene, Target* depth) {
+Target* VulkanBackend::Upscale(Target& scene, Target* depth) {
     fsr::Frame f;
     // while the scene's targets are still its own, which the motion's key names
     bool inputs = scene.samples == 1 && SceneInputs(scene, depth, f);
     upscale_.scene = false;
     Target* out = EnsureTarget(scene.surface, false, scene.width, scene.height);
     Target* out_depth = depth ? EnsureTarget(depth->surface, true, depth->width, depth->height) : nullptr;
-    if (!out) return;
+    if (!out) return nullptr;
     ApplySpanClear(*out);
     bool ok = false;
     if (inputs && EnsureUpscaled(out->w, out->h)) {
@@ -5918,6 +5935,7 @@ void VulkanBackend::Upscale(Target& scene, Target* depth) {
     if (!ok) DrawStretched(Src(scene), *out);
     else if (!DrawSharpened(upscaled, Src(scene), shift, *out)) DrawStretched(upscaled, *out);
     if (out_depth) CopyDepth(*depth, *out_depth);
+    return out;
 }
 
 // the scene's colour, depth and motion as FSR reads them; false without this scene's motion

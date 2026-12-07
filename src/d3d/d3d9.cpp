@@ -704,7 +704,7 @@ constexpr size_t kBoolBytes = 8 * 4;
 constexpr size_t kLoopBytes = 32 * 4;
 constexpr size_t kFetchBytes = 32 * 6 * 4;
 
-enum class RecordedOp { Draw, Clear, Resolve };
+enum class RecordedOp { Draw, Clear, Resolve, BeginQuery, EndQuery };
 
 struct Recorded {
     Recorded() {}  // bank_bytes left unset, only CopyBanks fills what is read
@@ -724,6 +724,7 @@ struct Recorded {
     std::vector<uint8_t> vertices;  // a BeginVertices draw's copy of what the title wrote
     std::vector<uint8_t> indices;   // and a BeginIndexedVertices draw's indices
     std::vector<GpuLoad> loads;     // read again each time it runs, as the GPU does
+    uint32_t query = 0;             // the title's query a BeginQuery or EndQuery is for
 
     // as constructed, keeping what the vectors hold allocated
     void Reset() {
@@ -743,6 +744,7 @@ struct Recorded {
         vertices.clear();
         indices.clear();
         loads.clear();
+        query = 0;
     }
 };
 
@@ -1048,24 +1050,34 @@ bool VerticesEnded(uint32_t dev) {
     return it != g_pending.end() && R32(dev + kDevRingWrite) != it->second.ring_at;
 }
 
-// a command buffer's list on the render thread, in order, after the BeginVertices draws its recording left; the
-// title goes on as the GPU's commands would run behind it
-void Replay(uint32_t dev, uint32_t buffer) {
-    std::lock_guard lock(g_lock);
-    FlushVertices(dev);
-    std::vector<uint32_t> recording;
-    for (auto& [d, p] : g_pending) {
-        if (p.buffer == buffer) recording.push_back(d);
+// Occlusion queries count on the host; other types stay with the library
+struct TitleQuery {
+    uint32_t slot = 0;          // the host's, kept for life
+    bool end_recorded = false;  // its end waits in a command buffer that has not run
+};
+std::unordered_map<uint32_t, TitleQuery> g_queries;  // by the title's query, under g_lock
+
+TitleQuery& QueryOf(uint32_t query) {
+    return g_queries.try_emplace(query, TitleQuery{uint32_t(g_queries.size())}).first->second;
+}
+
+// under g_lock, in order with the draws handed to the renderer
+void RunQuery(uint32_t query, bool begin) {
+    TitleQuery& q = QueryOf(query);
+    if (begin) {
+        Backend()->BeginQuery(q.slot);
+        return;
     }
-    for (uint32_t d : recording) FlushVertices(d);
-    auto it = g_buffers.find(buffer);
-    if (it == g_buffers.end() || it->second.Now().size() == 0) return;
-    std::shared_ptr<Commands> list = it->second.lists[it->second.at];
-    size_t size = list->size();
-    RunTiling tiling = TilingNow();
-    Backend()->Run([list, size, tiling](gpu::Backend& renderer, uint64_t fences) {
+    q.end_recorded = false;
+    Backend()->EndQuery(q.slot);
+}
+
+// a command buffer's commands from up to to, on the render thread
+void ReplayRun(const std::shared_ptr<Commands>& list, size_t from, size_t to, const RunTiling& tiling) {
+    if (from == to) return;
+    Backend()->Run([list, from, size = to, tiling](gpu::Backend& renderer, uint64_t fences) {
         // a run of draws goes as one batch, which the renderer may record on several threads
-        for (size_t i = 0; i < size;) {
+        for (size_t i = from; i < size;) {
             size_t end = i;
             while (end < size && (*list)[end].op == RecordedOp::Draw) end++;
             if (end == i) {
@@ -1090,6 +1102,33 @@ void Replay(uint32_t dev, uint32_t buffer) {
             i = end;
         }
     });
+}
+
+// a command buffer's list on the render thread, in order, after the BeginVertices draws its recording left; the
+// title goes on as the GPU's commands would run behind it
+void Replay(uint32_t dev, uint32_t buffer) {
+    std::lock_guard lock(g_lock);
+    FlushVertices(dev);
+    std::vector<uint32_t> recording;
+    for (auto& [d, p] : g_pending) {
+        if (p.buffer == buffer) recording.push_back(d);
+    }
+    for (uint32_t d : recording) FlushVertices(d);
+    auto it = g_buffers.find(buffer);
+    if (it == g_buffers.end() || it->second.Now().size() == 0) return;
+    std::shared_ptr<Commands> list = it->second.lists[it->second.at];
+    size_t size = list->size();
+    RunTiling tiling = TilingNow();
+    // queries go between the runs, so the title's poll sees them in order
+    size_t from = 0;
+    for (size_t i = 0; i < size; i++) {
+        Recorded& r = (*list)[i];
+        if (r.op != RecordedOp::BeginQuery && r.op != RecordedOp::EndQuery) continue;
+        ReplayRun(list, from, i, tiling);
+        from = i + 1;
+        RunQuery(r.query, r.op == RecordedOp::BeginQuery);
+    }
+    ReplayRun(list, from, size, tiling);
 }
 
 void Draw(uint32_t dev, gpu::DrawArgs& a, uint32_t up_data = 0, uint32_t up_bytes = 0, uint32_t up_stride = 0) {
@@ -1900,11 +1939,6 @@ HLE_FUNC(D3D_SetDefaultRegisters) {
 }
 #endif
 
-// Occlusion queries count on the host; other types stay with the library
-namespace {
-std::unordered_map<uint32_t, uint32_t> g_queries;  // the library's query to its own host slot, kept for life
-}
-
 PPC_EXTERN_FUNC(GUEST_ORIG(D3DQuery_Issue));
 PPC_EXTERN_FUNC(GUEST_ORIG(D3DQuery_GetData));
 
@@ -1917,14 +1951,29 @@ PPC_FUNC(GUEST(D3DQuery_Issue)) {
         return;
     }
     std::lock_guard lock(g_lock);
-    gpu::Backend* backend = Backend();
-    if (flags & 2) {
-        uint32_t slot = g_queries.try_emplace(query, uint32_t(g_queries.size())).first->second;
-        backend->BeginQuery(slot);
-    }
-    auto it = g_queries.find(query);
-    if (flags & 1 && it != g_queries.end()) backend->EndQuery(it->second);
+    if (flags & 2) RunQuery(query, true);
+    if (flags & 1 && g_queries.contains(query)) RunQuery(query, false);
 }
+
+#ifdef SUB_D3D_ZPassReport
+// (device, query, which): 1 begins an occlusion query, 0 ends it; a title that inlines Issue calls it itself
+PPC_FUNC(GUEST(D3D_ZPassReport)) {
+    uint32_t dev = uint32_t(ctx.r[3]);
+    uint32_t query = uint32_t(ctx.r[4]);
+    bool begin = uint32_t(ctx.r[5]) == 1;
+    std::lock_guard lock(g_lock);
+    FlushVertices(dev);
+    uint32_t buffer = RecordingTo(dev);
+    if (!buffer) {
+        RunQuery(query, begin);
+        return;
+    }
+    Recorded& r = g_buffers[buffer].Now().Add();
+    r.op = begin ? RecordedOp::BeginQuery : RecordedOp::EndQuery;
+    r.query = query;
+    if (!begin) QueryOf(query).end_recorded = true;
+}
+#endif
 
 // (query, data, size, flags): S_FALSE while pending
 PPC_FUNC(GUEST(D3DQuery_GetData)) {
@@ -1937,7 +1986,8 @@ PPC_FUNC(GUEST(D3DQuery_GetData)) {
     std::lock_guard lock(g_lock);
     auto it = g_queries.find(query);
     uint32_t samples = 0;
-    bool done = it == g_queries.end() || Backend()->QueryResult(it->second, samples);
+    bool done = it == g_queries.end();
+    if (!done && !it->second.end_recorded) done = Backend()->QueryResult(it->second.slot, samples);
     if (done && data) W32(data, samples);
     ctx.r[3] = done ? 0 : kHrPending;
 }

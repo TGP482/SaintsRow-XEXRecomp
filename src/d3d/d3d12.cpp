@@ -569,6 +569,7 @@ size_t KeptSlot(const void* data, uint64_t a, uint64_t b) {
 struct Query {
     uint64_t fence = 0;  // submission the result is resolved in, 0 while recording
     bool open = false;
+    float scale = 1;  // host samples per title sample of its draws
 };
 
 uint64_t ResolvedKey(uint32_t base, uint64_t key) { return uint64_t(base) | key << 32; }
@@ -1415,6 +1416,7 @@ private:
     ComPtr<ID3D12Resource> query_read_;
     Query queries_[kQueryCount];
     uint32_t open_queries_ = 0;  // a query begun and ended in one command list keeps batches whole
+    float query_scale_ = 1;      // host samples per title sample of the last draw a query counted
 
     std::chrono::steady_clock::time_point fps_start_ = std::chrono::steady_clock::now();
     uint32_t fps_frames_ = 0;
@@ -4141,6 +4143,10 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
     if (cap_ && bound.rt) CapStep(bound.rt);
     FillKeyStates(s, bound.scale, k);
     if (!k.ds_format) k.depth_control = 0;
+    if (open_queries_) {
+        uint32_t title_samples = SurfaceSamples(s);
+        query_scale_ = bound.scale * bound.scale * HostSamples(title_samples) / title_samples;
+    }
     D3D12_PRIMITIVE_TOPOLOGY topo;
     uint32_t count = 0;
     uint32_t min = 0;
@@ -6659,6 +6665,7 @@ void D3D12Backend::BeginQuery(uint32_t q) {
     q %= kQueryCount;
     if (!queries_[q].open) open_queries_++;
     queries_[q] = {0, true};
+    query_scale_ = 1;
     L().cl->BeginQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, q);
 }
 
@@ -6666,6 +6673,7 @@ void D3D12Backend::EndQuery(uint32_t q) {
     q %= kQueryCount;
     if (!queries_[q].open) return;
     queries_[q].open = false;
+    queries_[q].scale = query_scale_;
     open_queries_--;
     L().cl->EndQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, q);
     L().cl->ResolveQueryData(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, q, 1, query_read_.Get(), q * 8ull);
@@ -6683,7 +6691,8 @@ bool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {
     D3D12_RANGE range{q * 8ull, q * 8ull + 8};
     uint64_t* p = nullptr;
     if (FAILED(query_read_->Map(0, &range, reinterpret_cast<void**>(&p)))) return false;
-    samples = uint32_t(std::min<uint64_t>(p[q], UINT32_MAX));
+    // the title compares counts in its own samples
+    samples = uint32_t(std::min<double>(std::round(double(p[q]) / query.scale), UINT32_MAX));
     D3D12_RANGE none{0, 0};
     query_read_->Unmap(0, &none);
     return true;

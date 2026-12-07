@@ -15,7 +15,6 @@ releases = ["game_demo.toml"]  # the demo, run by the same executable from its o
 [functions]
 "0x825D14A0" = "D3D::SetFVF"
 "0x825CFF98" = "D3D::SetStreamSource"
-"0x825D4218" = "D3D::ZPassReport"           # Query Issue's packet, Issue itself inlined into the title
 "0x825E25B0" = "D3D::InitializeEngines"
 "0x825D3218" = "D3D::SubmitIndirect"
 
@@ -49,6 +48,7 @@ D3DDevice_SetViewport               = 0x825CFD70
 D3DDevice_Swap                      = 0x825E54A8
 D3DQuery_GetData                    = 0x825D4748
 D3DQuery_Issue                      = 0  # inlined into the title, which calls ZPassReport 825D4218 itself
+D3D_ZPassReport                     = 0x825D4218  # (device, query, 1 begin or 0 end), Issue's packet
 # XAudio, mixed by the host
 XAudioCreateSourceVoice              = 0x82604E10
 XAudioCreateSubmixVoice              = 0x82604E70

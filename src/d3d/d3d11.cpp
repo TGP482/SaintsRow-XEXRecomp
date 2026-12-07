@@ -723,6 +723,8 @@ private:
     ComPtr<ID3D11DepthStencilState> pass_stencil_;   // stencil EQUAL, nothing written
     std::vector<ComPtr<ID3D11Query>> queries_ = std::vector<ComPtr<ID3D11Query>>(kQuerySlots);
     std::vector<uint8_t> open_ = std::vector<uint8_t>(kQuerySlots);
+    std::vector<float> query_scales_ = std::vector<float>(kQuerySlots, 1.0f);  // host samples per title sample
+    float query_scale_ = 1;  // of the last draw
 
     // the Direct3D 12 renderer's passes, by where their HLSL and entry names live
     struct FullShaders {
@@ -2142,6 +2144,8 @@ void D3D11Backend::Draw(const State& s, const DrawArgs& a) {
     if (!vso || (ps && !pso)) return;
     FillKeyStates(s, bound.scale, k);
     if (!bound.ds) k.depth_control = 0;
+    uint32_t title_samples = SurfaceSamples(s);
+    query_scale_ = bound.scale * bound.scale * HostSamples(title_samples) / title_samples;
     // the draw's uploads fit before either ring starts over
     Reserve(data_, kDrawData);
     Reserve(consts_, kDrawConsts);
@@ -3514,6 +3518,7 @@ void D3D11Backend::BeginQuery(uint32_t q) {
         if (FAILED(dev_->CreateQuery(&qd, &queries_[q]))) return;
     }
     open_[q] = 1;
+    query_scale_ = 1;
     ctx_->Begin(queries_[q].Get());
 }
 
@@ -3521,6 +3526,7 @@ void D3D11Backend::EndQuery(uint32_t q) {
     q %= kQuerySlots;
     if (!open_[q]) return;
     open_[q] = 0;
+    query_scales_[q] = query_scale_;
     ctx_->End(queries_[q].Get());
 }
 
@@ -3529,7 +3535,8 @@ bool D3D11Backend::QueryResult(uint32_t q, uint32_t& samples) {
     if (open_[q] || !queries_[q]) return false;
     UINT64 count = 0;
     if (ctx_->GetData(queries_[q].Get(), &count, sizeof(count), 0) != S_OK) return false;
-    samples = uint32_t(std::min<UINT64>(count, UINT32_MAX));
+    // the title compares counts in its own samples
+    samples = uint32_t(std::min<double>(std::round(double(count) / query_scales_[q]), UINT32_MAX));
     return true;
 }
 

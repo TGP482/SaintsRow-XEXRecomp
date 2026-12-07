@@ -16,7 +16,6 @@ release_of = "game.toml"
 [functions]
 "0x82555C20" = "D3D::SetFVF"
 "0x82554768" = "D3D::SetStreamSource"
-"0x82558830" = "D3D::ZPassReport"
 "0x82568B90" = "D3D::InitializeEngines"
 "0x82557830" = "D3D::SubmitIndirect"
 
@@ -78,6 +77,7 @@ D3DDevice_SetViewport                = 0x82554540
 D3DDevice_Swap                       = 0x825693D0
 D3DQuery_GetData                     = 0x82558D60
 D3DQuery_Issue                       = 0
+D3D_ZPassReport                      = 0x82558830
 D3D_InterruptHandler                 = 0x825581B8
 D3D_MakeSpace                        = 0x82557ED8
 D3D_WaitForGpu                       = 0x82562700

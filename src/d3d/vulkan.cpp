@@ -1229,7 +1229,7 @@ private:
     void DestroySwapImages();
 
     // queries: each draw while the title counts gets a query of its own, summed into the title's open ones
-    uint32_t BeginCountedDraw();
+    uint32_t BeginCountedDraw(float scale);
     void EndCountedDraw(uint32_t q);
 
     // F3 capture under XEX_CAPTURE_DIR, else captures beside the exe: the next frame's draws listed, each target
@@ -1468,6 +1468,7 @@ private:
     // occlusion: a query per counted draw from the pool, each title query the draws it was open for
     VkQueryPool query_pool_ = VK_NULL_HANDLE;
     std::vector<uint64_t> query_value_ = std::vector<uint64_t>(kQueries);  // the submit that last ran each
+    std::vector<float> query_scale_ = std::vector<float>(kQueries, 1.0f);  // host samples per title sample of each
     uint32_t query_next_ = 0;
     struct TitleQuery {
         bool open = false;
@@ -4143,7 +4144,8 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
     if (Latch(binds_.index_offset, index_offset_) || buffer_changed) {
         vkCmdBindIndexBuffer(cmd, index_buffer_, index_offset_, VK_INDEX_TYPE_UINT32);
     }
-    uint32_t query = BeginCountedDraw();
+    uint32_t title_samples = SurfaceSamples(s);
+    uint32_t query = BeginCountedDraw(bound.scale * bound.scale * HostSamples(title_samples) / title_samples);
     if (ray_vertices) StreamOut(c, ray);
     vkCmdDrawIndexed(cmd, count, 1, 0, 0, 0);
     if (ray_vertices) vkCmdEndTransformFeedbackEXT(cmd, 0, 0, nullptr, nullptr);
@@ -6270,13 +6272,14 @@ void VulkanBackend::CapShader(const Shader* sh, const ShaderOptions& opt, const 
 
 // a query of the pool for this draw while any of the title's is open; one the GPU has not run since its last use
 // leaves the draw uncounted
-uint32_t VulkanBackend::BeginCountedDraw() {
+uint32_t VulkanBackend::BeginCountedDraw(float scale) {
     if (open_queries_.empty() || !query_pool_) return UINT32_MAX;
     uint32_t q = query_next_;
     if (query_value_[q] > Completed()) return UINT32_MAX;
     query_next_ = (query_next_ + 1) % kQueries;
     vkCmdResetQueryPool(UploadCmd(), query_pool_, q, 1);
     query_value_[q] = value_ + 1;
+    query_scale_[q] = scale;
     vkCmdBeginQuery(Cmd(), query_pool_, q, precise_ ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
     for (uint32_t open : open_queries_) {
         title_queries_[open].draws.push_back(q);
@@ -6311,13 +6314,16 @@ bool VulkanBackend::QueryResult(uint32_t q, uint32_t& samples) {
     q %= kQuerySlots;
     TitleQuery& t = title_queries_[q];
     if (t.open || t.value > Completed()) return false;
-    uint64_t sum = 0;
+    // the title compares counts in its own samples
+    double sum = 0;
     for (uint32_t d : t.draws) {
         uint64_t n = 0;
         VkQueryResultFlags flags = VK_QUERY_RESULT_64_BIT;
-        if (vkGetQueryPoolResults(device_, query_pool_, d, 1, sizeof(n), &n, sizeof(n), flags) == VK_SUCCESS) sum += n;
+        if (vkGetQueryPoolResults(device_, query_pool_, d, 1, sizeof(n), &n, sizeof(n), flags) == VK_SUCCESS) {
+            sum += double(n) / query_scale_[d];
+        }
     }
-    samples = uint32_t(std::min<uint64_t>(sum, UINT32_MAX));
+    samples = uint32_t(std::min<double>(std::round(sum), UINT32_MAX));
     return true;
 }
 

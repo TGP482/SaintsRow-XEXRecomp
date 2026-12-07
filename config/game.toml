@@ -129,6 +129,7 @@ Controls_SetVehicleScheme            = 0x8216F9E8  # (scheme) the same for drivi
 SchemePage_Build                     = 0x82343D20  # menu state 0x17 entered: the scheme picker over the pad picture
 SchemePage_Input                     = 0x82344698  # menu state 0x17 each frame; Left and Right step the scheme
 SchemePage_Show                      = 0x82342A28  # the picture's lines from the picked scheme's list
+Options_Snapshot                     = 0x82348000  # the options as they stand, which a menu leaving them compares (823482D0)
 # ITEM GLOW (src/common/item_glow.cpp)
 Items_Render                         = 0x8240A0C8  # each frame the world's items (dropped cash, weapons), glowing by type while ItemGlows
 # DEBUG CONSOLE (src/common/console.cpp)

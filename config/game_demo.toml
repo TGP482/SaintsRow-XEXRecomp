@@ -41,6 +41,7 @@ Controls_SetVehicleScheme            = 0
 SchemePage_Build                     = 0
 SchemePage_Input                     = 0
 SchemePage_Show                      = 0
+Options_Snapshot                     = 0
 Controls_Build                       = 0x82301828
 Controls_Input                       = 0x823020C0
 Choice_Draw                          = 0

@@ -220,6 +220,19 @@ void UpdatePick(PPCContext& ctx, P::Group g) {
     ctx.r[3] = to == kCustom ? 0 : to;
 }
 
+// Scheme A for the keyboard, else the player's pick back
+void UpdateKeyboardScheme(PPCContext& ctx, bool keyboard) {
+    for (int i = 0; i < P::kGroups; i++) {
+        P::Group g = P::Group(i);
+        if (g_keyboard_scheme[size_t(i)] == keyboard) continue;
+        if (keyboard) g_picked[size_t(i)] = SchemeOf(g);
+        g_syncing = true;
+        CallGuest(ctx, SetterOf(g), {keyboard ? 0u : g_picked[size_t(i)]});
+        g_syncing = false;
+        g_keyboard_scheme[size_t(i)] = keyboard;
+    }
+}
+
 }  // namespace
 
 void sr::pad::SyncScheme() {
@@ -239,16 +252,7 @@ void sr::pad::SyncScheme() {
 void sr::pad::SyncKeyboardScheme(PPCContext& ctx) {
     if (!SYM_Controls_SetFootScheme) return;
     // play reads the scheme number too (Scheme B's analog pedals), so menus and saves get the pick back
-    bool keyboard = sr::keys::KbmActive() && sr::InPlay();
-    for (int i = 0; i < P::kGroups; i++) {
-        P::Group g = P::Group(i);
-        if (g_keyboard_scheme[size_t(i)] == keyboard) continue;
-        if (keyboard) g_picked[size_t(i)] = SchemeOf(g);
-        g_syncing = true;
-        CallGuest(ctx, SetterOf(g), {keyboard ? 0u : g_picked[size_t(i)]});
-        g_syncing = false;
-        g_keyboard_scheme[size_t(i)] = keyboard;
-    }
+    UpdateKeyboardScheme(ctx, sr::keys::KbmActive() && sr::InPlay());
 }
 
 void sr::pad::SwapY(input::Pad& pad) {
@@ -266,6 +270,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Controls_SetVehicleScheme));
 PPC_EXTERN_FUNC(GUEST_ORIG(SchemePage_Build));
 PPC_EXTERN_FUNC(GUEST_ORIG(SchemePage_Input));
 PPC_EXTERN_FUNC(GUEST_ORIG(SchemePage_Show));
+PPC_EXTERN_FUNC(GUEST_ORIG(Options_Snapshot));
 
 PPC_FUNC(GUEST(Controls_SetFootScheme)) {
     UpdatePick(ctx, P::kOnFoot);
@@ -279,6 +284,12 @@ PPC_FUNC(GUEST(Controls_SetVehicleScheme)) {
     GUEST_ORIG(Controls_SetVehicleScheme)(ctx, base);
     g_applied[P::kVehicle] = false;
     if (!g_syncing) g_keyboard_scheme[P::kVehicle] = false;
+}
+
+// the pause menu takes it the frame it opens, before SyncKeyboardScheme gives the pick back
+PPC_FUNC(GUEST(Options_Snapshot)) {
+    if (SYM_Controls_SetFootScheme) UpdateKeyboardScheme(ctx, false);
+    GUEST_ORIG(Options_Snapshot)(ctx, base);
 }
 
 PPC_FUNC(GUEST(SchemePage_Build)) {

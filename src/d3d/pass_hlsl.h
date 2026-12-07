@@ -334,6 +334,7 @@ float4 mask_soft(float4 pos : SV_Position) : SV_Target {
 inline constexpr char kAoHlsl[] = R"(
 Texture2D<float2> ao : register(t1);
 static const float kDither[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+static const float kStrength = 0.6;  // share of the occlusion that darkens the scene
 // opt: world radius, most pixels it may span; out: occlusion, view distance
 float2 occlusion(float4 pos : SV_Position) : SV_Target {
     float3 c = View(pos.xy);
@@ -525,7 +526,7 @@ float2 occlusion_blur(float4 pos : SV_Position) : SV_Target {
 // the fog is already drawn: only the scene share under it is occluded, blended as colour * a + rgb
 float4 occlusion_apply(float4 pos : SV_Position) : SV_Target {
     float z;
-    float a = Smooth(pos.xy, z);
+    float a = lerp(1, Smooth(pos.xy, z), kStrength);
     float fogged = saturate(fog.x * z + fog.y);
     return float4(fogcolor.rgb * fogged * (1 - a), a);
 }

@@ -306,6 +306,7 @@ FogOn = 0x82745711
 FogStart = 0x83760C1C
 FogStrength = 0x82745714
 FrameCount = 0x837634A4
+FrameCamera = 0x8274C580
 FrameTime = 0x8273A3D8
 FrameTimeMin = 0x8273A3EC
 FrameTimeRaw = 0x8273A3DC
@@ -405,6 +406,7 @@ Human_Respect = 0xE4C
 Human_RespectPerBar = 0xE58
 Human_Vehicle = 0x954  # (82159138)
 Human_ControlFlags = 0x10B4  # (82159138)
+Human_SprintFlags = 0xD4C  # (82159138)
 Screen_CopyStride = 0xB0  # (825D5DF8)
 WeaponType_Bytes = 0x200  # (82549660)
 MenuList_BarInset = 0x158
@@ -441,6 +443,10 @@ call = "MotionSceneEnd"
 [[hook]]  # Frame_Build (82177348) once it copied the full screen effect params for the renderer
 at = 0x8217762C
 call = "DepthOfFieldCopied"
+
+[[hook]]  # Frame_Build (82177348) once it copied the camera for the renderer and took its fov
+at = 0x82177680
+call = "SprintShakeCamera"
 
 [[hook]]  # the render loop (82177A00) past the scene, before it draws the 2D the game queued
 at = 0x82177B70

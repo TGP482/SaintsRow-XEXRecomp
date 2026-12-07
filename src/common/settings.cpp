@@ -40,6 +40,7 @@ void LoadSettings(const void* table) {
     s.tutorials = t["tutorials"].value_or(s.tutorials);
     s.achievement_notification = t["achievement_notification"].value_or(s.achievement_notification);
     s.minimap_size = std::min(t["minimap_size"].value_or(s.minimap_size), 3u);
+    s.sprint_shake = t["sprint_shake"].value_or(s.sprint_shake);
     s.fps_counter = t["fps_counter"].value_or(s.fps_counter);
     s.hdr_output = t["hdr_output"].value_or(s.hdr_output);
     s.colour_blind = std::min(t["colour_blind"].value_or(s.colour_blind), 3u);
@@ -95,6 +96,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("tutorials", s.tutorials);
     t.insert_or_assign("achievement_notification", s.achievement_notification);
     t.insert_or_assign("minimap_size", int64_t(s.minimap_size));
+    t.insert_or_assign("sprint_shake", s.sprint_shake);
     t.insert_or_assign("fps_counter", s.fps_counter);
     t.insert_or_assign("hdr_output", s.hdr_output);
     t.insert_or_assign("colour_blind", int64_t(s.colour_blind));

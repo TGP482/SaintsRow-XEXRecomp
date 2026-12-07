@@ -344,6 +344,7 @@ FrameTimeRaw = 0x827AA6C8  # float seconds the frame took, the cutscene camera's
 FrameCount = 0x83710320  # u32, frames Frame_Limit measured
 CameraPosition = 0x827D97A4  # float x, y, z, the camera Frame_Build copies (827DDBB8)
 CameraRows = 0x827D97C8  # float 3x3, its right, up and forward rows
+FrameCamera = 0x827DDBB8  # the camera Frame_Build hands the renderer, laid out as CameraPosition then CameraRows
 MinimapX = 0x827AF100  # s32, the minimap's centre from the 2D centre, before UiScaleX (822EB350)
 MinimapY = 0x827AF104  # s32, before UiScaleY
 MinimapBitmap = 0x8302367C  # u32, the bitmap whose size Minimap_Draw clips the map to
@@ -445,6 +446,7 @@ Human_Respect = 0xF08    # u32, spent by a mission's start (82212728), given bac
 Human_RespectPerBar = 0xF14  # s32, the respect one HUD bar holds (822DD948)
 Human_Vehicle = 0x9C0     # handle of the vehicle the human is in, 0 on foot
 Human_ControlFlags = 0x1170  # u32, 3 on foot, 5 in a vehicle (821680F0)
+Human_SprintFlags = 0xE08  # u8, 4 while sprinting with stamina left (82484F68)
 Screen_CopyStride = 0xC0  # ScreenCopies apart (8263D8D8)
 Camera_AimSlow = 0x134   # float, the look's scale under aim assist, 1 for none
 Camera_Pitch = 0x160     # float radians, clamped by Camera_Pitch
@@ -500,6 +502,10 @@ call = "MotionSceneEnd"
 [[hook]]  # Frame_Build once it copied the game's full screen effect params for the renderer (src/game/depth_of_field.cpp)
 at = 0x82188C10
 call = "DepthOfFieldCopied"
+
+[[hook]]  # Frame_Build once it copied the camera for the renderer and took its fov (src/game/sprint_shake.cpp)
+at = 0x82188CC4
+call = "SprintShakeCamera"
 
 [[hook]]  # the render loop (82188FB8) past the scene, before it draws the 2D the game queued
 at = 0x821891D8
@@ -644,6 +650,7 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x82191400 = 0x821A19C0  # MotionPassStart, the fog end's load
 0x821891D8 = 0x8219962C  # MotionHudBegin, the 2D queue's count load
 0x82188C10 = 0x82198F58  # DepthOfFieldCopied, after the params' copy
+0x82188CC4 = 0x82199030  # SprintShakeCamera, after Camera_DrawnFov
 # data only reached from a base address: 829E1348 moved to 82A01DD0, 82FF5EC8 to 82ED8B68, 830866C8 to 82F6A5E0
 0x829E1370 = 0x82A01DF8  # BasePassSlot
 0x829E1374 = 0x82A01DFC  # BasePassGroup

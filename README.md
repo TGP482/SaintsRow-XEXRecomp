@@ -43,6 +43,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Draw Distance** - Increases how far objects and shadows are drawn and how far objects keep their full detail up to 8x.
 - **Item Glow** - Enables or disables the glow on dropped cash and weapons.
 - **Depth of Field** - Enables or disables the depth of field effect in cutscenes.
+- **Motion Blur** - Enables or disables motion blur, which grows stronger when sprinting, falling and driving.
 - **Shader Compilation** - Compiles the shaders and pipelines on the loading screens so gameplay never stutters, or asynchronously in the background.
 
 ### General

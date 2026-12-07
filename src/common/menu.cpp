@@ -149,6 +149,7 @@ enum RowId {
     kDrawDistance,
     kItemGlow,
     kDepthOfField,
+    kMotionBlur,
     kShaderCompilation,
     kSkipIntros,
     kTutorials,
@@ -214,6 +215,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Value, kItemGlow, "ITEM GLOW"},
     {Kind::Value, kDepthOfField, "DEPTH OF FIELD"},
+    {Kind::Value, kMotionBlur, "MOTION BLUR"},
     {Kind::Value, kShaderCompilation, "SHADER COMPILATION"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
@@ -668,6 +670,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().depth_of_field, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().depth_of_field));
             break;
+        case kMotionBlur:
+            Flip(Get().motion_blur, step);
+            std::snprintf(text, sizeof(text), "%s", Get().motion_blur ? "ON" : "OFF (DEFAULT)");
+            break;
         case kShaderCompilation:
             Flip(Get().loading_shaders, step);
             std::snprintf(text, sizeof(text), "%s", Get().loading_shaders ? "LOADING SCREENS" : "ASYNC");
@@ -702,7 +708,7 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             break;
         case kSprintShake:
             Flip(Get().sprint_shake, step);
-            std::snprintf(text, sizeof(text), "%s", OnOff(Get().sprint_shake));
+            std::snprintf(text, sizeof(text), "%s", Get().sprint_shake ? "ON" : "OFF (DEFAULT)");
             break;
         case kPauseOnFocusLoss:
             Flip(s.pause_on_focus_loss, step);
@@ -874,6 +880,7 @@ void RestoreDefaults(int page) {
     Get().draw_distance = Settings{}.draw_distance;
     Get().item_glow = Settings{}.item_glow;
     Get().depth_of_field = Settings{}.depth_of_field;
+    Get().motion_blur = Settings{}.motion_blur;
     Get().loading_shaders = Settings{}.loading_shaders;
     s.fps_cap = def.fps_cap;
     Get().fps_counter = Settings{}.fps_counter;

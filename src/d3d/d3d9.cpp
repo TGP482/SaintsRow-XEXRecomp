@@ -1344,7 +1344,12 @@ void SceneBegin(uint32_t dev) {
     const float none[4] = {};
     ClearNow(dev, gpu::kClearSceneBegin, none, 0, 0, nullptr);
 }
-void SceneEnd(uint32_t dev) { MarkScene(dev, gpu::kClearSceneEnd, {}); }
+void SceneEnd(uint32_t dev, const gpu::MotionBlur& blur) {
+    gpu::OcclusionArgs a;
+    a.proj[0] = blur.scale;
+    a.proj[1] = blur.most;
+    MarkScene(dev, gpu::kClearSceneEnd, a);
+}
 void HudBegin(uint32_t dev) { MarkScene(dev, gpu::kClearHudBegin, {}); }
 
 // Shaders: the library makes its object, the host translates the container's microcode as created

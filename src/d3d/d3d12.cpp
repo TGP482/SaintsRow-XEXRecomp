@@ -169,6 +169,7 @@ constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // z mark
 constexpr uint32_t kTaaRtv = kMotionRtv + 2;  // TAA's two histories, this frame's and the last
 constexpr uint32_t kHudlessRtv = kTaaRtv + 2;  // frame generation's two back buffers without the HUD
 constexpr uint32_t kMotionDepthRtv = kHudlessRtv + 2;  // frame generation's depth: a multisampled scene's sample 0
+constexpr uint32_t kBlurRtv = kMotionDepthRtv + 1;  // MOTION BLUR's frame before it goes back
 constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr uint64_t kSceneTarget = 1ull << 62;  // targets_ key bit of a target at the scene's scale, before FSR
 constexpr DXGI_FORMAT kUpscaledFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -972,7 +973,7 @@ private:
     // motion vectors of the scene's draws, then TAA over the scene where they end
     void BeginMotion(const State& s, const MotionCamera& camera);
     void EndMotion(const State& s);
-    void EndScene(const State& s);
+    void EndScene(const State& s, const MotionBlur& blur);
     // FSR: the camera's pass at the render resolution in its own targets, upscaled into the title's at its end
     bool Fsr() const { return sr::Get().fsr && fsr::Upscaling(); }
     bool SceneScaled(uint32_t width) const { return upscale_.scene && width == guest_w_; }
@@ -980,7 +981,7 @@ private:
     float BaseScale() const;
     float SceneScale() const;
     void BeginScene();
-    void Upscale(Target& scene, Target* depth);
+    Target* Upscale(Target& scene, Target* depth);
     bool EnsureUpscaled(uint32_t w, uint32_t h);
     void DrawStretched(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, DXGI_FORMAT fmt, Target& out);
     void CopyDepth(Target& from, Target& to);
@@ -1003,6 +1004,8 @@ private:
     bool EnsureHistory(uint32_t w, uint32_t h);
     void ResolveTemporal(Target& scene);
     void ResolveDither(Target& scene, fsr::Frame& f);
+    bool EnsureBlurred(uint32_t w, uint32_t h);
+    void BlurMotion(Target& out, const MotionBlur& blur);
     bool DrawSharpened(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, ID3D12Resource* alpha, DXGI_FORMAT alpha_fmt,
                        const float shift[2], Target& out);
     void RenderUi();
@@ -1176,6 +1179,13 @@ private:
         uint32_t jitters = 0;
         bool reset = true;  // nothing carries over from the last frame, for TAA and FSR
     } taa_;
+    // MOTION BLUR's frame, at the size of what it blurs
+    struct Blurred {
+        ComPtr<ID3D12Resource> res;
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        uint32_t w = 0;
+        uint32_t h = 0;
+    } blurred_;
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
     bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
@@ -1548,7 +1558,7 @@ void D3D12Backend::CreateHeaps() {
         D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
         for (uint32_t i = 0; i < kSamplerCount; i++) dev_->CreateSampler(&fill, {cpu.ptr + SIZE_T(i) * sampler_inc_});
     }
-    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kMotionDepthRtv + 1, false, rtv_heap_);
+    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kBlurRtv + 1, false, rtv_heap_);
     dsv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kStencilDsv + 1, false, dsv_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kPsTextures + kFrames, false, copy_heap_);
@@ -4198,7 +4208,8 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         return;
     }
     if (flags & kClearSceneEnd) {
-        EndScene(s);
+        OcclusionArgs a = rect ? UnpackOcclusion(color, z, stencil, *rect) : OcclusionArgs{};
+        EndScene(s, {a.proj[0], a.proj[1]});
         return;
     }
     if (flags & kClearOcclusion) {
@@ -4883,8 +4894,9 @@ void D3D12Backend::EndMotion(const State& s) {
     }
 }
 
-// the scene's end: its motion completed, then TAA over its colour target or FSR into the title's; once a frame
-void D3D12Backend::EndScene(const State& s) {
+// the scene's end: its motion completed, then TAA over its colour target or FSR into the title's, then MOTION BLUR;
+// once a frame
+void D3D12Backend::EndScene(const State& s, const MotionBlur& blur) {
     if (!motion_.open && !upscale_.scene) return;
     EndMotion(s);
     uint32_t height = TargetHeight(s);
@@ -4893,9 +4905,12 @@ void D3D12Backend::EndScene(const State& s) {
     fsr::Frame f;
     // read before TAA's resolve, which sets the next reset
     bool inputs = generation_swap_ && !upscale_.scene && rt && SceneInputs(*rt, ds, f);
-    if (upscale_.scene && rt) Upscale(*rt, ds);
-    else if (Taa() && motion_.completed && rt && MapKey(*rt) == motion_.rt_key) ResolveTemporal(*rt);
+    bool ours = motion_.completed && rt && MapKey(*rt) == motion_.rt_key;
+    Target* shown = rt;
+    if (upscale_.scene && rt) shown = Upscale(*rt, ds);
+    else if (Taa() && ours) ResolveTemporal(*rt);
     if (inputs) PrepareGeneration(f);
+    if (ours && shown && blur.scale > 0) BlurMotion(*shown, blur);
     upscale_.scene = false;
     jitter_[0] = 0;
     jitter_[1] = 0;
@@ -4926,14 +4941,14 @@ void D3D12Backend::BeginScene() { upscale_.scene = Fsr(); }
 
 // the scene's colour upscaled into the title's target of its surface, which the rest of the frame draws on, and its
 // depth over the title's, which the glow tests against
-void D3D12Backend::Upscale(Target& scene, Target* depth) {
+Target* D3D12Backend::Upscale(Target& scene, Target* depth) {
     fsr::Frame f;
     // while the scene's targets are still its own, which the motion's key names
     bool inputs = scene.samples == 1 && SceneInputs(scene, depth, f);
     upscale_.scene = false;
     Target* out = EnsureTarget(scene.surface, false, scene.width, scene.height);
     Target* out_depth = depth ? EnsureTarget(depth->surface, true, depth->width, depth->height) : nullptr;
-    if (!out) return;
+    if (!out) return nullptr;
     ApplySpanClear(*out);
     bool ok = false;
     if (inputs && EnsureUpscaled(out->w, out->h)) {
@@ -4956,6 +4971,7 @@ void D3D12Backend::Upscale(Target& scene, Target* depth) {
         DrawStretched(upscale_.out.Get(), upscale_.out_state, kUpscaledFormat, *out);
     }
     if (out_depth) CopyDepth(*depth, *out_depth);
+    return out;
 }
 
 // the scene's colour, depth and motion as FSR reads them, readable by shaders; false without this scene's motion
@@ -5399,6 +5415,40 @@ void D3D12Backend::ResolveTemporal(Target& scene) {
     const float none[2] = {};
     bool sharpened = DrawSharpened(history, taa_.state[now], history, kTaaFormat, none, scene);
     if (!sharpened) DrawStretched(history, taa_.state[now], kTaaFormat, scene);
+}
+
+// MOTION BLUR
+
+bool D3D12Backend::EnsureBlurred(uint32_t w, uint32_t h) {
+    if (blurred_.res && blurred_.w == w && blurred_.h == h) return true;
+    if (blurred_.res) Release(std::move(blurred_.res));
+    blurred_ = {};
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC d = TextureDesc(kTaaFormat, w, h);
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, blurred_.state, nullptr,
+                                               IID_PPV_ARGS(&blurred_.res));
+    if (FAILED(hr)) {
+        LOGE("D3D12: no %ux%u motion blur target", w, h);
+        return false;
+    }
+    dev_->CreateRenderTargetView(blurred_.res.Get(), nullptr, Rtv(kBlurRtv));
+    blurred_.w = w;
+    blurred_.h = h;
+    return true;
+}
+
+// the scene smeared along this frame's motion, drawn aside and stretched back over itself
+void D3D12Backend::BlurMotion(Target& out, const MotionBlur& blur) {
+    if (out.samples > 1 || !EnsureBlurred(out.w, out.h)) return;
+    Transition(out.res.Get(), out.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(motion_.done.Get(), motion_.done_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(blurred_.res.Get(), blurred_.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource* const src[3] = {out.res.Get(), motion_.done.Get(), nullptr};
+    const DXGI_FORMAT fmt[3] = {ReadFormat(out), kMotionFormat, kTaaFormat};
+    const float p[8] = {blur.scale, blur.most, 0, 0, 0, 0, 0, 0};
+    if (!DrawPass(kMotionBlurHlsl, "vs", "blur", kTaaFormat, Rtv(kBlurRtv), out.w, out.h, src, fmt, p, -1)) return;
+    DrawStretched(blurred_.res.Get(), blurred_.state, kTaaFormat, out);
 }
 
 // FSR's colour from the TAA history's first target, the scene with alpha to mask's dither averaged back

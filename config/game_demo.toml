@@ -448,6 +448,10 @@ call = "DepthOfFieldCopied"
 at = 0x82177680
 call = "SprintShakeCamera"
 
+[[hook]]  # Frame_Build, the same place, once a game frame
+at = 0x82177684
+call = "MotionBlurFrame"
+
 [[hook]]  # the render loop (82177A00) past the scene, before it draws the 2D the game queued
 at = 0x82177B70
 call = "MotionHudBegin"

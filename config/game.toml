@@ -507,6 +507,10 @@ call = "DepthOfFieldCopied"
 at = 0x82188CC4
 call = "SprintShakeCamera"
 
+[[hook]]  # Frame_Build, the same place, once a game frame (src/game/motion_blur.cpp)
+at = 0x82188CC8
+call = "MotionBlurFrame"
+
 [[hook]]  # the render loop (82188FB8) past the scene, before it draws the 2D the game queued
 at = 0x821891D8
 call = "MotionHudBegin"
@@ -651,12 +655,14 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x821891D8 = 0x8219962C  # MotionHudBegin, the 2D queue's count load
 0x82188C10 = 0x82198F58  # DepthOfFieldCopied, after the params' copy
 0x82188CC4 = 0x82199030  # SprintShakeCamera, after Camera_DrawnFov
+0x82188CC8 = 0x82199034  # MotionBlurFrame
 # data only reached from a base address: 829E1348 moved to 82A01DD0, 82FF5EC8 to 82ED8B68, 830866C8 to 82F6A5E0
 0x829E1370 = 0x82A01DF8  # BasePassSlot
 0x829E1374 = 0x82A01DFC  # BasePassGroup
 0x829E1380 = 0x82A01E08  # BasePassDrawn
 0x82FF5ED4 = 0x82ED8B74  # BitmapSizes
 0x830866D4 = 0x82F6A5EC  # Objects
+0x827DDBB8 = 0x827FDE08  # FrameCamera
 # the radial's globals the update laid out anew, only reached from a base address
 0x8370DE98 = 0x835F2880  # RadialSlot
 0x8370DED5 = 0x835F28BE  # RadialPauses

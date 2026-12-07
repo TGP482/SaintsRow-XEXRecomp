@@ -959,6 +959,41 @@ float4 dither(float4 pos : SV_Position) : SV_Target {
 }
 )";
 
+// MOTION BLUR: each pixel averaged with the scene along its motion both ways; p0.x the uv it reaches per uv of motion,
+// p0.y the farthest
+inline constexpr char kMotionBlurHlsl[] = R"(
+cbuffer P : register(b1) { float4 p0; float4 p1; };
+Texture2D scene : register(t0);
+Texture2D<float4> motion : register(t1);
+SamplerState ls : register(s0);
+float4 vs(uint id : SV_VertexID) : SV_Position {
+    float2 t = float2((id << 1) & 2, id & 2);
+    return float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+float3 both_ways(float2 uv, float2 step) {
+    return scene.SampleLevel(ls, uv + step, 0).rgb + scene.SampleLevel(ls, uv - step, 0).rgb;
+}
+float4 blur(float4 pos : SV_Position) : SV_Target {
+    float2 size;
+    float2 motion_size;
+    scene.GetDimensions(size.x, size.y);
+    motion.GetDimensions(motion_size.x, motion_size.y);
+    float2 uv = pos.xy / size;
+    float4 c = scene.Load(int3(pos.xy, 0));
+    float2 mv = motion.Load(int3(uv * motion_size, 0)).xy;
+    float moved = length(mv);
+    float reach = min(moved * p0.x, p0.y);
+    // 2 marks a pixel without one; under half a pixel shows nothing
+    if (any(abs(mv) >= 2) || reach * size.y < 0.5) return c;
+    float2 step = mv / moved * reach;
+    float3 sum = c.rgb * 0.2;
+    sum += both_ways(uv, step / 3) * 0.15;
+    sum += both_ways(uv, step * 2 / 3) * 0.15;
+    sum += both_ways(uv, step) * 0.1;
+    return float4(sum, c.a);
+}
+)";
+
 // AMD CAS around ffx_a.h and ffx_cas.h: TAA's frame sharpened into the scene, a pixel each
 inline constexpr char kCasDefines[] = "#define A_GPU 1\n#define A_HLSL 1\n";
 

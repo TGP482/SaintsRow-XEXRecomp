@@ -38,7 +38,7 @@ void MotionSceneBegin(PPCContext& ctx, uint8_t*) {
 }
 
 void MotionSceneEnd(PPCContext& ctx, uint8_t*) {
-    if (sr::Motion()) d3d::SceneEnd(sr::ThreadDevice(ctx));
+    if (sr::Motion()) d3d::SceneEnd(sr::ThreadDevice(ctx), sr::MotionBlurNow());
 }
 
 // the render loop (82188FB8) after the scene, before the 2D the game queued

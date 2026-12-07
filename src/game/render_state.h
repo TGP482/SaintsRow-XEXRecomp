@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 
+#include "d3d/motion.h"
 #include "d3d/occlusion.h"
 #include "xdk/hle.h"
 
@@ -20,5 +21,7 @@ uint32_t MakeCommandBuffer(PPCContext& ctx);
 // the calling thread records a later pre pass chunk; taking its recorder, true when it does (pre_pass_jobs.cpp)
 bool PrePassLaterChunk();
 bool PrePassTake(PPCContext& ctx);
+// MOTION BLUR for the frame the game last built (motion_blur.cpp)
+gpu::MotionBlur MotionBlurNow();
 
 }  // namespace sr

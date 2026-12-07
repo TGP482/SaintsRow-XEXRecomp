@@ -26,6 +26,7 @@ struct Settings {
     bool item_glow = true;  // the glow on dropped cash and weapons
     bool depth_of_field = true;  // the cutscenes' blur on what is out of focus
     bool motion_blur = false;  // the scene smeared along its motion, more when sprinting, falling or driving
+    bool hdr_rendering = false;  // a soft glow and a warm colour grade, by the time of day
     bool loading_shaders = true;  // the recorded shaders and pipelines compile while loading screens hold, else async
     bool achievement_notification = true;  // the popup when an achievement unlocks
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary

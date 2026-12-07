@@ -170,8 +170,11 @@ constexpr uint32_t kTaaRtv = kMotionRtv + 2;  // TAA's two histories, this frame
 constexpr uint32_t kHudlessRtv = kTaaRtv + 2;  // frame generation's two back buffers without the HUD
 constexpr uint32_t kMotionDepthRtv = kHudlessRtv + 2;  // frame generation's depth: a multisampled scene's sample 0
 constexpr uint32_t kBlurRtv = kMotionDepthRtv + 1;  // MOTION BLUR's frame before it goes back
+constexpr uint32_t kBloomRtv = kBlurRtv + 1;  // HDR RENDERING's lit scene, then its glow at a quarter size twice
+constexpr DXGI_FORMAT kBloomFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr uint64_t kSceneTarget = 1ull << 62;  // targets_ key bit of a target at the scene's scale, before FSR
+constexpr uint64_t kHdrTarget = 1ull << 61;  // with it, a scene target in kBloomFormat for HDR RENDERING
 constexpr DXGI_FORMAT kUpscaledFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr uint32_t kStencilDsv = kDsvCount;  // past the targets' views: a read only view of a depth target
 constexpr uint32_t kRayCounter = 8;  // bytes of a draw's stream output counter
@@ -973,10 +976,17 @@ private:
     // motion vectors of the scene's draws, then TAA over the scene where they end
     void BeginMotion(const State& s, const MotionCamera& camera);
     void EndMotion(const State& s);
-    void EndScene(const State& s, const MotionBlur& blur);
+    void EndScene(const State& s, const MotionBlur& blur, const HdrLook& look);
     // FSR: the camera's pass at the render resolution in its own targets, upscaled into the title's at its end
     bool Fsr() const { return sr::Get().fsr && fsr::Upscaling(); }
     bool SceneScaled(uint32_t width) const { return upscale_.scene && width == guest_w_; }
+    // HDR RENDERING: the camera's pass in its own half float targets, its glow added before they go to the title's
+    static bool Hdr() { return sr::Get().hdr_rendering; }
+    uint64_t SceneKey(uint32_t width) const;
+    bool EnsureBloom(uint32_t w, uint32_t h);
+    bool AddBloom(Target& scene, const HdrLook& look);
+    Target* SceneToTitle(Target& scene, Target* depth, ID3D12Resource* src, D3D12_RESOURCE_STATES& state,
+                         DXGI_FORMAT fmt);
     uint64_t MapKey(const Target& t) const;
     float BaseScale() const;
     float SceneScale() const;
@@ -1023,7 +1033,7 @@ private:
 
     // passes
     ID3D12PipelineState* EnsurePassPipeline(const std::string& hlsl, const char* entry, DXGI_FORMAT rtv, float blend,
-                                            const char* vs_entry = "vs");
+                                            const char* vs_entry = "vs", uint32_t samples = 1);
     // Pass with its own vertex entry; false when its pipeline can't be made
     bool DrawPass(const char* hlsl, const char* vs_entry, const char* entry, DXGI_FORMAT rtv,
                   D3D12_CPU_DESCRIPTOR_HANDLE rh, uint32_t w, uint32_t h, ID3D12Resource* const src[3],
@@ -1186,6 +1196,13 @@ private:
         uint32_t w = 0;
         uint32_t h = 0;
     } blurred_;
+    struct Bloomed {
+        ComPtr<ID3D12Resource> res[3];
+        D3D12_RESOURCE_STATES state[3] = {D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                          D3D12_RESOURCE_STATE_RENDER_TARGET};
+        uint32_t w = 0;
+        uint32_t h = 0;
+    } bloom_;
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
     bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
@@ -1558,7 +1575,7 @@ void D3D12Backend::CreateHeaps() {
         D3D12_CPU_DESCRIPTOR_HANDLE cpu = heap->GetCPUDescriptorHandleForHeapStart();
         for (uint32_t i = 0; i < kSamplerCount; i++) dev_->CreateSampler(&fill, {cpu.ptr + SIZE_T(i) * sampler_inc_});
     }
-    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kBlurRtv + 1, false, rtv_heap_);
+    rtv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kBloomRtv + 3, false, rtv_heap_);
     dsv_inc_ = make(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kStencilDsv + 1, false, dsv_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, true, ui_heap_);
     make(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kPsTextures + kFrames, false, copy_heap_);
@@ -1914,7 +1931,12 @@ uint64_t TargetMapKey(const Surface& sf, bool depth, uint32_t width, uint64_t ke
 }
 
 uint64_t D3D12Backend::MapKey(const Target& t) const {
-    return TargetMapKey(t.surface, t.depth, t.width, t.key) | (SceneScaled(t.width) ? kSceneTarget : 0);
+    return TargetMapKey(t.surface, t.depth, t.width, t.key) | SceneKey(t.width);
+}
+
+uint64_t D3D12Backend::SceneKey(uint32_t width) const {
+    if (!SceneScaled(width)) return 0;
+    return kSceneTarget | (Hdr() ? kHdrTarget : 0);
 }
 
 // a colour target's view format when the extension left the console's
@@ -1927,7 +1949,7 @@ Target* D3D12Backend::EnsureTarget(const Surface& sf, bool depth, uint32_t width
     uint64_t key = SunMapTarget(depth, width) ? sun_level_ : 0;
     if (ext_ && !ext_->TargetKey(sf, depth, key)) return nullptr;
     bool scene = SceneScaled(width);
-    uint64_t map_key = TargetMapKey(sf, depth, width, key) | (scene ? kSceneTarget : 0);
+    uint64_t map_key = TargetMapKey(sf, depth, width, key) | SceneKey(width);
     if (!OnRenderThread()) {
         auto made = targets_.find(map_key);
         bool fits = made != targets_.end() && made->second.res && made->second.height >= height;
@@ -1945,6 +1967,8 @@ Target* D3D12Backend::EnsureTarget(const Surface& sf, bool depth, uint32_t width
     t.height = std::max(height, old.height);
     t.scale = TargetScale(depth, width, scene ? scene_scale_ : scale_, sun_level_);
     t.fmt = depth ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : ColorFormat(sf.format);
+    // only the scene's 8 bit colour, which clamps
+    if (!depth && sf.format == 0 && (map_key & kHdrTarget)) t.fmt = kBloomFormat;
     if (ext_) ext_->MakeTarget(sf, depth, t.width, t.height, t.scale, t.fmt);
     t.w = uint32_t(std::ceil(t.width * t.scale));
     t.h = uint32_t(std::ceil(t.height * t.scale));
@@ -4208,8 +4232,12 @@ void D3D12Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         return;
     }
     if (flags & kClearSceneEnd) {
-        OcclusionArgs a = rect ? UnpackOcclusion(color, z, stencil, *rect) : OcclusionArgs{};
-        EndScene(s, {a.proj[0], a.proj[1]});
+        if (!rect) {
+            EndScene(s, {}, {});
+            return;
+        }
+        OcclusionArgs a = UnpackOcclusion(color, z, stencil, *rect);
+        EndScene(s, {a.proj[0], a.proj[1]}, {a.proj[2], a.proj[3], a.fog_scale, a.fog_bias, a.fog_colour});
         return;
     }
     if (flags & kClearOcclusion) {
@@ -4857,7 +4885,7 @@ void D3D12Backend::BeginMotion(const State& s, const MotionCamera& camera) {
     motion_.matched = 0;
     jitter_[0] = 0;
     jitter_[1] = 0;
-    jittered_ = Taa() || upscale_.scene;
+    jittered_ = Taa() || (upscale_.scene && Fsr());
     if (jittered_) {
         float ratio = scale_ / rt->scale;
         uint32_t phases = uint32_t(std::ceil(kJitterPhases * ratio * ratio));
@@ -4894,21 +4922,36 @@ void D3D12Backend::EndMotion(const State& s) {
     }
 }
 
-// the scene's end: its motion completed, then TAA over its colour target or FSR into the title's, then MOTION BLUR;
-// once a frame
-void D3D12Backend::EndScene(const State& s, const MotionBlur& blur) {
+// the scene's end: its motion completed, HDR RENDERING's glow and grade, then TAA over its colour target or FSR into
+// the title's, then MOTION BLUR; once a frame
+void D3D12Backend::EndScene(const State& s, const MotionBlur& blur, const HdrLook& look) {
     if (!motion_.open && !upscale_.scene) return;
     EndMotion(s);
     uint32_t height = TargetHeight(s);
     Target* rt = ColorTarget(s, 0, height);
     Target* ds = DepthTarget(s, height);
+    bool own = upscale_.scene && rt;
+    bool upscaled = own && Fsr();
     fsr::Frame f;
     // read before TAA's resolve, which sets the next reset
-    bool inputs = generation_swap_ && !upscale_.scene && rt && SceneInputs(*rt, ds, f);
+    bool inputs = generation_swap_ && !upscaled && rt && SceneInputs(*rt, ds, f);
     bool ours = motion_.completed && rt && MapKey(*rt) == motion_.rt_key;
+    bool lit = own && rt->fmt == kBloomFormat && AddBloom(*rt, look);
+    bool ms = rt && rt->samples > 1;
+    // back into a single sampled scene for TAA and FSR; a multisampled one goes to the title's from bloom_
+    if (lit && !ms) DrawStretched(bloom_.res[0].Get(), bloom_.state[0], kBloomFormat, *rt);
     Target* shown = rt;
-    if (upscale_.scene && rt) shown = Upscale(*rt, ds);
-    else if (Taa() && ours) ResolveTemporal(*rt);
+    if (upscaled) {
+        shown = Upscale(*rt, ds);
+    } else {
+        if (Taa() && ours) ResolveTemporal(*rt);
+        bool from_bloom = lit && ms;
+        if (own) {
+            DXGI_FORMAT fmt = from_bloom ? kBloomFormat : ReadFormat(*rt);
+            shown = SceneToTitle(*rt, ds, from_bloom ? bloom_.res[0].Get() : rt->res.Get(),
+                                 from_bloom ? bloom_.state[0] : rt->state, fmt);
+        }
+    }
     if (inputs) PrepareGeneration(f);
     if (ours && shown && blur.scale > 0) BlurMotion(*shown, blur);
     upscale_.scene = false;
@@ -4937,7 +4980,7 @@ float D3D12Backend::SceneScale() const {
 }
 
 // the camera's pass begins: its full width targets at the scene's scale until its end
-void D3D12Backend::BeginScene() { upscale_.scene = Fsr(); }
+void D3D12Backend::BeginScene() { upscale_.scene = Fsr() || Hdr(); }
 
 // the scene's colour upscaled into the title's target of its surface, which the rest of the frame draws on, and its
 // depth over the title's, which the glow tests against
@@ -4970,6 +5013,21 @@ Target* D3D12Backend::Upscale(Target& scene, Target* depth) {
     else if (!DrawSharpened(upscale_.out.Get(), upscale_.out_state, scene.res.Get(), ReadFormat(scene), shift, *out)) {
         DrawStretched(upscale_.out.Get(), upscale_.out_state, kUpscaledFormat, *out);
     }
+    if (out_depth) CopyDepth(*depth, *out_depth);
+    return out;
+}
+
+// HDR RENDERING without FSR: the scene's colour into the title's target of its surface, clamped there, and its depth
+// over the title's
+Target* D3D12Backend::SceneToTitle(Target& scene, Target* depth, ID3D12Resource* src, D3D12_RESOURCE_STATES& state,
+                                   DXGI_FORMAT fmt) {
+    upscale_.scene = false;
+    Target* out = EnsureTarget(scene.surface, false, scene.width, scene.height);
+    Target* out_depth = depth ? EnsureTarget(depth->surface, true, depth->width, depth->height) : nullptr;
+    if (!out) return nullptr;
+    ApplySpanClear(*out);
+    // a multisampled scene the glow didn't resolve can't be read here
+    if (src != scene.res.Get() || scene.samples == 1) DrawStretched(src, state, fmt, *out);
     if (out_depth) CopyDepth(*depth, *out_depth);
     return out;
 }
@@ -5166,6 +5224,8 @@ bool D3D12Backend::EnsureUpscaled(uint32_t w, uint32_t h) {
 
 // src over the whole of out
 void D3D12Backend::DrawStretched(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, DXGI_FORMAT fmt, Target& out) {
+    ID3D12PipelineState* pso = EnsurePassPipeline(kBlitHlsl, "blit", out.fmt, -1, "vs", out.samples);
+    if (!pso) return;
     Transition(src, state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     Transition(out.res.Get(), out.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     D3D12_CPU_DESCRIPTOR_HANDLE rh = Rtv(out.view);
@@ -5174,16 +5234,27 @@ void D3D12Backend::DrawStretched(ID3D12Resource* src, D3D12_RESOURCE_STATES& sta
     D3D12_RECT sc{0, 0, LONG(out.w), LONG(out.h)};
     L().cl->RSSetViewports(1, &vp);
     L().cl->RSSetScissorRects(1, &sc);
-    const float whole[4] = {0, 0, 1, 1};
-    Blit(src, fmt, whole, false, true, 1, 1, out.fmt);
+    uint32_t views = AllocViews(kPsTextures);
+    ShaderView(src, fmt, views);
+    NullViews(views + 1, kPsTextures - 1);
+    // the whole of src, its alpha kept, one tap, unscaled
+    const float p[8] = {0, 0, 1, 1, 0, 1, 1, 1};
+    FullScreen(pso, views, p);
 }
 
 // stencil is left: what draws on the title's targets after the scene clears it first
 void D3D12Backend::CopyDepth(Target& from, Target& to) {
-    if (from.samples > 1 || to.samples > 1) return;
+    ApplySpanClear(to);
+    if (from.samples > 1 || to.samples > 1) {
+        // multisampled, only from a scene target of the same size, as HDR RENDERING alone makes
+        if (from.samples != to.samples || from.w != to.w || from.h != to.h) return;
+        Transition(from.res.Get(), from.state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(to.res.Get(), to.state, D3D12_RESOURCE_STATE_COPY_DEST);
+        L().cl->CopyResource(to.res.Get(), from.res.Get());
+        return;
+    }
     ID3D12PipelineState* pso = EnsurePassPipeline(kDepthCopyHlsl, "copy", DXGI_FORMAT_D32_FLOAT_S8X24_UINT, -1);
     if (!pso) return;
-    ApplySpanClear(to);
     Transition(from.res.Get(), from.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     Transition(to.res.Get(), to.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     uint32_t views = AllocViews(kPsTextures);
@@ -5449,6 +5520,74 @@ void D3D12Backend::BlurMotion(Target& out, const MotionBlur& blur) {
     const float p[8] = {blur.scale, blur.most, 0, 0, 0, 0, 0, 0};
     if (!DrawPass(kMotionBlurHlsl, "vs", "blur", kTaaFormat, Rtv(kBlurRtv), out.w, out.h, src, fmt, p, -1)) return;
     DrawStretched(blurred_.res.Get(), blurred_.state, kTaaFormat, out);
+}
+
+// HDR RENDERING
+
+bool D3D12Backend::EnsureBloom(uint32_t w, uint32_t h) {
+    if (bloom_.res[0] && bloom_.w == w && bloom_.h == h) return true;
+    for (auto& r : bloom_.res) {
+        if (r) Release(std::move(r));
+    }
+    bloom_ = {};
+    D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+    for (uint32_t i = 0; i < 3; i++) {
+        uint32_t div = i ? 4 : 1;
+        D3D12_RESOURCE_DESC d = TextureDesc(kBloomFormat, (w + div - 1) / div, (h + div - 1) / div);
+        d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        HRESULT hr = dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, bloom_.state[i], nullptr,
+                                                   IID_PPV_ARGS(&bloom_.res[i]));
+        if (FAILED(hr)) {
+            LOGE("D3D12: no %ux%u HDR glow target", w, h);
+            return false;
+        }
+        dev_->CreateRenderTargetView(bloom_.res[i].Get(), nullptr, Rtv(kBloomRtv + i));
+    }
+    bloom_.w = w;
+    bloom_.h = h;
+    return true;
+}
+
+// the scene's glow spread at a quarter size and added over it, graded, into bloom_'s first texture
+bool D3D12Backend::AddBloom(Target& scene, const HdrLook& look) {
+    if (!EnsureBloom(scene.w, scene.h)) return false;
+    ID3D12Resource* src = scene.res.Get();
+    D3D12_RESOURCE_STATES* state = &scene.state;
+    if (scene.samples > 1) {
+        if (!EnsureBlurred(scene.w, scene.h)) return false;
+        Transition(src, scene.state, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+        Transition(blurred_.res.Get(), blurred_.state, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+        L().cl->ResolveSubresource(blurred_.res.Get(), 0, src, 0, kBloomFormat);
+        src = blurred_.res.Get();
+        state = &blurred_.state;
+    }
+    Transition(src, *state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    auto to = [&](uint32_t i) {
+        Transition(bloom_.res[i].Get(), bloom_.state[i], D3D12_RESOURCE_STATE_RENDER_TARGET);
+        return Rtv(kBloomRtv + i);
+    };
+    auto from = [&](uint32_t i) {
+        Transition(bloom_.res[i].Get(), bloom_.state[i], D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        return bloom_.res[i].Get();
+    };
+    const DXGI_FORMAT fmt[3] = {kBloomFormat, kBloomFormat, kBloomFormat};
+    uint32_t qw = (scene.w + 3) / 4;
+    uint32_t qh = (scene.h + 3) / 4;
+    ID3D12Resource* const in[3] = {src, nullptr, nullptr};
+    const float none[8] = {};
+    if (!DrawPass(kBloomHlsl, "vs", "bright", kBloomFormat, to(1), qw, qh, in, fmt, none, -1)) return false;
+    // across then down, twice, ending in bloom_'s second texture
+    for (uint32_t pass = 0; pass < 4; pass++) {
+        bool down = pass & 1;
+        ID3D12Resource* const spread_in[3] = {from(down ? 2 : 1), nullptr, nullptr};
+        const float step[8] = {0, down ? 0 : look.spread * scene.h / scene.w, down ? look.spread : 0, 0, 0, 0, 0, 0};
+        DrawPass(kBloomHlsl, "vs", "spread", kBloomFormat, to(down ? 1 : 2), qw, qh, spread_in, fmt, step, -1);
+    }
+    ID3D12Resource* const both[3] = {src, from(1), nullptr};
+    const float p[8] = {look.saturation, look.contrast, look.brightness, look.spread > 0 ? 1.0f : 0.0f,
+                        float(look.tint >> 16 & 0xFF) / 255, float(look.tint >> 8 & 0xFF) / 255,
+                        float(look.tint & 0xFF) / 255, 0};
+    return DrawPass(kBloomHlsl, "vs", "lit", kBloomFormat, to(0), scene.w, scene.h, both, fmt, p, -1);
 }
 
 // FSR's colour from the TAA history's first target, the scene with alpha to mask's dither averaged back
@@ -6213,8 +6352,8 @@ ID3D12Resource* D3D12Backend::Feedback(Target& t) {
 
 // a full screen pipeline of hlsl's vs and entry, kept by its source; null when it cannot be made
 ID3D12PipelineState* D3D12Backend::EnsurePassPipeline(const std::string& hlsl, const char* entry, DXGI_FORMAT rtv,
-                                                      float blend, const char* vs_entry) {
-    uint64_t seed = uint64_t(rtv) << 1 | (blend >= 0 ? 1 : 0);
+                                                      float blend, const char* vs_entry, uint32_t samples) {
+    uint64_t seed = uint64_t(samples) << 16 | uint64_t(rtv) << 1 | (blend >= 0 ? 1 : 0);
     uint64_t key = Hash64(entry, std::strlen(entry), Hash64(hlsl.data(), hlsl.size(), seed));
     key = Hash64(vs_entry, std::strlen(vs_entry), key);
     auto& pso = pass_pipelines_[key];
@@ -6251,7 +6390,7 @@ ID3D12PipelineState* D3D12Backend::EnsurePassPipeline(const std::string& hlsl, c
         d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
         d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     }
-    d.SampleDesc.Count = 1;
+    d.SampleDesc.Count = samples;
     if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) return nullptr;
     return pso.Get();
 }

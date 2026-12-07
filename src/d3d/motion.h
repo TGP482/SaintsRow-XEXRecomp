@@ -28,6 +28,15 @@ struct MotionBlur {
     float most = 0;
 };
 
+// HDR RENDERING as the scene ends: its glow's blur tap step in uv of the screen's height, 0 none, then its colour grade
+struct HdrLook {
+    float spread = 0;
+    float saturation = 1;
+    float contrast = 1;  // about mid grey
+    float brightness = 0;  // added
+    uint32_t tint = 0xFFFFFF;  // 0xRRGGBB, multiplied
+};
+
 // the title's clip space of a camera: its view times projection
 void ClipMatrix(const MotionCamera& c, float out[16]);
 // row major; false when singular
@@ -91,7 +100,7 @@ namespace d3d {
 // on the title's thread before the scene's first draw, at the base pass's start, and before the scene's last resolve
 void SceneBegin(uint32_t dev);
 void MotionBegin(uint32_t dev, const gpu::MotionCamera& c);
-void SceneEnd(uint32_t dev, const gpu::MotionBlur& blur);
+void SceneEnd(uint32_t dev, const gpu::MotionBlur& blur, const gpu::HdrLook& hdr);
 // on the render thread once the scene's post effects are done, before the 2D the game queued draws
 void HudBegin(uint32_t dev);
 }  // namespace d3d

@@ -23,5 +23,7 @@ bool PrePassLaterChunk();
 bool PrePassTake(PPCContext& ctx);
 // MOTION BLUR for the frame the game last built (motion_blur.cpp)
 gpu::MotionBlur MotionBlurNow();
+// HDR RENDERING's glow and grade at the game's time of day (hdr_rendering.cpp)
+gpu::HdrLook HdrLookNow();
 
 }  // namespace sr

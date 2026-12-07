@@ -56,6 +56,7 @@ void LoadSettings(const void* table) {
     s.item_glow = t["item_glow"].value_or(s.item_glow);
     s.depth_of_field = t["depth_of_field"].value_or(s.depth_of_field);
     s.motion_blur = t["motion_blur"].value_or(s.motion_blur);
+    s.hdr_rendering = t["hdr_rendering"].value_or(s.hdr_rendering);
     s.loading_shaders = t["loading_shaders"].value_or(s.loading_shaders);
     s.mouse_sensitivity_x = LoadSensitivity(t, "mouse_sensitivity_x", s.mouse_sensitivity_x);
     s.mouse_sensitivity_y = LoadSensitivity(t, "mouse_sensitivity_y", s.mouse_sensitivity_y);
@@ -113,6 +114,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("item_glow", s.item_glow);
     t.insert_or_assign("depth_of_field", s.depth_of_field);
     t.insert_or_assign("motion_blur", s.motion_blur);
+    t.insert_or_assign("hdr_rendering", s.hdr_rendering);
     t.insert_or_assign("loading_shaders", s.loading_shaders);
     t.insert_or_assign("mouse_sensitivity_x", Rounded(s.mouse_sensitivity_x));
     t.insert_or_assign("mouse_sensitivity_y", Rounded(s.mouse_sensitivity_y));

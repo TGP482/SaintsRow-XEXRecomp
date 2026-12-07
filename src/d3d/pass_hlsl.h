@@ -994,6 +994,56 @@ float4 blur(float4 pos : SV_Position) : SV_Target {
 }
 )";
 
+// HDR RENDERING: the scene less three quarters of its brightness at a quarter size, spread both ways, added back over
+// it and graded, clamped as the title's targets would. p0.yz a spread tap's step in uv; for lit p0.x saturation, p0.y
+// contrast, p0.z added brightness, p0.w the glow's share, p1.rgb the tint
+inline constexpr char kBloomHlsl[] = R"(
+cbuffer P : register(b1) { float4 p0; float4 p1; };
+Texture2D img : register(t0);
+Texture2D glow : register(t1);
+SamplerState ls : register(s0);
+static const float kBrightest = 8;  // past what a light reaches, so a shader's overflow can't flood the glow
+static const float3 kLuma = float3(0.299, 0.587, 0.114);
+float4 vs(uint id : SV_VertexID) : SV_Position {
+    float2 t = float2((id << 1) & 2, id & 2);
+    return float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+}
+float4 bright(float4 pos : SV_Position) : SV_Target {
+    float2 size;
+    img.GetDimensions(size.x, size.y);
+    // four filtered taps over the 4x4 pixels under this one
+    float3 c = 0;
+    for (int i = 0; i < 4; i++) {
+        float2 at = pos.xy * 4 + float2(i & 1, i >> 1) * 2 - 1;
+        c += clamp(img.SampleLevel(ls, at / size, 0).rgb, 0, kBrightest);
+    }
+    c /= 4;
+    return float4(max(c - dot(c, kLuma) * 0.75, 0), 1);
+}
+float4 spread(float4 pos : SV_Position) : SV_Target {
+    float2 size;
+    img.GetDimensions(size.x, size.y);
+    float2 uv = pos.xy / size;
+    float3 sum = 0;
+    float total = 0;
+    for (int i = -4; i <= 4; i++) {
+        float w = exp(-i * i / 8.0);
+        sum += img.SampleLevel(ls, uv + p0.yz * i, 0).rgb * w;
+        total += w;
+    }
+    return float4(sum / total, 1);
+}
+float4 lit(float4 pos : SV_Position) : SV_Target {
+    float2 size;
+    img.GetDimensions(size.x, size.y);
+    float4 c = img.Load(int3(pos.xy, 0));
+    float3 g = c.rgb + glow.SampleLevel(ls, pos.xy / size, 0).rgb * p0.w;
+    g = lerp(dot(g, kLuma), g, p0.x);
+    g = (g - 0.5) * p0.y + 0.5 + p0.z;
+    return saturate(float4(g * p1.rgb, c.a));
+}
+)";
+
 // AMD CAS around ffx_a.h and ffx_cas.h: TAA's frame sharpened into the scene, a pixel each
 inline constexpr char kCasDefines[] = "#define A_GPU 1\n#define A_HLSL 1\n";
 

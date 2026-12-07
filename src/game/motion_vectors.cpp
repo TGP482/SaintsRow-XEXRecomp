@@ -34,11 +34,12 @@ void MotionPassStart(PPCContext& ctx, uint8_t*) {
 }
 
 void MotionSceneBegin(PPCContext& ctx, uint8_t*) {
-    if (sr::Motion()) d3d::SceneBegin(sr::ThreadDevice(ctx));
+    if (sr::Motion() || sr::Get().hdr_rendering) d3d::SceneBegin(sr::ThreadDevice(ctx));
 }
 
 void MotionSceneEnd(PPCContext& ctx, uint8_t*) {
-    if (sr::Motion()) d3d::SceneEnd(sr::ThreadDevice(ctx), sr::MotionBlurNow());
+    if (!sr::Motion() && !sr::Get().hdr_rendering) return;
+    d3d::SceneEnd(sr::ThreadDevice(ctx), sr::MotionBlurNow(), sr::HdrLookNow());
 }
 
 // the render loop (82188FB8) after the scene, before the 2D the game queued

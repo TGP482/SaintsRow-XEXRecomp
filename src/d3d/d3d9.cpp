@@ -1344,10 +1344,15 @@ void SceneBegin(uint32_t dev) {
     const float none[4] = {};
     ClearNow(dev, gpu::kClearSceneBegin, none, 0, 0, nullptr);
 }
-void SceneEnd(uint32_t dev, const gpu::MotionBlur& blur) {
+void SceneEnd(uint32_t dev, const gpu::MotionBlur& blur, const gpu::HdrLook& hdr) {
     gpu::OcclusionArgs a;
     a.proj[0] = blur.scale;
     a.proj[1] = blur.most;
+    a.proj[2] = hdr.spread;
+    a.proj[3] = hdr.saturation;
+    a.fog_scale = hdr.contrast;
+    a.fog_bias = hdr.brightness;
+    a.fog_colour = hdr.tint;
     MarkScene(dev, gpu::kClearSceneEnd, a);
 }
 void HudBegin(uint32_t dev) { MarkScene(dev, gpu::kClearHudBegin, {}); }

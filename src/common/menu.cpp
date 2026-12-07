@@ -150,6 +150,7 @@ enum RowId {
     kItemGlow,
     kDepthOfField,
     kMotionBlur,
+    kHdrRendering,
     kShaderCompilation,
     kSkipIntros,
     kTutorials,
@@ -216,6 +217,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kItemGlow, "ITEM GLOW"},
     {Kind::Value, kDepthOfField, "DEPTH OF FIELD"},
     {Kind::Value, kMotionBlur, "MOTION BLUR"},
+    {Kind::Value, kHdrRendering, "HDR RENDERING"},
     {Kind::Value, kShaderCompilation, "SHADER COMPILATION"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
@@ -674,6 +676,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().motion_blur, step);
             std::snprintf(text, sizeof(text), "%s", Get().motion_blur ? "ON" : "OFF (DEFAULT)");
             break;
+        case kHdrRendering:
+            Flip(Get().hdr_rendering, step);
+            std::snprintf(text, sizeof(text), "%s", Get().hdr_rendering ? "ON" : "OFF (DEFAULT)");
+            break;
         case kShaderCompilation:
             Flip(Get().loading_shaders, step);
             std::snprintf(text, sizeof(text), "%s", Get().loading_shaders ? "LOADING SCREENS" : "ASYNC");
@@ -881,6 +887,7 @@ void RestoreDefaults(int page) {
     Get().item_glow = Settings{}.item_glow;
     Get().depth_of_field = Settings{}.depth_of_field;
     Get().motion_blur = Settings{}.motion_blur;
+    Get().hdr_rendering = Settings{}.hdr_rendering;
     Get().loading_shaders = Settings{}.loading_shaders;
     s.fps_cap = def.fps_cap;
     Get().fps_counter = Settings{}.fps_counter;

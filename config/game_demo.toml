@@ -407,6 +407,7 @@ Human_RespectPerBar = 0xE58
 Human_Vehicle = 0x954  # (82159138)
 Human_ControlFlags = 0x10B4  # (82159138)
 Human_SprintFlags = 0xD4C  # (82159138)
+Human_Ragdoll = 0x30C  # (82159138)
 Screen_CopyStride = 0xB0  # (825D5DF8)
 WeaponType_Bytes = 0x200  # (82549660)
 MenuList_BarInset = 0x158
@@ -451,6 +452,10 @@ call = "SprintShakeCamera"
 [[hook]]  # Frame_Build, the same place, once a game frame
 at = 0x82177684
 call = "MotionBlurFrame"
+
+[[hook]]  # an explosion hitting a human, once it knocked r31 into a ragdoll
+at = 0x823F2EBC
+call = "ExplosionKnockdown"
 
 [[hook]]  # the render loop (82177A00) past the scene, before it draws the 2D the game queued
 at = 0x82177B70

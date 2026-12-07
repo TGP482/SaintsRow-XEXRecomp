@@ -447,6 +447,7 @@ Human_RespectPerBar = 0xF14  # s32, the respect one HUD bar holds (822DD948)
 Human_Vehicle = 0x9C0     # handle of the vehicle the human is in, 0 on foot
 Human_ControlFlags = 0x1170  # u32, 3 on foot, 5 in a vehicle (821680F0)
 Human_SprintFlags = 0xE08  # u8, 4 while sprinting with stamina left (82484F68)
+Human_Ragdoll = 0x30C  # s32, 0 unless a ragdoll, 1 once knocked down (824497F0)
 Screen_CopyStride = 0xC0  # ScreenCopies apart (8263D8D8)
 Camera_AimSlow = 0x134   # float, the look's scale under aim assist, 1 for none
 Camera_Pitch = 0x160     # float radians, clamped by Camera_Pitch
@@ -510,6 +511,10 @@ call = "SprintShakeCamera"
 [[hook]]  # Frame_Build, the same place, once a game frame (src/game/motion_blur.cpp)
 at = 0x82188CC8
 call = "MotionBlurFrame"
+
+[[hook]]  # 82458A50, an explosion hitting a human, once 824497F0 knocked r31 into a ragdoll (src/game/motion_blur.cpp)
+at = 0x82458D00
+call = "ExplosionKnockdown"
 
 [[hook]]  # the render loop (82188FB8) past the scene, before it draws the 2D the game queued
 at = 0x821891D8
@@ -656,6 +661,7 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x82188C10 = 0x82198F58  # DepthOfFieldCopied, after the params' copy
 0x82188CC4 = 0x82199030  # SprintShakeCamera, after Camera_DrawnFov
 0x82188CC8 = 0x82199034  # MotionBlurFrame
+0x82458D00 = 0x8246EDF0  # ExplosionKnockdown
 # data only reached from a base address: 829E1348 moved to 82A01DD0, 82FF5EC8 to 82ED8B68, 830866C8 to 82F6A5E0
 0x829E1370 = 0x82A01DF8  # BasePassSlot
 0x829E1374 = 0x82A01DFC  # BasePassGroup

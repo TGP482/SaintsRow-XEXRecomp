@@ -93,6 +93,8 @@ constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // z marks di
 constexpr VkFormat kTaaFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr VkFormat kUpscaledFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // FSR's output
 constexpr uint64_t kSceneTarget = 1ull << 62;  // targets_ key bit of a target at the scene's scale, before FSR
+constexpr uint64_t kHdrTarget = 1ull << 61;  // with it, a scene target in kBloomFormat for HDR RENDERING
+constexpr VkFormat kBloomFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // HDR RENDERING's scene and its glow
 constexpr VkFormat kAoFormat = VK_FORMAT_R16G16_SFLOAT;  // occlusion, view distance
 constexpr VkFormat kCloudFormat = VK_FORMAT_R16G16B16A16_SFLOAT;  // in scatter, transmittance in a
 constexpr VkFormat kSkyMaskFormat = VK_FORMAT_R8_UNORM;
@@ -1185,7 +1187,7 @@ private:
     static bool Taa() { return sr::Get().taa; }
     void BeginMotion(const State& s, const MotionCamera& camera);
     void EndMotion(const State& s);
-    void EndScene(const State& s, const MotionBlur& blur);
+    void EndScene(const State& s, const MotionBlur& blur, const HdrLook& look);
     bool EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples);
     bool MotionWanted(const State& s, const ShaderInfo& ps) const;
     bool MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs, Variant*& ps);
@@ -1202,7 +1204,11 @@ private:
     bool SceneScaled(uint32_t width) const { return upscale_.scene && width == guest_w_; }
     float BaseScale() const;
     float SceneScale() const;
-    void BeginScene() { upscale_.scene = Fsr(); }
+    void BeginScene() { upscale_.scene = Fsr() || Hdr(); }
+    // HDR RENDERING: the camera's pass in its own half float targets, its glow added before they go to the title's
+    static bool Hdr() { return sr::Get().hdr_rendering; }
+    bool AddBloom(Target& scene, const HdrLook& look);
+    Target* SceneToTitle(Target& scene, Target* depth, PassSrc src);
     Target* Upscale(Target& scene, Target* depth);
     bool SceneInputs(Target& color, Target* depth, fsr::Frame& f);
     Image& SceneDepth(Target& depth) { return motion_.samples > 1 ? motion_.depth.img : depth.img; }
@@ -1382,6 +1388,7 @@ private:
         bool reset = true;  // nothing carries over from the last frame
     } taa_;
     PassTarget blurred_;  // MOTION BLUR's frame, at the size of what it blurs
+    PassTarget bloom_[3];  // HDR RENDERING's lit scene, then its glow at a quarter size twice
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
     bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
@@ -2669,7 +2676,8 @@ Target* VulkanBackend::EnsureTarget(const Edram& sf, bool depth, uint32_t width,
     if (width == 0) return nullptr;
     bool scene = SceneScaled(width);
     uint64_t level = SunMapTarget(depth, width) ? sun_level_ : 0;
-    uint64_t map_key = TargetMapKey(sf.base, sf.format, sf.samples, depth, width, level) | (scene ? kSceneTarget : 0);
+    uint64_t own = scene ? kSceneTarget | (Hdr() ? kHdrTarget : 0) : 0;
+    uint64_t map_key = TargetMapKey(sf.base, sf.format, sf.samples, depth, width, level) | own;
     Target& t = targets_[map_key];
     if (t.img.image && t.height >= height) return &t;
     Target old = std::move(t);
@@ -2717,10 +2725,12 @@ bool VulkanBackend::MakeTargetImage(Target& t) {
         d.usage = kTargetUsage | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         t.fmt = kDepthFormat;
     } else {
-        d.format = Vk(ColorResourceFormat(t.surface.format));
+        // only the scene's 8 bit colour, which clamps
+        bool hdr = (t.key & kHdrTarget) && t.surface.format == 0;
+        d.format = hdr ? kBloomFormat : Vk(ColorResourceFormat(t.surface.format));
         d.usage = kTargetUsage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        d.mutable_format = t.surface.format <= 1;
-        t.fmt = Vk(ColorFormat(t.surface.format));
+        d.mutable_format = !hdr && t.surface.format <= 1;
+        t.fmt = hdr ? kBloomFormat : Vk(ColorFormat(t.surface.format));
     }
     if (!CreateImage(d, t.img)) return false;
     t.read = d.format;
@@ -4183,8 +4193,12 @@ void VulkanBackend::Clear(const State& s, uint32_t flags, const float color[4], 
         return;
     }
     if (flags & kClearSceneEnd) {
-        OcclusionArgs a = rect ? UnpackOcclusion(color, z, stencil, *rect) : OcclusionArgs{};
-        EndScene(s, {a.proj[0], a.proj[1]});
+        if (!rect) {
+            EndScene(s, {}, {});
+            return;
+        }
+        OcclusionArgs a = UnpackOcclusion(color, z, stencil, *rect);
+        EndScene(s, {a.proj[0], a.proj[1]}, {a.proj[2], a.proj[3], a.fog_scale, a.fog_bias, a.fog_colour});
         return;
     }
     if (flags & kClearOcclusion) {
@@ -5603,7 +5617,7 @@ bool VulkanBackend::SkyDraw(const State& s) {
 void VulkanBackend::BeginMotion(const State& s, const MotionCamera& camera) {
     motion_.open = false;
     motion_.completed = false;
-    bool jitter = Taa() || upscale_.scene;
+    bool jitter = Taa() || (upscale_.scene && Fsr());
     Target* rt = jitter || generation_swap_ ? ColorTarget(s, 0, TargetHeight(s)) : nullptr;
     if (!rt || !EnsureMotionTargets(rt->w, rt->h, rt->samples)) {
         motion_.has_last = false;
@@ -5681,21 +5695,31 @@ void VulkanBackend::EndMotion(const State& s) {
     }
 }
 
-// the scene's end: its motion completed, then TAA over its colour target or FSR into the title's, then MOTION BLUR;
-// once a frame
-void VulkanBackend::EndScene(const State& s, const MotionBlur& blur) {
+// the scene's end: its motion completed, HDR RENDERING's glow and grade, then TAA over its colour target or FSR into
+// the title's, then MOTION BLUR; once a frame
+void VulkanBackend::EndScene(const State& s, const MotionBlur& blur, const HdrLook& look) {
     if (!motion_.open && !upscale_.scene) return;
     EndMotion(s);
     uint32_t height = TargetHeight(s);
     Target* rt = ColorTarget(s, 0, height);
     Target* ds = DepthTarget(s, height);
+    bool own = upscale_.scene && rt;
+    bool upscaled = own && Fsr();
     fsr::Frame f;
     // read before TAA's resolve, which sets the next reset
-    bool inputs = generation_swap_ && !upscale_.scene && rt && SceneInputs(*rt, ds, f);
+    bool inputs = generation_swap_ && !upscaled && rt && SceneInputs(*rt, ds, f);
     bool ours = motion_.completed && rt && rt->key == motion_.rt_key;
+    bool lit = own && rt->fmt == kBloomFormat && AddBloom(*rt, look);
+    bool ms = rt && rt->samples > 1;
+    // back into a single sampled scene for TAA and FSR; a multisampled one goes to the title's from bloom_
+    if (lit && !ms) DrawStretched(Src(bloom_[0]), *rt);
     Target* shown = rt;
-    if (upscale_.scene && rt) shown = Upscale(*rt, ds);
-    else if (Taa() && ours) ResolveTemporal(*rt);
+    if (upscaled) {
+        shown = Upscale(*rt, ds);
+    } else {
+        if (Taa() && ours) ResolveTemporal(*rt);
+        if (own) shown = SceneToTitle(*rt, ds, lit && ms ? Src(bloom_[0]) : Src(*rt));
+    }
     if (inputs) PrepareGeneration(f, *ds);
     if (ours && shown && blur.scale > 0) BlurMotion(*shown, blur);
     upscale_.scene = false;
@@ -5869,7 +5893,56 @@ void VulkanBackend::DrawStretched(PassSrc src, Target& out) {
     VkViewport vp{0, 0, float(out.w), float(out.h), 0, 1};
     RECT sc{0, 0, LONG(out.w), LONG(out.h)};
     Transition(*src.img, kReadOnly);
-    RunPass(Pass::Blit, out.img, TargetView(out), out.fmt, src.view, c, vp, sc);
+    RunPass(Pass::Blit, out.img, TargetView(out), out.fmt, src.view, c, vp, sc, out.samples);
+}
+
+// HDR RENDERING
+
+// the scene's glow spread at a quarter size and added over it, graded, into bloom_'s first texture
+bool VulkanBackend::AddBloom(Target& scene, const HdrLook& look) {
+    uint32_t qw = (scene.w + 3) / 4;
+    uint32_t qh = (scene.h + 3) / 4;
+    if (!EnsurePassTarget(bloom_[0], kBloomFormat, scene.w, scene.h) ||
+        !EnsurePassTarget(bloom_[1], kBloomFormat, qw, qh) || !EnsurePassTarget(bloom_[2], kBloomFormat, qw, qh)) {
+        return false;
+    }
+    PassSrc src = Src(scene);
+    if (scene.samples > 1) {
+        if (!EnsurePassTarget(blurred_, kBloomFormat, scene.w, scene.h)) return false;
+        Transition(scene.img, kCopySource);
+        Transition(blurred_.img, kCopyDest);
+        EndRendering();
+        VkImageSubresourceLayers layer{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        VkImageResolve region{layer, {}, layer, {}, {scene.w, scene.h, 1}};
+        vkCmdResolveImage(Cmd(), scene.img.image, kCopySource, blurred_.img.image, kCopyDest, 1, &region);
+        src = Src(blurred_);
+    }
+    const float none[8] = {};
+    if (!FullPass(kBloomHlsl, "vs", "bright", Out(bloom_[1]), {src}, none)) return false;
+    // across then down, twice, ending in bloom_'s second texture
+    for (uint32_t pass = 0; pass < 4; pass++) {
+        bool down = pass & 1;
+        const float step[8] = {0, down ? 0 : look.spread * scene.h / scene.w, down ? look.spread : 0};
+        FullPass(kBloomHlsl, "vs", "spread", Out(bloom_[down ? 1 : 2]), {Src(bloom_[down ? 2 : 1])}, step);
+    }
+    const float p[8] = {look.saturation, look.contrast, look.brightness, look.spread > 0 ? 1.0f : 0.0f,
+                        float(look.tint >> 16 & 0xFF) / 255, float(look.tint >> 8 & 0xFF) / 255,
+                        float(look.tint & 0xFF) / 255, 0};
+    return FullPass(kBloomHlsl, "vs", "lit", Out(bloom_[0]), {src, Src(bloom_[1])}, p);
+}
+
+// HDR RENDERING without FSR: the scene's colour into the title's target of its surface, clamped there, and its depth
+// over the title's
+Target* VulkanBackend::SceneToTitle(Target& scene, Target* depth, PassSrc src) {
+    upscale_.scene = false;
+    Target* out = EnsureTarget(scene.surface, false, scene.width, scene.height);
+    Target* out_depth = depth ? EnsureTarget(depth->surface, true, depth->width, depth->height) : nullptr;
+    if (!out) return nullptr;
+    ApplySpanClear(*out);
+    // a multisampled scene the glow didn't resolve can't be read here
+    if (src.img != &scene.img || scene.samples == 1) DrawStretched(src, *out);
+    if (out_depth) CopyDepth(*depth, *out_depth);
+    return out;
 }
 
 // TAA's frame into out through AMD CAS, alpha from alpha shift uv over; false when its pass can't be made
@@ -6080,8 +6153,18 @@ bool VulkanBackend::EnsureUpscaled(uint32_t w, uint32_t h) {
 
 // stencil is left: what draws on the title's targets after the scene clears it first
 void VulkanBackend::CopyDepth(Target& from, Target& to) {
-    if (from.samples > 1 || to.samples > 1) return;
     ApplySpanClear(to);
+    if (from.samples > 1 || to.samples > 1) {
+        // multisampled, only from a scene target of the same size, as HDR RENDERING alone makes
+        if (from.samples != to.samples || from.w != to.w || from.h != to.h) return;
+        Transition(from.img, kCopySource);
+        Transition(to.img, kCopyDest);
+        EndRendering();
+        VkImageSubresourceLayers layer{from.img.aspect, 0, 0, 1};
+        VkImageCopy region{layer, {}, layer, {}, {from.w, from.h, 1}};
+        vkCmdCopyImage(Cmd(), from.img.image, kCopySource, to.img.image, kCopyDest, 1, &region);
+        return;
+    }
     PassOut out{&to.img, to.img.attach, kDepthFormat, to.w, to.h, 1};
     const float p[8] = {float(from.w) / float(to.w), float(from.h) / float(to.h)};
     FullPass(kDepthCopyHlsl, "vs", "copy", out, {Src(from)}, p);

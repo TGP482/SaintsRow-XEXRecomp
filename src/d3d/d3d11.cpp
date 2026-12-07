@@ -622,13 +622,14 @@ private:
     static bool Taa() { return sr::Get().taa; }
     void BeginMotion(const State& s, const MotionCamera& camera);
     void EndMotion(const State& s);
-    void EndScene(const State& s);
+    void EndScene(const State& s, const MotionBlur& blur);
     bool EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples);
     bool MotionWanted(const State& s, const ShaderInfo& ps) const;
     bool MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs, Variant*& ps);
     void BindMotion(const State& s, const DrawArgs& a, const ShaderInfo& vs);
     void CompleteMotion(Target& depth, const DrawConstants& d);
     void ResolveTemporal(Target& scene);
+    void BlurMotion(Target& out, const MotionBlur& blur);
     void DrawStretched(ID3D11ShaderResourceView* src, Target& out);
     bool DrawSharpened(ID3D11ShaderResourceView* src, ID3D11ShaderResourceView* alpha, const float shift[2],
                        Target& out);
@@ -780,6 +781,7 @@ private:
         uint32_t jitters = 0;
         bool reset = true;  // nothing carries over from the last frame
     } taa_;
+    PassTarget blurred_;  // MOTION BLUR's frame, at the size of what it blurs
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
     bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
@@ -2200,7 +2202,8 @@ void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         return;
     }
     if (flags & kClearSceneEnd) {
-        EndScene(s);
+        OcclusionArgs a = rect ? UnpackOcclusion(color, z, stencil, *rect) : OcclusionArgs{};
+        EndScene(s, {a.proj[0], a.proj[1]});
         return;
     }
     if (flags & kClearOcclusion) {
@@ -3122,12 +3125,14 @@ void D3D11Backend::EndMotion(const State& s) {
     }
 }
 
-// the scene's end: its motion completed, then TAA over its colour target; once a frame
-void D3D11Backend::EndScene(const State& s) {
+// the scene's end: its motion completed, then TAA over its colour target, then MOTION BLUR; once a frame
+void D3D11Backend::EndScene(const State& s, const MotionBlur& blur) {
     if (!motion_.open) return;
     EndMotion(s);
     Target* rt = ColorTarget(s, 0, TargetHeight(s));
-    if (Taa() && motion_.completed && rt && rt->key == motion_.rt_key) ResolveTemporal(*rt);
+    bool ours = motion_.completed && rt && rt->key == motion_.rt_key;
+    if (Taa() && ours) ResolveTemporal(*rt);
+    if (ours && blur.scale > 0) BlurMotion(*rt, blur);
     jitter_[0] = 0;
     jitter_[1] = 0;
     jittered_ = false;
@@ -3272,6 +3277,19 @@ void D3D11Backend::ResolveTemporal(Target& scene) {
     ID3D11ShaderResourceView* history = taa_.history[now].srv.Get();
     const float none[2] = {};
     if (!DrawSharpened(history, history, none, scene)) DrawStretched(history, scene);
+}
+
+// MOTION BLUR
+
+// the scene smeared along this frame's motion, drawn aside and stretched back over itself
+void D3D11Backend::BlurMotion(Target& out, const MotionBlur& blur) {
+    if (out.samples > 1 || !EnsurePassTarget(blurred_, kTaaFormat, out.w, out.h)) return;
+    const float p[8] = {blur.scale, blur.most};
+    if (!FullPass({.hlsl = kMotionBlurHlsl, .ps = "blur", .rtv = blurred_.rtv.Get(), .w = out.w, .h = out.h,
+                   .src = {out.srv.Get(), motion_.done.srv.Get()}, .p = p})) {
+        return;
+    }
+    DrawStretched(blurred_.srv.Get(), out);
 }
 
 // src over the whole of out

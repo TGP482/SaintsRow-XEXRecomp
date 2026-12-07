@@ -52,10 +52,19 @@ std::array<uint32_t, P::kGroups> g_applied_version{};
 bool g_picking = false;  // inside the page's input, whose Left and Right step through Custom too
 std::array<bool, P::kGroups> g_kept{};  // Scheme A's list slots kept since the page built its lists
 std::array<std::array<uint32_t, kMaxLines * 2>, P::kGroups> g_slots{};
+std::array<bool, P::kGroups> g_keyboard_scheme{};  // Scheme A on the control scheme for the keyboard now
+std::array<uint32_t, P::kGroups> g_picked{};  // the player's scheme while the keyboard's stands in
+bool g_syncing = false;  // the setters run for the keyboard, not a pick
 
 bool& Chosen(P::Group g) { return g == P::kOnFoot ? sr::Get().custom_foot_scheme : sr::Get().custom_vehicle_scheme; }
 
-uint32_t SchemeOf(P::Group g) { return R32(g == P::kOnFoot ? SYM_FootScheme : SYM_VehicleScheme); }
+uint32_t PickedAt(P::Group g) { return g == P::kOnFoot ? SYM_FootScheme : SYM_VehicleScheme; }
+
+uint32_t SchemeOf(P::Group g) { return R32(PickedAt(g)); }
+
+uint32_t SetterOf(P::Group g) {
+    return g == P::kOnFoot ? SYM_Controls_SetFootScheme : SYM_Controls_SetVehicleScheme;
+}
 
 bool Active(P::Group g) { return Chosen(g) && SchemeOf(g) == 0; }
 
@@ -227,6 +236,21 @@ void sr::pad::SyncScheme() {
     }
 }
 
+void sr::pad::SyncKeyboardScheme(PPCContext& ctx) {
+    if (!SYM_Controls_SetFootScheme) return;
+    // play reads the scheme number too (Scheme B's analog pedals), so menus and saves get the pick back
+    bool keyboard = sr::keys::KbmActive() && sr::InPlay();
+    for (int i = 0; i < P::kGroups; i++) {
+        P::Group g = P::Group(i);
+        if (g_keyboard_scheme[size_t(i)] == keyboard) continue;
+        if (keyboard) g_picked[size_t(i)] = SchemeOf(g);
+        g_syncing = true;
+        CallGuest(ctx, SetterOf(g), {keyboard ? 0u : g_picked[size_t(i)]});
+        g_syncing = false;
+        g_keyboard_scheme[size_t(i)] = keyboard;
+    }
+}
+
 void sr::pad::SwapY(input::Pad& pad) {
     if (!SYM_FootScheme || !sr::InPlay() || sr::keys::KbmActive()) return;
     P::Group g = sr::OnFoot() ? P::kOnFoot : P::kVehicle;
@@ -247,12 +271,14 @@ PPC_FUNC(GUEST(Controls_SetFootScheme)) {
     UpdatePick(ctx, P::kOnFoot);
     GUEST_ORIG(Controls_SetFootScheme)(ctx, base);
     g_applied[P::kOnFoot] = false;
+    if (!g_syncing) g_keyboard_scheme[P::kOnFoot] = false;
 }
 
 PPC_FUNC(GUEST(Controls_SetVehicleScheme)) {
     UpdatePick(ctx, P::kVehicle);
     GUEST_ORIG(Controls_SetVehicleScheme)(ctx, base);
     g_applied[P::kVehicle] = false;
+    if (!g_syncing) g_keyboard_scheme[P::kVehicle] = false;
 }
 
 PPC_FUNC(GUEST(SchemePage_Build)) {

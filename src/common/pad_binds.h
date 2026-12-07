@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <string>
 
+struct PPCContext;
+
 namespace input {
 struct Pad;
 }
@@ -42,6 +44,9 @@ int HeldButton();
 
 // custom_scheme.cpp: the binds onto the control scheme while Custom is picked and a controller plays; each poll
 void SyncScheme();
+// custom_scheme.cpp, game thread each frame: Scheme A while the keyboard plays, as the keys press Scheme A's
+// buttons, and the picked scheme again in menus or once a controller plays
+void SyncKeyboardScheme(PPCContext& ctx);
 // custom_scheme.cpp: player 1's pad in play, Y swapped with the button Y's own action is bound to
 void SwapY(input::Pad& pad);
 

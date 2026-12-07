@@ -78,6 +78,8 @@ constexpr DXGI_FORMAT kSmaaEdgeFormat = DXGI_FORMAT_R8G8_UNORM;
 constexpr DXGI_FORMAT kSmaaWeightFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // z marks dither for TAA
 constexpr DXGI_FORMAT kTaaFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+constexpr DXGI_FORMAT kBloomFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // HDR RENDERING's scene and its glow
+constexpr uint64_t kHdrTarget = 1ull << 61;  // targets_ key bit of the scene's own target for HDR RENDERING
 constexpr DXGI_FORMAT kAoFormat = DXGI_FORMAT_R16G16_FLOAT;  // occlusion, view distance
 constexpr DXGI_FORMAT kCloudFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // in scatter, transmittance in a
 constexpr DXGI_FORMAT kSkyMaskFormat = DXGI_FORMAT_R8_UNORM;
@@ -622,7 +624,13 @@ private:
     static bool Taa() { return sr::Get().taa; }
     void BeginMotion(const State& s, const MotionCamera& camera);
     void EndMotion(const State& s);
-    void EndScene(const State& s, const MotionBlur& blur);
+    void EndScene(const State& s, const MotionBlur& blur, const HdrLook& look);
+    // HDR RENDERING: the camera's pass in its own targets, half float colour, its glow and grade added before they go
+    // to the title's
+    static bool Hdr() { return sr::Get().hdr_rendering; }
+    bool HdrScene(uint32_t width) const { return hdr_scene_ && width == guest_w_; }
+    bool AddBloom(Target& scene, const HdrLook& look);
+    Target* SceneToTitle(Target& scene, Target* depth, ID3D11ShaderResourceView* src);
     bool EnsureMotionTargets(uint32_t w, uint32_t h, uint32_t samples);
     bool MotionWanted(const State& s, const ShaderInfo& ps) const;
     bool MotionVariants(const State& s, ShaderOptions vs_opt, ShaderOptions ps_opt, Variant*& vs, Variant*& ps);
@@ -782,6 +790,8 @@ private:
         bool reset = true;  // nothing carries over from the last frame
     } taa_;
     PassTarget blurred_;  // MOTION BLUR's frame, at the size of what it blurs
+    bool hdr_scene_ = false;  // between kClearSceneBegin and kClearSceneEnd
+    PassTarget bloom_[3];  // HDR RENDERING's lit scene, then its glow at a quarter size twice
     float jitter_[2] = {};  // host pixels the scene's draws are offset by
     bool jittered_ = false;  // by TAA or FSR this frame
     float after_jitter_[2] = {};  // the scene's jitter in NDC, for the draws after it that test its depth
@@ -1076,6 +1086,13 @@ Target* D3D11Backend::EnsureTarget(const Edram& sf, bool depth, uint32_t width, 
     if (width == 0) return nullptr;
     uint64_t level = SunMapTarget(depth, width) ? sun_level_ : 0;
     uint64_t map_key = TargetMapKey(sf.base, sf.format, sf.samples, depth, width, level);
+    bool scene = HdrScene(width);
+    if (scene) {
+        // as tall as the title's, so its depth copies over whole
+        auto title = targets_.find(map_key);
+        if (title != targets_.end()) height = std::max(height, title->second.height);
+        map_key |= kHdrTarget;
+    }
     Target& t = targets_[map_key];
     if (t.tex && t.height >= height) return &t;
     Target old = std::move(t);
@@ -1087,6 +1104,8 @@ Target* D3D11Backend::EnsureTarget(const Edram& sf, bool depth, uint32_t width, 
     t.height = std::max(height, old.height);
     t.scale = EdgeScale(TargetScale(depth, width, scale_, sun_level_), t.width, t.height);
     t.fmt = depth ? kDepthFormat : ColorFormat(sf.format);
+    // only the scene's 8 bit colour, which clamps
+    if (!depth && scene && sf.format == 0) t.fmt = kBloomFormat;
     t.key = map_key;
     t.w = uint32_t(std::ceil(t.width * t.scale));
     t.h = uint32_t(std::ceil(t.height * t.scale));
@@ -1095,7 +1114,7 @@ Target* D3D11Backend::EnsureTarget(const Edram& sf, bool depth, uint32_t width, 
     d.Height = std::max(t.h, 1u);
     d.MipLevels = 1;
     d.ArraySize = 1;
-    d.Format = depth ? DXGI_FORMAT_R32G8X24_TYPELESS : ColorResourceFormat(sf.format);
+    d.Format = depth ? DXGI_FORMAT_R32G8X24_TYPELESS : t.fmt == kBloomFormat ? t.fmt : ColorResourceFormat(sf.format);
     d.SampleDesc.Count = t.samples;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE | (depth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET);
     if (FAILED(dev_->CreateTexture2D(&d, nullptr, &t.tex))) {
@@ -1138,7 +1157,7 @@ void D3D11Backend::MakeTargetViews(Target& t) {
         rv.Format = t.fmt;
         rv.ViewDimension = ms ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
         dev_->CreateRenderTargetView(t.tex.Get(), &rv, &t.rtv);
-        sv.Format = ColorReadFormat(t.surface.format);
+        sv.Format = t.fmt == kBloomFormat ? t.fmt : ColorReadFormat(t.surface.format);
     }
     dev_->CreateShaderResourceView(t.tex.Get(), &sv, &t.srv);
 }
@@ -2201,9 +2220,17 @@ void D3D11Backend::Clear(const State& s, uint32_t flags, const float color[4], f
         if (rect) BeginMotion(s, MotionCameraAt(UnpackOcclusion(color, z, stencil, *rect).method));
         return;
     }
+    if (flags & kClearSceneBegin) {
+        hdr_scene_ = Hdr();
+        return;
+    }
     if (flags & kClearSceneEnd) {
-        OcclusionArgs a = rect ? UnpackOcclusion(color, z, stencil, *rect) : OcclusionArgs{};
-        EndScene(s, {a.proj[0], a.proj[1]});
+        if (!rect) {
+            EndScene(s, {}, {});
+            return;
+        }
+        OcclusionArgs a = UnpackOcclusion(color, z, stencil, *rect);
+        EndScene(s, {a.proj[0], a.proj[1]}, {a.proj[2], a.proj[3], a.fog_scale, a.fog_bias, a.fog_colour});
         return;
     }
     if (flags & kClearOcclusion) {
@@ -2681,6 +2708,8 @@ void D3D11Backend::ShowFrame(const xenos::TextureFetch& t) {
 
 void D3D11Backend::Present(const uint32_t front[6]) {
     xenos::TextureFetch t = xenos::DecodeTextureFetch(front);
+    // a scene whose end never came leaves the next frame drawing into the title's targets
+    hdr_scene_ = false;
     if (cap_) {
         FinishCapture(t);
     } else if (g_capture.exchange(false)) {
@@ -3125,14 +3154,24 @@ void D3D11Backend::EndMotion(const State& s) {
     }
 }
 
-// the scene's end: its motion completed, then TAA over its colour target, then MOTION BLUR; once a frame
-void D3D11Backend::EndScene(const State& s, const MotionBlur& blur) {
-    if (!motion_.open) return;
+// the scene's end: its motion completed, HDR RENDERING's glow and grade, then TAA over its colour target, the scene's
+// own targets into the title's, then MOTION BLUR; once a frame
+void D3D11Backend::EndScene(const State& s, const MotionBlur& blur, const HdrLook& look) {
+    if (!motion_.open && !hdr_scene_) return;
     EndMotion(s);
-    Target* rt = ColorTarget(s, 0, TargetHeight(s));
+    uint32_t height = TargetHeight(s);
+    Target* rt = ColorTarget(s, 0, height);
+    Target* ds = DepthTarget(s, height);
+    bool own = hdr_scene_ && rt;
     bool ours = motion_.completed && rt && rt->key == motion_.rt_key;
+    bool lit = own && rt->fmt == kBloomFormat && AddBloom(*rt, look);
+    bool ms = rt && rt->samples > 1;
+    // back into a single sampled scene for TAA; a multisampled one goes to the title's from bloom_
+    if (lit && !ms) DrawStretched(bloom_[0].srv.Get(), *rt);
     if (Taa() && ours) ResolveTemporal(*rt);
-    if (ours && blur.scale > 0) BlurMotion(*rt, blur);
+    Target* shown = rt;
+    if (own) shown = SceneToTitle(*rt, ds, lit && ms ? bloom_[0].srv.Get() : rt->srv.Get());
+    if (ours && shown && blur.scale > 0) BlurMotion(*shown, blur);
     jitter_[0] = 0;
     jitter_[1] = 0;
     jittered_ = false;
@@ -3290,6 +3329,59 @@ void D3D11Backend::BlurMotion(Target& out, const MotionBlur& blur) {
         return;
     }
     DrawStretched(blurred_.srv.Get(), out);
+}
+
+// HDR RENDERING
+
+// the scene's glow spread at a quarter size and added over it, graded, into bloom_'s first texture
+bool D3D11Backend::AddBloom(Target& scene, const HdrLook& look) {
+    uint32_t qw = (scene.w + 3) / 4;
+    uint32_t qh = (scene.h + 3) / 4;
+    if (!EnsurePassTarget(bloom_[0], kBloomFormat, scene.w, scene.h) ||
+        !EnsurePassTarget(bloom_[1], kBloomFormat, qw, qh) || !EnsurePassTarget(bloom_[2], kBloomFormat, qw, qh)) {
+        return false;
+    }
+    ID3D11ShaderResourceView* src = scene.srv.Get();
+    if (scene.samples > 1) {
+        if (!EnsurePassTarget(blurred_, kBloomFormat, scene.w, scene.h)) return false;
+        ctx_->ResolveSubresource(blurred_.tex.Get(), 0, scene.tex.Get(), 0, kBloomFormat);
+        src = blurred_.srv.Get();
+    }
+    const float none[8] = {};
+    if (!FullPass({.hlsl = kBloomHlsl, .ps = "bright", .rtv = bloom_[1].rtv.Get(), .w = qw, .h = qh, .src = {src},
+                   .p = none})) {
+        return false;
+    }
+    // across then down, twice, ending in bloom_'s second texture
+    for (uint32_t pass = 0; pass < 4; pass++) {
+        bool down = pass & 1;
+        const float step[8] = {0, down ? 0 : look.spread * scene.h / scene.w, down ? look.spread : 0};
+        FullPass({.hlsl = kBloomHlsl, .ps = "spread", .rtv = bloom_[down ? 1 : 2].rtv.Get(), .w = qw, .h = qh,
+                  .src = {bloom_[down ? 2 : 1].srv.Get()}, .p = step});
+    }
+    const float p[8] = {look.saturation, look.contrast, look.brightness, look.spread > 0 ? 1.0f : 0.0f,
+                        float(look.tint >> 16 & 0xFF) / 255, float(look.tint >> 8 & 0xFF) / 255,
+                        float(look.tint & 0xFF) / 255, 0};
+    return FullPass({.hlsl = kBloomHlsl, .ps = "lit", .rtv = bloom_[0].rtv.Get(), .w = scene.w, .h = scene.h,
+                     .src = {src, bloom_[1].srv.Get()}, .p = p});
+}
+
+// the scene's colour into the title's target of its surface, clamped there, and its depth over the title's
+Target* D3D11Backend::SceneToTitle(Target& scene, Target* depth, ID3D11ShaderResourceView* src) {
+    hdr_scene_ = false;
+    Target* out = EnsureTarget(scene.surface, false, scene.width, scene.height);
+    Target* out_depth = depth ? EnsureTarget(depth->surface, true, depth->width, depth->height) : nullptr;
+    if (!out) return nullptr;
+    ApplySpanClear(*out);
+    // a multisampled scene the glow didn't resolve can't be read here
+    if (src != scene.srv.Get() || scene.samples == 1) DrawStretched(src, *out);
+    bool same = out_depth && out_depth->w == depth->w && out_depth->h == depth->h &&
+                out_depth->samples == depth->samples;
+    if (same) {
+        ApplySpanClear(*out_depth);
+        ctx_->CopyResource(out_depth->tex.Get(), depth->tex.Get());
+    }
+    return out;
 }
 
 // src over the whole of out

@@ -3535,8 +3535,8 @@ bool D3D11Backend::QueryResult(uint32_t q, uint32_t& samples) {
     if (open_[q] || !queries_[q]) return false;
     UINT64 count = 0;
     if (ctx_->GetData(queries_[q].Get(), &count, sizeof(count), 0) != S_OK) return false;
-    // the title compares counts in its own samples
-    samples = uint32_t(std::min<double>(std::round(double(count) / query_scales_[q]), UINT32_MAX));
+    // the title compares counts in its own samples; any sample seen counts, as rounding hid jittered slivers
+    samples = uint32_t(std::min<double>(std::ceil(double(count) / query_scales_[q]), UINT32_MAX));
     return true;
 }
 

@@ -6314,7 +6314,7 @@ bool VulkanBackend::QueryResult(uint32_t q, uint32_t& samples) {
     q %= kQuerySlots;
     TitleQuery& t = title_queries_[q];
     if (t.open || t.value > Completed()) return false;
-    // the title compares counts in its own samples
+    // the title compares counts in its own samples; any sample seen counts, as rounding hid jittered slivers
     double sum = 0;
     for (uint32_t d : t.draws) {
         uint64_t n = 0;
@@ -6323,7 +6323,7 @@ bool VulkanBackend::QueryResult(uint32_t q, uint32_t& samples) {
             sum += double(n) / query_scale_[d];
         }
     }
-    samples = uint32_t(std::min<double>(std::round(sum), UINT32_MAX));
+    samples = uint32_t(std::min<double>(std::ceil(sum), UINT32_MAX));
     return true;
 }
 

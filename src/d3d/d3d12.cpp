@@ -6691,8 +6691,8 @@ bool D3D12Backend::QueryResult(uint32_t q, uint32_t& samples) {
     D3D12_RANGE range{q * 8ull, q * 8ull + 8};
     uint64_t* p = nullptr;
     if (FAILED(query_read_->Map(0, &range, reinterpret_cast<void**>(&p)))) return false;
-    // the title compares counts in its own samples
-    samples = uint32_t(std::min<double>(std::round(double(p[q]) / query.scale), UINT32_MAX));
+    // the title compares counts in its own samples; any sample seen counts, as rounding hid jittered slivers
+    samples = uint32_t(std::min<double>(std::ceil(double(p[q]) / query.scale), UINT32_MAX));
     D3D12_RANGE none{0, 0};
     query_read_->Unmap(0, &none);
     return true;

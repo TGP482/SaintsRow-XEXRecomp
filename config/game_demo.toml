@@ -107,6 +107,7 @@ Draw_Frame                           = 0x82265688
 Draw_Line                            = 0x825D78F8
 Draw_Rect                            = 0x825D7738
 Draw_SetColour                       = 0x825D6A40
+File_Find                            = 0  
 Frame_Build                          = 0x82177348
 Frame_Limit                          = 0x825CE698
 Game_Frame                           = 0x821758E0

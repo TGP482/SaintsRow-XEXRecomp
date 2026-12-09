@@ -136,6 +136,7 @@ Items_Render                         = 0x8240A0C8  # each frame the world's item
 Console_Frame                        = 0x821887D0  # Frame_Build's end: the console's input (82627060) while ConsoleOpen, then its draw
 Keyboard_Poll                        = 0x82649B78  # the keystrokes into the key queue the console reads; retail polls only in debug menus
 Keyboard_Reset                       = 0x82649638  # clears the held keys and both key queues, as the console's own close does
+File_Find                            = 0x826382F8  # (record, name) where a read file comes from, the sources at 832B5460 in order
 # the HUD at every aspect (src/common/hud_layout.cpp)
 Xtbl_ReadInt                         = 0x825C0090  # (s32 out, node, tag) a table node's child as an int, 1 when found; node +0 its name
 Draw2D_Begin                         = 0x82641418  # (count, source) the next 2D batch's 0x1C byte vertices to fill, 0 when full

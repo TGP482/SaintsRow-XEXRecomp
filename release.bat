@@ -13,13 +13,13 @@ if not exist "%OUT%\sdk_dir.txt" cmake --preset release >nul || exit /b 1
 if not exist "%OUT%\sdk_dir.txt" echo %OUT%\sdk_dir.txt was not written, update the SDK. && exit /b 1
 set /p SDK=<out\build\release\sdk_dir.txt
 del /q "SaintsRow-XEXRecomp.zip" 2>nul
-rem empty assets, demo and music folders beside the exe: the game (files or .iso), the USA demo, the player's songs
+rem empty assets, demo, music and mods folders beside the exe: the game (files or .iso), the USA demo, the player's songs, mods
 rd /s /q "%OUT%\release" 2>nul
-mkdir "%OUT%\release\assets" "%OUT%\release\demo" "%OUT%\release\music"
+mkdir "%OUT%\release\assets" "%OUT%\release\demo" "%OUT%\release\music" "%OUT%\release\mods"
 rem only the runtime DLLs the executables import; xex_recomp.exe needs its own copy, Windows only looks beside the
 rem exe it starts
 del /q "%OUT%\compiler\*.dll" 2>nul
 for %%f in (msvcp140 vcruntime140) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
 rem the shader compiler DLLs, and the compiler folder without its work folder: no game code goes in the zip, the
 rem first start builds it
-7z a "SaintsRow-XEXRecomp.zip" ".\%OUT%\%GAME_EXE%.exe" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" ".\%OUT%\avcodec-*.dll" ".\%OUT%\avutil-*.dll" ".\%OUT%\swresample-*.dll" ".\%OUT%\FFmpeg-LICENSE.txt" ".\%OUT%\release\assets" ".\%OUT%\release\demo" ".\%OUT%\release\music" ".\%OUT%\FSR" ".\%OUT%\compiler" .\README.md .\THIRD_PARTY.md "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
+7z a "SaintsRow-XEXRecomp.zip" ".\%OUT%\%GAME_EXE%.exe" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" ".\%OUT%\avcodec-*.dll" ".\%OUT%\avutil-*.dll" ".\%OUT%\swresample-*.dll" ".\%OUT%\FFmpeg-LICENSE.txt" ".\%OUT%\release\assets" ".\%OUT%\release\demo" ".\%OUT%\release\music" ".\%OUT%\release\mods" ".\%OUT%\FSR" ".\%OUT%\compiler" .\README.md .\THIRD_PARTY.md "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work

@@ -11,6 +11,7 @@
 #include "app/app.h"
 #include "common/keys.h"
 #include "common/menu.h"
+#include "common/mods.h"
 #include "common/mouse.h"
 #include "common/pad_binds.h"
 #include "common/settings.h"
@@ -31,7 +32,7 @@ const app::GameInfo app::kGame = {
     .load = sr::LoadSettings,
     .save = sr::SaveSettings,
     .init = nullptr,
-    .loaded = nullptr,
+    .loaded = sr::LoadMods,
     .window = sr::MouseWindow,
     .message = [](void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
         sr::NoteMenuMouse(msg);

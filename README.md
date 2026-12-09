@@ -16,7 +16,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 
 - The USA demo is supported too: put the demo disc's files inside the `demo` folder. 
 - Put your own songs in the `music` folder to play them from the in game MP3 player. Each folder inside it is a playlist.
-- Put mods in the `mods` folder, each in its own folder.
+- Put mods in the `mods` folder, each in its own folder. Loose files such as `.xtbl`, `.peg` or `.lua` are supported too, so they don't need to be packed into VPPs.
 
 ## Features
 

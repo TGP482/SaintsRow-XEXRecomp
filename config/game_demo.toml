@@ -423,6 +423,7 @@ Camera_Flags = 0x1CC
 Camera_EasingBehind = 0x20  # its flags sit two bits lower
 Camera_EasedBehind = 0x10
 Camera_Mode = 0x9EC  # Camera_Pitch reads it off 82748B18 +4
+Camera_Shots = 0x71C  # (820FC3DC)
 
 [[hook]]  # Menu_DrawList's row loop, a row on screen (src/common/menu_mouse.cpp)
 at = 0x8226222C

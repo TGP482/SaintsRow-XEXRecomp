@@ -102,7 +102,8 @@ Clock::time_point g_next_tick{};
 bool g_between = false;
 bool g_ticked = false;  // a cutscene tick has been drawn
 bool g_shown = false;   // blended places, poses and time are in guest memory until the next frame starts
-bool g_cut = false;     // the camera cut at the last tick
+bool g_cut = false;     // the camera cut to a new shot at the last tick
+uint32_t g_shots = 0;
 Place g_camera_before{};
 Place g_camera_after{};
 uint32_t g_ms_before = 0;
@@ -340,9 +341,9 @@ void DropGone() {
 
 void ShowFrame(float share) {
     DropGone();
-    WriteCamera(BlendPlace(g_camera_before, g_camera_after, share));
+    WriteCamera(g_cut ? g_camera_after : BlendPlace(g_camera_before, g_camera_after, share));
     for (auto& [at, t] : g_places) {
-        if (t.blend) WritePlace(at, BlendPlace(t.before, t.after, share));
+        if (t.blend && !g_cut) WritePlace(at, BlendPlace(t.before, t.after, share));
     }
     if (!g_cut) ShowPoses(share);
     uint32_t ms = g_ms_before + uint32_t(std::lround(double(g_ms_after - g_ms_before) * share));
@@ -408,7 +409,9 @@ PPC_FUNC(GUEST(Frame_Build)) {
         g_camera_after = camera;
         g_ms_before = g_ticked ? g_ms_after : ms;
         g_ms_after = ms;
-        g_cut = Cut(g_camera_before.position, g_camera_after.position);
+        uint32_t shots = R32(SYM_Camera + XDK_Camera_Shots);
+        g_cut = shots != g_shots;
+        g_shots = shots;
         g_ticked = true;
         SamplePlaces();
         SamplePoses();

@@ -3085,11 +3085,11 @@ void D3D11Backend::TakeCascades(const SunCascades& c) {
 
 // Motion vectors
 
-// the scene's colour target: its draws write motion beside it until the scene's end, for TAA alone here
+// the scene's colour target: its draws write motion beside it until the scene's end, for TAA and MOTION BLUR
 void D3D11Backend::BeginMotion(const State& s, const MotionCamera& camera) {
     motion_.open = false;
     motion_.completed = false;
-    Target* rt = Taa() ? ColorTarget(s, 0, TargetHeight(s)) : nullptr;
+    Target* rt = Taa() || sr::Get().motion_blur ? ColorTarget(s, 0, TargetHeight(s)) : nullptr;
     if (!rt || !EnsureMotionTargets(rt->w, rt->h, rt->samples)) {
         motion_.has_last = false;
         return;
@@ -3128,10 +3128,14 @@ void D3D11Backend::BeginMotion(const State& s, const MotionCamera& camera) {
     motion_.width = rt->width;
     motion_.draws = 0;
     motion_.matched = 0;
-    jittered_ = true;
-    uint32_t i = taa_.jitters++ % kJitterPhases + 1;
-    jitter_[0] = Halton(i, 2) - 0.5f;
-    jitter_[1] = Halton(i, 3) - 0.5f;
+    jitter_[0] = 0;
+    jitter_[1] = 0;
+    jittered_ = Taa();
+    if (jittered_) {
+        uint32_t i = taa_.jitters++ % kJitterPhases + 1;
+        jitter_[0] = Halton(i, 2) - 0.5f;
+        jitter_[1] = Halton(i, 3) - 0.5f;
+    }
     after_jitter_[0] = 2 * jitter_[0] / rt->w;
     after_jitter_[1] = 2 * jitter_[1] / rt->h;
     motion_.open = true;

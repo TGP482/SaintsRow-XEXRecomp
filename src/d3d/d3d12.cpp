@@ -2406,10 +2406,10 @@ struct ListedCode {
     size_t dwords = 0;
 };
 
-// Direct3D 11 and Vulkan draw motion only with TAA, Vulkan also with FSR and frame generation
+// Direct3D 11 and Vulkan draw motion only with TAA or MOTION BLUR, Vulkan also with FSR and frame generation
 bool TargetMotion(ShaderTarget target) {
     bool spirv_motion = target == ShaderTarget::Spirv && (sr::Get().fsr || sr::Get().frame_generation);
-    return sr::Get().taa || spirv_motion;
+    return sr::Get().taa || sr::Get().motion_blur || spirv_motion;
 }
 
 // a recorded variant's options as target's draws ask for it; only Direct3D 12 binds samplers from the heap

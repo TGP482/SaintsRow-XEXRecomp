@@ -5620,7 +5620,8 @@ void VulkanBackend::BeginMotion(const State& s, const MotionCamera& camera) {
     motion_.open = false;
     motion_.completed = false;
     bool jitter = Taa() || (upscale_.scene && Fsr());
-    Target* rt = jitter || generation_swap_ ? ColorTarget(s, 0, TargetHeight(s)) : nullptr;
+    bool wanted = jitter || generation_swap_ || sr::Get().motion_blur;
+    Target* rt = wanted ? ColorTarget(s, 0, TargetHeight(s)) : nullptr;
     if (!rt || !EnsureMotionTargets(rt->w, rt->h, rt->samples)) {
         motion_.has_last = false;
         return;

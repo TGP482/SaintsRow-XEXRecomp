@@ -4045,8 +4045,9 @@ void VulkanBackend::Draw(const State& s, const DrawArgs& a) {
     ps_opt.vpos_reg = s.link.vpos_reg;
     bool alpha_tested = Bits(s.Reg(kRbColorControl), 3, 1) && Bits(s.Reg(kRbColorControl), 0, 3) != 7;
     ps_opt.alpha_test = alpha_tested || AlphaDither(s, HostSamples(SurfaceSamples(s)));
-    FlatFetches(s, s.vs->info, vs_opt.flat);
-    if (s.ps) FlatFetches(s, s.ps->info, ps_opt.flat);
+    bool unread[32] = {};  // shaders.cpp copy samples a volume through a 2D fetch as 2D
+    FlatFetches(s, s.vs->info, vs_opt.flat, unread);
+    if (s.ps) FlatFetches(s, s.ps->info, ps_opt.flat, unread);
     if (s.ps && (sr::Get().shadow_filter != sr::kFilterSharp || cascade_count_)) {
         ShadowFlags(s, s.ps->info, ps_opt.tex_flags);
     }

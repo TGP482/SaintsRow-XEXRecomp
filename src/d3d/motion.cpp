@@ -125,14 +125,14 @@ MotionHistory::Draw* MotionHistory::Nearest(const Draw& now, const Chain& c, boo
     const uint8_t* mine = frames_[now_].blocks.data() + size_t(now.at) * kBlock;
     // a block every candidate shares adds the same to each gap, so only the ones they differ in are compared
     const uint64_t(&varying)[2] = c.varying;
+    // a signature never drawn twice in a frame can't take a sibling's place
+    bool lone = !c.multi && !frames_[now_].by_signature[now.signature].multi;
     Draw* best = nullptr;
     float best_gap = INFINITY;
     for (uint32_t i = c.first; i != UINT32_MAX; i = last.draws[i].next) {
         Draw& d = last.draws[i];
         if (d.taken || !d.placed || d.read[0] != now.read[0] || d.read[1] != now.read[1]) continue;
         float distance = Distance2(d.pos, now.pos);
-        // a signature never drawn twice in a frame can't take a sibling's place
-        bool lone = !c.multi && !frames_[now_].by_signature[now.signature].multi;
         bool fits = here ? distance == 0 : (d.moving || lone) && distance <= kMatchRadius * kMatchRadius;
         if (!fits) continue;
         float gap = Gap(mine, last.blocks.data() + size_t(d.at) * kBlock, varying, best_gap);

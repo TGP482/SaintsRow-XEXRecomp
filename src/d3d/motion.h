@@ -58,6 +58,7 @@ public:
         uint32_t at = 0;  // first block in blocks
         uint64_t read[2] = {};
         uint32_t next = UINT32_MAX;  // the next draw of its signature
+        uint32_t next_here = UINT32_MAX;  // the next of its signature at its position
     };
 
     void Begin();
@@ -81,6 +82,21 @@ private:
         bool shared = false;
         bool multi = false;
     };
+    // a signature at one position, so draws there are found without walking its chain
+    struct Spot {
+        uint64_t signature = 0;
+        uint32_t pos[3] = {};
+        bool operator==(const Spot&) const = default;
+    };
+    struct SpotHash {
+        size_t operator()(const Spot& s) const;
+    };
+    struct SpotDraws {
+        uint32_t first = 0;
+        uint32_t last = 0;
+    };
+    // false for a position that is not finite, which equals no other
+    static bool SpotOf(uint64_t signature, const float (&pos)[3], Spot& out);
     static void MarkVarying(Chain& c, const uint8_t* first, const uint8_t* draw, size_t blocks);
     Draw* Nearest(const Draw& now, const Chain& c, bool here);
     void MarkStarted();
@@ -88,6 +104,7 @@ private:
         std::vector<Draw> draws;
         std::vector<uint8_t> blocks;
         std::unordered_map<uint64_t, Chain> by_signature;
+        std::unordered_map<Spot, SpotDraws, SpotHash> at_spot;
         uint32_t frame = 0;
     };
     Frame frames_[2];

@@ -2961,7 +2961,7 @@ void D3D11Backend::ShadowMask(const State& s, const OcclusionArgs& a) {
     uint32_t height = TargetHeight(s);
     Target* rt = ColorTarget(s, 0, height);
     Target* ds = DepthTarget(s, height);
-    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != 1) return;
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples) return;
     uint32_t mask_w = std::max(rt->w, shadow_mask_.w);
     uint32_t mask_h = std::max(rt->h, shadow_mask_.h);
     if (!EnsurePassTarget(shadow_mask_, kAoFormat, mask_w, mask_h)) return;
@@ -2981,10 +2981,13 @@ void D3D11Backend::ShadowMask(const State& s, const OcclusionArgs& a) {
     static const std::array<std::string, 2> hlsl = ViewPasses(kShadowMaskHlsl);
     FullDraw caster{.hlsl = hlsl[ds->samples > 1].c_str(), .ps = "mask_caster", .rtv = shadow_mask_.rtv.Get(),
                     .w = rt->w, .h = rt->h, .src = {ds->srv.Get(), rt->srv.Get()}, .p = c, .floats = kAoConstants};
+    // a multisampled mask at t2
+    if (rt->samples > 1) std::swap(caster.src[1], caster.src[2]);
     FullDraw soft = caster;
     soft.ps = "mask_soft";
     soft.rtv = rt->rtv.Get();
     soft.src[1] = shadow_mask_.srv.Get();
+    soft.src[2] = nullptr;
     if (FullPass(caster)) FullPass(soft);
 }
 

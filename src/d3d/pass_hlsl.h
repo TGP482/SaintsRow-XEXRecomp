@@ -257,6 +257,9 @@ float3 Normal(float2 pos, float3 c) {
 // the depth, the disc widening with the mean distance of the casters around
 inline constexpr char kShadowMaskHlsl[] = R"(
 Texture2D<float4> src : register(t1);
+#ifdef MS
+Texture2DMS<float4> src_ms : register(t2);  // a multisampled mask, for mask_caster
+#endif
 static const float kSpread = 0.02;    // penumbra radius per unit of distance to the caster
 static const float kMinRadius = 0.02;
 static const float kMaxRadius = 0.3;
@@ -288,9 +291,24 @@ float Caster(float3 c, float turn) {
     return 0;
 }
 
+// the stencil volumes' mask, a multisampled one's samples averaged
+float CasterMask(int2 p) {
+#ifdef MS
+    uint w;
+    uint h;
+    uint samples;
+    src_ms.GetDimensions(w, h, samples);
+    float m = 0;
+    for (uint s = 0; s < samples; s++) m += src_ms.Load(p, s).x;
+    return m / samples;
+#else
+    return src.Load(int3(p, 0)).x;
+#endif
+}
+
 // x the mask, y its caster's distance where it is shadowed
 float2 mask_caster(float4 pos : SV_Position) : SV_Target {
-    float m = src.Load(int3(pos.xy, 0)).x;
+    float m = CasterMask(int2(pos.xy));
     if (opt.y == 0 || m >= 1) return float2(m, 0);
     return float2(m, Caster(View(pos.xy), Turn(pos.xy)));
 }

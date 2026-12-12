@@ -5491,7 +5491,7 @@ void VulkanBackend::ShadowMask(const State& s, const OcclusionArgs& a) {
     uint32_t height = TargetHeight(s);
     Target* rt = ColorTarget(s, 0, height);
     Target* ds = DepthTarget(s, height);
-    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != 1) return;
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples) return;
     uint32_t mask_w = std::max(rt->w, shadow_mask_.w);
     uint32_t mask_h = std::max(rt->h, shadow_mask_.h);
     if (!EnsurePassTarget(shadow_mask_, kAoFormat, mask_w, mask_h)) return;
@@ -5514,7 +5514,8 @@ void VulkanBackend::ShadowMask(const State& s, const OcclusionArgs& a) {
     PassOut mask = Out(shadow_mask_);
     mask.w = rt->w;
     mask.h = rt->h;
-    if (FullPass(passes, "vs", "mask_caster", mask, {Src(*ds), Src(*rt)}, c, kAoConstants)) {
+    // a multisampled mask is read at t2
+    if (FullPass(passes, "vs", "mask_caster", mask, {Src(*ds), Src(*rt), Src(*rt)}, c, kAoConstants)) {
         FullPass(passes, "vs", "mask_soft", Out(*rt), {Src(*ds), Src(shadow_mask_)}, c, kAoConstants);
     }
 }

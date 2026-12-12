@@ -945,6 +945,7 @@ private:
         bool half = false;    // into the top left quarter of its target
         bool stencil = false;  // kCloudHlsl's, drawn where the depth's stencil is 0, through kStencilDsv
         bool shadow = false;   // kShadowMaskHlsl's
+        ID3D12Resource* src_ms = nullptr;  // kShadowMaskHlsl's multisampled mask at t2
         D3D12_GPU_VIRTUAL_ADDRESS scene = 0;
     };
     void Occlusion(const State& s, const OcclusionArgs& a);
@@ -4446,8 +4447,9 @@ void D3D12Backend::ShadowMask(const State& s, const OcclusionArgs& a) {
     uint32_t height = TargetHeight(s);
     Target* rt = ColorTarget(s, 0, height);
     Target* ds = DepthTarget(s, height);
-    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != 1) return;
+    if (!rt || !ds || rt->w != ds->w || rt->h != ds->h || rt->samples != ds->samples) return;
     if (!EnsureShadowMaskTarget(rt->w, rt->h)) return;
+    bool ms = rt->samples > 1;
     ApplySpanClear(*rt);
     ApplySpanClear(*ds);
     Bound b{TargetWidth(s), height, rt->scale};
@@ -4461,9 +4463,10 @@ void D3D12Backend::ShadowMask(const State& s, const OcclusionArgs& a) {
     c[17] = filter == sr::kFilterPcss ? 1.0f : 0.0f;
     CloudView view = CloudViewAt(a.method);
     std::memcpy(c + kCloudConstantsAt, &view, sizeof(view));
-    AoPass caster{.entry = "mask_caster", .rtv = Rtv(kShadowMaskRtv), .src = rt->res.Get(),
-                  .src_format = ReadFormat(*rt), .shadow = true};
-    AoPass soft{.entry = "mask_soft", .out = rt->fmt, .rtv = Rtv(rt->view), .src = shadow_mask_.Get(), .shadow = true};
+    AoPass caster{.entry = "mask_caster", .rtv = Rtv(kShadowMaskRtv), .src = ms ? nullptr : rt->res.Get(),
+                  .src_format = ReadFormat(*rt), .shadow = true, .src_ms = ms ? rt->res.Get() : nullptr};
+    AoPass soft{.entry = "mask_soft", .out = rt->fmt, .samples = rt->samples, .rtv = Rtv(rt->view),
+                .src = shadow_mask_.Get(), .shadow = true};
     Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     Transition(rt->res.Get(), rt->state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     Transition(shadow_mask_.Get(), shadow_mask_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -4607,6 +4610,7 @@ bool D3D12Backend::OcclusionPass(const AoPass& p, Target& depth, float c[kAoCons
     dev_->CreateShaderResourceView(depth.res.Get(), &v, ViewCpu(views));
     ShaderView(p.src, p.src_format, views + 1);
     uint32_t used = 2;
+    if (p.src_ms) TargetView(p.src_ms, p.src_format, depth.samples, views + used++);
     if (p.clouds) {
         v.Format = kSkyMaskFormat;
         dev_->CreateShaderResourceView(sky_mask_.Get(), &v, ViewCpu(views + used++));

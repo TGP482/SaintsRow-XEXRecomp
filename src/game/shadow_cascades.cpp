@@ -29,6 +29,7 @@ constexpr uint32_t kThreadContext = 0x1E0C;
 constexpr uint32_t kContextSunMatrix = 0x1370;
 constexpr uint32_t kMatrixBytes = 64;
 constexpr uint32_t kDepthRangeBytes = 8;
+constexpr uint32_t kTextureBytes = 0x34;
 constexpr uint32_t kFetchBase = 4;  // the texture's fetch constant dword 1, the base from bit 12
 constexpr uint32_t kBaseMask = 0xFFFFF000;
 constexpr float kStockReach = 60;  // R_tree_shadow_dist
@@ -63,6 +64,7 @@ struct Hidden {
 };
 
 uint32_t g_bases[kMaxCascades] = {};  // each cascade's resolve, physical
+uint32_t g_resolve_to = 0;  // the texture a cascade's run resolves to, 0 for the game's own
 
 // leaves out the casters whose box lies further than reach across the sun from the eye; their flags go in hidden
 void HideBeyond(float reach, Vec eye, Vec sun, std::vector<Hidden>& hidden) {
@@ -96,7 +98,22 @@ uint32_t CascadeBase(uint32_t i) {
     return g_bases[i];
 }
 
+// the game's sun map texture copied with its base at a cascade's resolve. The game's own stays as it is, base pass
+// jobs bind it while the cascades draw
+uint32_t CascadeTexture(uint32_t at) {
+    static const uint32_t copy = mem::AllocSystem(kTextureBytes);
+    std::memcpy(HostPtr(copy), HostPtr(R32(SYM_SunMapTexture)), kTextureBytes);
+    uint32_t fetch = copy + XDK_Texture_FetchConstant + kFetchBase;
+    W32(fetch, (R32(fetch) & ~kBaseMask) | at);
+    return copy;
+}
+
 }  // namespace
+
+// r6 the sun map's texture, before its resolve
+void SunMapResolve(PPCContext& ctx, uint8_t*) {
+    if (g_resolve_to) ctx.r[6] = g_resolve_to;
+}
 
 PPC_EXTERN_FUNC(GUEST_ORIG(ShadowMap_Draw));
 
@@ -113,18 +130,16 @@ PPC_FUNC(GUEST(ShadowMap_Draw)) {
         Saved camera(base, SYM_SunCamera, kMatrixBytes);
         Saved matrix(base, context + kContextSunMatrix, kMatrixBytes);
         Saved range(base, SYM_SunDepthRange, kDepthRangeBytes);
-        uint32_t fetch = R32(SYM_SunMapTexture) + XDK_Texture_FetchConstant + kFetchBase;
-        uint32_t stock = R32(fetch);
         for (uint32_t i = 0, reach = 1; reach < mult && i < kMaxCascades; i++, reach *= 2) {
             uint32_t at = CascadeBase(i);
             if (!at) break;
             std::vector<Hidden> hidden;
             HideBeyond(kStockReach * float(reach), eye, sun, hidden);
             CallGuest(ctx, SYM_ShadowMap_Fit, {});
-            W32(fetch, (stock & ~kBaseMask) | at);
+            g_resolve_to = CascadeTexture(at);
             d3d::SunMapRun(sr::ThreadDevice(ctx), i);
             GUEST_ORIG(ShadowMap_Draw)(ctx, base);
-            W32(fetch, stock);
+            g_resolve_to = 0;
             ShowAgain(hidden);
             ReadMatrix(context + kContextSunMatrix, drawn.uv[i]);
             drawn.bases[i] = at;

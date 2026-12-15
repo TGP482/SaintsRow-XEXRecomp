@@ -533,6 +533,11 @@ call = "BasePassRunRest"
 at = 0x82192B3C
 call = "SkyDrawn"
 
+[[hook]]  # 82182A30 before it resolves the sun map, r6 its texture (src/game/shadow_cascades.cpp)
+at = 0x82182AB0
+call = "SunMapResolve"
+regs = ["r6"]
+
 [[hook]]  # 821929C8 once 82240810 filled the stencil volumes' mask, before 82182960 resolves it for the scene
 at = 0x82192AE0
 call = "ShadowMaskDrawn"

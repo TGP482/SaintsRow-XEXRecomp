@@ -22,7 +22,10 @@ struct Settings {
     bool volumetric_clouds = false;  // cumulus over the sky, lit by the sun or the moon
     uint32_t shadow_resolution = 960;  // the sun shadow map's side at the render scale, 960 as the game
     uint32_t shadow_filter = 0;  // the sun shadow map's edges, kFilterSharp as the game
-    uint32_t draw_distance = 1;  // multiplier on the game's object draw, LOD and shadow distances, 1 is stock
+    // draw distance multipliers, 1 as the game to 8
+    uint32_t object_distance = 1;  // the city's buildings, props and clutter
+    uint32_t detail_distance = 1;  // every model's and tree's LODs, trees and small vehicle parts
+    uint32_t shadow_distance = 1;
     bool item_glow = true;  // the glow on dropped cash and weapons
     bool depth_of_field = true;  // the cutscenes' blur on what is out of focus
     bool motion_blur = false;  // the scene smeared along its motion, more when sprinting, falling or driving

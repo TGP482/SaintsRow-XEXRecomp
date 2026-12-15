@@ -41,12 +41,16 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 - **Shadow Resolution** - Sets the sun shadow resolution from 960x960 (default) up to 8192x8192.
-- **Draw Distance** - Increases how far objects and shadows are drawn and how far objects keep their full detail up to 8x.
 - **Item Glow** - Enables or disables the glow on dropped cash and weapons.
 - **Depth of Field** - Enables or disables the depth of field effect in cutscenes.
 - **Motion Blur** - Enables or disables Saints Row 2 motion blur, which grows stronger when sprinting, falling and driving.
 - **HDR Rendering** - Enables or disables Saints Row 2 HDR rendering, which adds a soft glow and a warm colour grade.
 - **Shader Compilation** - Compiles the shaders and pipelines on the loading screens so gameplay never stutters, or asynchronously in the background.
+
+### Draw Distance
+- **Objects** - Increases how far buildings, lamp posts, street signs, fences and other objects are drawn up to 8x.
+- **Level of Detail** - Increases how far models keep their full detail up to 8x.
+- **Shadows** - Increases how far shadows are drawn up to 8x.
 
 ### General
 - **Skip Intros** - Skips the intro movies.

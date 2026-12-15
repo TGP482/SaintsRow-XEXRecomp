@@ -1,4 +1,4 @@
-// Sun shadow cascades past 1x DRAW DISTANCE. The sun map is fitted to every shadow caster in view out to the draw
+// Sun shadow cascades past 1x SHADOWS draw distance. The sun map is fitted to every shadow caster in view out to the draw
 // distance, so far ones resize it as the view turns. Sharper maps are drawn first at 1x, 2x and 4x the stock reach
 // while below the distance: each run leaves out the casters further across the sun than its reach, fits the map to
 // the rest and draws them into its own resolve. The game's own run comes last, so its matrices stay the receivers',
@@ -118,7 +118,7 @@ void SunMapResolve(PPCContext& ctx, uint8_t*) {
 PPC_EXTERN_FUNC(GUEST_ORIG(ShadowMap_Draw));
 
 PPC_FUNC(GUEST(ShadowMap_Draw)) {
-    uint32_t mult = sr::Get().draw_distance;
+    uint32_t mult = sr::Get().shadow_distance;
     uint32_t context = R32(R32(uint32_t(ctx.r[13])) + kThreadContext);
     uint32_t state = uint32_t(CallGuest(ctx, SYM_RenderState, {}));
     Vec eye = GV(state);

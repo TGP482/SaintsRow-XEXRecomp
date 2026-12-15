@@ -22,6 +22,11 @@ float LoadSensitivity(const toml::table& t, const char* key, float value) {
     return std::clamp(t[key].value_or(value), kMinSensitivity, kMaxSensitivity);
 }
 
+uint32_t LoadDistance(const toml::table& t, const char* key) {
+    uint32_t shared = t["draw_distance"].value_or(1u);  // the one setting saved before they were split
+    return std::clamp(t[key].value_or(shared), 1u, 8u);
+}
+
 double Rounded(float v) { return std::round(v * 100.0) / 100.0; }
 
 }  // namespace
@@ -52,7 +57,9 @@ void LoadSettings(const void* table) {
     s.volumetric_clouds = t["volumetric_clouds"].value_or(s.volumetric_clouds);
     s.shadow_resolution = std::clamp(t["shadow_resolution"].value_or(s.shadow_resolution), 960u, 8192u);
     s.shadow_filter = std::min(t["shadow_filter"].value_or(s.shadow_filter), uint32_t(kFilterPcss));
-    s.draw_distance = std::clamp(t["draw_distance"].value_or(s.draw_distance), 1u, 8u);
+    s.object_distance = LoadDistance(t, "draw_distance_objects");
+    s.detail_distance = LoadDistance(t, "draw_distance_detail");
+    s.shadow_distance = LoadDistance(t, "draw_distance_shadows");
     s.item_glow = t["item_glow"].value_or(s.item_glow);
     s.depth_of_field = t["depth_of_field"].value_or(s.depth_of_field);
     s.motion_blur = t["motion_blur"].value_or(s.motion_blur);
@@ -110,7 +117,9 @@ void SaveSettings(void* table) {
     t.insert_or_assign("volumetric_clouds", s.volumetric_clouds);
     t.insert_or_assign("shadow_resolution", int64_t(s.shadow_resolution));
     t.insert_or_assign("shadow_filter", int64_t(s.shadow_filter));
-    t.insert_or_assign("draw_distance", int64_t(s.draw_distance));
+    t.insert_or_assign("draw_distance_objects", int64_t(s.object_distance));
+    t.insert_or_assign("draw_distance_detail", int64_t(s.detail_distance));
+    t.insert_or_assign("draw_distance_shadows", int64_t(s.shadow_distance));
     t.insert_or_assign("item_glow", s.item_glow);
     t.insert_or_assign("depth_of_field", s.depth_of_field);
     t.insert_or_assign("motion_blur", s.motion_blur);

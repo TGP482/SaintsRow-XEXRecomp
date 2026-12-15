@@ -146,12 +146,14 @@ enum RowId {
     kAniso,
     kShadowResolution,
     kShadowFilter,
-    kDrawDistance,
     kItemGlow,
     kDepthOfField,
     kMotionBlur,
     kHdrRendering,
     kShaderCompilation,
+    kObjectDistance,
+    kDetailDistance,
+    kShadowDistance,
     kSkipIntros,
     kTutorials,
     kAchievementNotification,
@@ -213,12 +215,15 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kAniso, "ANISOTROPIC FILTERING"},
     {Kind::Value, kShadowResolution, "SHADOW RESOLUTION"},
     {Kind::Value, kShadowFilter, "SHADOW FILTERING"},
-    {Kind::Value, kDrawDistance, "DRAW DISTANCE"},
     {Kind::Value, kItemGlow, "ITEM GLOW"},
     {Kind::Value, kDepthOfField, "DEPTH OF FIELD"},
     {Kind::Value, kMotionBlur, "MOTION BLUR"},
     {Kind::Value, kHdrRendering, "HDR RENDERING"},
     {Kind::Value, kShaderCompilation, "SHADER COMPILATION"},
+    {Kind::Heading, -1, "DRAW DISTANCE"},
+    {Kind::Value, kObjectDistance, "OBJECTS"},
+    {Kind::Value, kDetailDistance, "LEVEL OF DETAIL"},
+    {Kind::Value, kShadowDistance, "SHADOWS"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kTutorials, "TUTORIALS"},
@@ -481,6 +486,11 @@ void StepName(uint32_t& value, const char* const (&names)[N], int step, char (&t
     std::snprintf(text, sizeof(text), "%s", names[value]);
 }
 
+void StepDistance(uint32_t& value, int step, char (&text)[64]) {
+    uint32_t v = kDistances[StepTable(kDistances, value, step)];
+    std::snprintf(text, sizeof(text), v == 1 ? "GAME DEFAULT" : "%ux", v);
+}
+
 void StepGyroRow(int id, int step, char (&text)[64]) {
     gyro::Settings& g = Get().gyro;
     switch (id) {
@@ -659,11 +669,15 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kShadowFilter:
             StepName(Get().shadow_filter, kShadowFilterNames, step, text);
             break;
-        case kDrawDistance: {
-            uint32_t v = kDistances[StepTable(kDistances, Get().draw_distance, step)];
-            std::snprintf(text, sizeof(text), v == 1 ? "GAME DEFAULT" : "%ux", v);
+        case kObjectDistance:
+            StepDistance(Get().object_distance, step, text);
             break;
-        }
+        case kDetailDistance:
+            StepDistance(Get().detail_distance, step, text);
+            break;
+        case kShadowDistance:
+            StepDistance(Get().shadow_distance, step, text);
+            break;
         case kItemGlow:
             Flip(Get().item_glow, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().item_glow));
@@ -883,7 +897,9 @@ void RestoreDefaults(int page) {
     Get().volumetric_clouds = Settings{}.volumetric_clouds;
     Get().shadow_resolution = Settings{}.shadow_resolution;
     Get().shadow_filter = Settings{}.shadow_filter;
-    Get().draw_distance = Settings{}.draw_distance;
+    Get().object_distance = Settings{}.object_distance;
+    Get().detail_distance = Settings{}.detail_distance;
+    Get().shadow_distance = Settings{}.shadow_distance;
     Get().item_glow = Settings{}.item_glow;
     Get().depth_of_field = Settings{}.depth_of_field;
     Get().motion_blur = Settings{}.motion_blur;

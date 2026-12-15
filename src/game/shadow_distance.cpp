@@ -1,4 +1,4 @@
-// DRAW DISTANCE on shadows, a multiplier on how far they reach: the stencil volumes of cars, characters, buildings and
+// SHADOWS draw distance, a multiplier on how far they reach: the stencil volumes of cars, characters, buildings and
 // static meshes, and the sun map, which fits the view cut at the tree distance (8219C248). The fade bands stay stock.
 // Each distance needs its view frustum: 82127B00 cuts one per entry of a table of whole metres each frame, and
 // 82126E38 finds a distance's by its whole metres, else gives the uncut view, so the table is scaled with them.
@@ -50,7 +50,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Shadow_CityDistance));
 
 PPC_FUNC(GUEST(Shadow_CityDistance)) {
     GUEST_ORIG(Shadow_CityDistance)(ctx, base);
-    uint32_t mult = sr::Get().draw_distance;
+    uint32_t mult = sr::Get().shadow_distance;
     uint32_t table = SYM_ShadowFrustumDistances;
     W32(SYM_CityShadowDist, Times(GF(SYM_CityShadowDist), mult));
     W32(table, R32(table) * mult);
@@ -67,7 +67,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Shadow_LightJobs));
 // (82188E20 gives none past that). Set here on the render thread, which sizes and fills each job's list by it.
 PPC_FUNC(GUEST(Shadow_LightJobs)) {
     static Field instances;
-    uint32_t mult = sr::Get().draw_distance;
+    uint32_t mult = sr::Get().shadow_distance;
     ScaleInt(SYM_ShadowJobInstances, mult * mult, instances);
     GUEST_ORIG(Shadow_LightJobs)(ctx, base);
 }

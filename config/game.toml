@@ -260,6 +260,8 @@ Cutscene_Load                        = 0x821F74E8  # (cutscene record) starts lo
 Cutscene_Play                        = 0x821F9098  # (name, 1, script thread, 1, 0) plays the cutscene, nothing while the player is busy
 Cutscene_End                         = 0x821F9700  # ends the playing cutscene, the player put back at Player +0xFD4 when set there
 Screen_Fade                          = 0x8214C098  # (ms, 0, f1 1 to go dark) fades the screen to Draw_SetColour's colour
+# DRAW DISTANCE past the baked lists (src/game/draw_distance.cpp)
+City_QueueObject                     = 0x825C2F38  # (chunk, object, frustum, job group) queues it for 82129550, a job per 30
 # DRAW DISTANCE on shadows (src/game/shadow_distance.cpp)
 Shadow_CityDistance                  = 0x82154530  # Frame_Build each frame: R_city_shadow_dist from the time of day
 Shadow_LightJobs                     = 0x82192490  # the render thread queues each light's shadow casters as jobs
@@ -424,6 +426,11 @@ WeaponInfos = 0x830845A8  # weapon infos 0x4C apart: +0 name, +0x3C most rounds 
 WeaponInfoCount = 0x830831A4  # s32
 WeaponTypes = 0x832ABCA8  # pointer to the weapon types, 0x208 apart: +0 name (825BEC40)
 WeaponTypeCount = 0x832ABCAC  # s32
+ChunkCount = 0x829A97E8  # s32, the streamed chunks loaded
+Chunks = 0x829A97F8  # pointers to them
+ChunkDrawn = 0x829ABE10  # u8 per chunk id, 8 apart
+CityJobs = 0x8370D0E4  # the job group the city's objects draw in
+RenderItems = 0x827DDD34  # render_inst_pool: +4 its memory, +0x28 bytes used, +0x38 its size
 CarShadowDist = 0x827D6BE4  # float, R_car_shadow_dist, 50
 CharShadowDist = 0x827D6BE8  # float, R_char_shadow_dist, 30
 CityShadowDist = 0x827D6BEC  # float, R_city_shadow_dist, the buildings' stencil volumes, from the time of day
@@ -462,6 +469,8 @@ Camera_EasingBehind = 0x80  # Camera_Flags bits
 Camera_EasedBehind = 0x40
 Camera_Mode = 0x9E4      # s32, 12 zoomed in (8210F648)
 Camera_Shots = 0x714     # u32, counts the cutscene's camera shots, one more at each cut (8210AB28)
+Context_Frustum = 0x13E4  # the view frustum in a thread's render context (82129060)
+Frustum_Planes = 0xB0    # float x, y, z, d each, outside where positive (824A00D0)
 
 [[hook]]  # the render loop (82188FB8) once it reset the game's recorders
 at = 0x82189168
@@ -588,6 +597,25 @@ at = 0x8251A32C
 call = "TreeLodScale"
 after = true
 regs = ["f13"]
+
+[[hook]]  # 8251AA00 before its walk over the trees, f29 the default squared draw distance
+at = 0x8251AAE8
+call = "FindFarTrees"
+regs = ["f29"]
+
+[[hook]]  # 8251AA00 before a tree's distance compare, the distance kept for its job
+at = 0x8251ABD8
+call = "TreeDistance"
+regs = ["f0", "f31", "r29"]
+
+[[hook]]  # 82566ED8 loaded Component_distance_cull_distance (827AC0C8) for a small part's compare
+at = 0x825674D8
+call = "VehiclePartDistance"
+regs = ["f0"]
+
+[[hook]]  # 825C4030 queued the camera cell's baked objects, before it sends the last batch
+at = 0x825C43B8
+call = "QueueFarObjects"
 
 [[hook]]  # 82497F00 once r27 holds the whole animation ticks of f31 the frame time
 at = 0x82497FB0

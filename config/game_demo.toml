@@ -31,6 +31,7 @@ Camera_DrawnFov                      = 0x820FC0E0
 Camera_FollowsVehicle                = 0x820FFB68
 Camera_Pitch                         = 0x820FFEF0
 Camera_Yaw                           = 0x82100350
+City_QueueObject                     = 0x8254CB30  # draws it at once, the demo has no call that queues
 Clock_Advance                        = 0x821DC588
 Combo_DrawElement                    = 0x821CCB08
 Combo_Update                         = 0  # its combo input differs
@@ -276,7 +277,11 @@ CameraRows = 0x82748180
 CarShadowDist = 0x82745658
 CharShadowDist = 0x8274565C
 ChoiceVtable = 0x82062ED8
+CityJobs = 0x837605E8
 CityShadowDist = 0x82745660
+ChunkCount = 0x829471A0
+ChunkDrawn = 0x829497C0
+Chunks = 0x829471B0
 ComboBitmaps = 0x82744EB0
 ComboGestures = 0
 ComboElements = 0x82744B18
@@ -369,6 +374,7 @@ RadialSlot = 0x83761310
 RadialSlotLocked = 0x8273EEA8
 RadialSlots = 0x82F50C40
 RadialVehicle = 0x83761315
+RenderItems = 0x8274C6FC
 RecordFrame = 0  # no recorder pools
 RenderJobs = 0x83760C30
 Screen = 0x82776510
@@ -424,6 +430,8 @@ Camera_EasingBehind = 0x20  # its flags sit two bits lower
 Camera_EasedBehind = 0x10
 Camera_Mode = 0x9EC  # Camera_Pitch reads it off 82748B18 +4
 Camera_Shots = 0x71C  # (820FC3DC)
+Context_Frustum = 0x13F4  # (8211AA88)
+Frustum_Planes = 0xA0  # (82435570)
 
 [[hook]]  # Menu_DrawList's row loop, a row on screen (src/common/menu_mouse.cpp)
 at = 0x8226222C
@@ -497,6 +505,20 @@ regs = ["f31"]
 at = 0x8220E7C4
 call = "ItemLodDepth"
 regs = ["f0"]
+
+[[hook]]  # 824AC310 before its walk over the trees, f29 the default squared draw distance
+at = 0x824AC438
+call = "FindFarTrees"
+regs = ["f29"]
+
+[[hook]]  # 824AC310 before a tree's distance compare, the distance kept for its job
+at = 0x824AC524
+call = "TreeDistance"
+regs = ["f0", "f31", "r29"]
+
+[[hook]]  # 8254D5A8 queued the camera cell's baked objects, before it sends the last batch
+at = 0x8254D880
+call = "QueueFarObjects"
 
 [[hook]]  # 8242DF08 once r27 holds the whole animation ticks of f31 the frame time
 at = 0x8242DFB8

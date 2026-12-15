@@ -758,7 +758,7 @@ private:
     // the sun shadow cascades the sun map's receivers read, and their rows
     uint32_t cascade_count_ = 0;
     uint32_t cascade_bases_[kSunCascades] = {};
-    uint32_t sun_level_ = 0;  // the sun map run's, its target's resolution halved by it
+    uint32_t sun_level_ = 0;  // 1 for a sun map past the first, its edge held lower
     ComPtr<ID3D11Buffer> cascade_rows_;
     ComPtr<ID3D11ShaderResourceView> cascade_rows_view_;
     OcclusionArgs clouds_args_;

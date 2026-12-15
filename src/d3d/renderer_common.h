@@ -78,8 +78,7 @@ const ShaderHooks& ShadowFilterHooks();
 
 // the sun shadow map's side, the game's only depth surface this wide (82186038)
 constexpr uint32_t kSunMapSide = 960;
-// SHADOW RESOLUTION: a target's host scale, the sun map's raised to the chosen side and halved level times, never
-// below the stock side
+// SHADOW RESOLUTION: a target's host scale, the sun map's raised to the chosen side, its edge held lower past level 0
 float TargetScale(bool depth, uint32_t width, float scale, uint32_t level = 0);
 // the sun map's target, one per level
 inline bool SunMapTarget(bool depth, uint32_t width) { return depth && width == kSunMapSide; }

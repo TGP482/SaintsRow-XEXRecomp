@@ -799,6 +799,15 @@ float ShadowIn(Texture2D<float4> map, SamplerState s, float2 uv, float z, float2
 // r for a map with k.x uv and k.y depth per the 1x cascade's
 float3 CascadeRadii(float3 r, uint mode, float2 k) { return mode == 2 ? float3(r.x * k.x / k.y, r.yz * k.x) : r * k.x; }
 
+// one cascade's share of lit; left is what the sharper ones left over
+void AddCascade(Texture2D<float4> map, SamplerState s, float3 at, float2 slope, float2 scale, float inside, uint mode,
+                float3 r, inout float lit, inout float left) {
+    if (inside > 0) {
+        lit += left * inside * ShadowIn(map, s, at.xy, at.z, slope, mode, CascadeRadii(r, mode, scale));
+        left *= 1 - inside;
+    }
+}
+
 // lit from the sharpest cascade holding the receiver, faded into the next over its outer tenth, then the game's own
 // map; z the compared depth, r the filter's radii in the 1x cascade
 float SunCascades(Texture2D<float4> map, SamplerState s, float3 tc, float z, uint mode, float3 r) {
@@ -830,12 +839,10 @@ float SunCascades(Texture2D<float4> map, SamplerState s, float3 tc, float z, uin
     float2 own_slope = ShadowSlope(float3(tc.xy, z));
     float lit = 0;
     float left = 1;
-    [unroll] for (int j = 0; j < 3; j++) {
-        if (inside[j] <= 0) continue;
-        float3 radii = CascadeRadii(r, mode, scale[j] / scale[0]);
-        lit += left * inside[j] * ShadowIn(t_cascades[j], s, at[j].xy, at[j].z, slope[j], mode, radii);
-        left *= 1 - inside[j];
-    }
+    // no loop: the D3D11 compiler takes only a literal index here
+    AddCascade(t_cascades[0], s, at[0], slope[0], 1, inside[0], mode, r, lit, left);
+    AddCascade(t_cascades[1], s, at[1], slope[1], scale[1] / scale[0], inside[1], mode, r, lit, left);
+    AddCascade(t_cascades[2], s, at[2], slope[2], scale[2] / scale[0], inside[2], mode, r, lit, left);
     if (left > 0) lit += left * ShadowIn(map, s, tc.xy, z, own_slope, mode, CascadeRadii(r, mode, 1 / scale[0]));
     return lit;
 }

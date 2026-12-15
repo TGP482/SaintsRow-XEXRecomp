@@ -442,7 +442,7 @@ ShadowCasters = 0x838BFEC8  # 36 byte entries: +0 object (world box min +0x3C, m
 ShadowCasterCount = 0x8370D768  # s32
 SunLightDir = 0x83733358  # float x, y, z, the first light's position, the direction ShadowMap_Fit normalizes
 SunCamera = 0x838F7BB0  # 4x4 float, the sun map's view projection ShadowMap_Fit writes
-SunDepthRange = 0x82B23AF4  # float x2, the near and far ShadowMap_Fit writes for ShadowMap_Draw
+SunDepthBias = 0x82B23AF4  # float x2, the slope and constant bias ShadowMap_Fit writes for ShadowMap_Draw
 SunMapTexture = 0x829D4F28  # pointer to the sun map's texture (829D4EF4)
 
 [layout]

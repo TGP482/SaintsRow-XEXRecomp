@@ -1355,7 +1355,7 @@ private:
     // the sun shadow cascades the sun map's receivers read, and their rows, a texel each
     uint32_t cascade_count_ = 0;
     uint32_t cascade_bases_[kSunCascades] = {};
-    uint32_t sun_level_ = 0;  // the sun map run's, its target's resolution halved by it
+    uint32_t sun_level_ = 0;  // 1 for a sun map past the first, its edge held lower
     Image cascade_rows_;
     OcclusionArgs clouds_args_;
     // the scene's motion between kClearMotionBegin and kClearSceneEnd, while TAA is on

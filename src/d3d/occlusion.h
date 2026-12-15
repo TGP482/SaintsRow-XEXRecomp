@@ -17,7 +17,7 @@ constexpr uint32_t kClearClouds = 0x800000;
 constexpr uint32_t kClearShadowMask = 0x400000;
 // the sun shadow cascades of the SunCascadesAt slot its method names: the sun map's receivers read them from here
 constexpr uint32_t kClearSunCascades = 0x200000;
-// a sun map run begins, its method the level its resolution is halved by
+// a sun map run begins, its method 1 past the first, which holds its edge lower
 constexpr uint32_t kClearSunMapRun = 0x100000;
 
 // the AMBIENT OCCLUSION setting

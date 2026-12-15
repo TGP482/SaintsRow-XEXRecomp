@@ -23,6 +23,7 @@ namespace {
 
 constexpr float kSdrWhiteUnit = 0.08f;  // Windows' SDR white level: 1000 is 80 nits
 constexpr float kMaxTextureEdge = 16384;  // Direct3D 12's and 11's
+constexpr float kFarMapEdge = 8192;  // a sun map past the first, up to four at once
 
 // Colour blind modes: Machado 2009 simulation at full severity, then Fidaner's daltonize, which moves the difference
 // the eye loses into channels it still sees. Rows of protanopia, deuteranopia, tritanopia.
@@ -195,8 +196,8 @@ bool CascadeRows(const SunCascades& c, float rows[kCascadeRows][4]) {
 
 float TargetScale(bool depth, uint32_t width, float scale, uint32_t level) {
     if (!SunMapTarget(depth, width)) return scale;
-    float sun = scale * float(sr::Get().shadow_resolution) / float(kSunMapSide) / float(1u << level);
-    return std::min(std::max(sun, scale), kMaxTextureEdge / float(kSunMapSide));
+    float sun = scale * float(sr::Get().shadow_resolution) / float(kSunMapSide);
+    return std::min(std::max(sun, scale), (level ? kFarMapEdge : kMaxTextureEdge) / float(kSunMapSide));
 }
 
 float Halton(uint32_t i, uint32_t b) {

@@ -40,7 +40,6 @@ constexpr uint32_t kBaseMask = 0xFFFFF000;
 constexpr float kStockReach = 60;  // R_tree_shadow_dist
 constexpr uint32_t kFitTrees = 32;  // ShadowMap_Fit merges the rest in an order that changes between frames
 constexpr uint32_t kMaxCascades = gpu::kSunCascades;
-constexpr uint32_t kMapBytes = 960 * 960 * 4;
 
 // the far maps, in metres
 constexpr float kDistanceScale = 0.7697514f;  // on every distance the game measures (821287B0)
@@ -84,7 +83,6 @@ struct Hidden {
     uint32_t flags = 0;
 };
 
-uint32_t g_bases[kMaxCascades] = {};  // each cascade's resolve, physical
 uint32_t g_resolve_to = 0;  // the texture a cascade's run resolves to, 0 for the game's own
 Vec g_sun = {0, 1, 0};  // toward the sun, as the far maps hold it
 
@@ -121,9 +119,11 @@ void ReadMatrix(uint32_t va, float (&out)[16]) {
     for (uint32_t i = 0; i < 16; i++) out[i] = GF(va + i * 4);
 }
 
+// Where a cascade resolves to, physical. The renderers hold resolves by address and never write one to memory, so it
+// takes none: a page of the game's own sun map, where no other texture begins.
 uint32_t CascadeBase(uint32_t i) {
-    if (!g_bases[i]) g_bases[i] = mem::PhysicalFromVirtual(mem::AllocPhysical(kMapBytes, 0, 0, 0xFFFFFFFF, 4096));
-    return g_bases[i];
+    uint32_t own = R32(R32(SYM_SunMapTexture) + XDK_Texture_FetchConstant + kFetchBase) & kBaseMask;
+    return mem::PhysicalFromVirtual(own) + (i + 1) * mem::kPage;
 }
 
 // the game's sun map texture copied with its base at a cascade's resolve. The game's own stays as it is, base pass
@@ -211,7 +211,6 @@ PPC_FUNC(GUEST(ShadowMap_Draw)) {
         Saved bias(base, SYM_SunDepthBias, kDepthBiasBytes);
         for (uint32_t i = 0, reach = 1; reach < mult && i < kMaxCascades; i++, reach *= 2) {
             uint32_t at = CascadeBase(i);
-            if (!at) break;
             std::vector<Hidden> hidden;
             uint32_t trees = HideBeyond(kStockReach * float(reach), eye, sun, hidden);
             FitAround(ctx, eye, kStockReach * float(reach));

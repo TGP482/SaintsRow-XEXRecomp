@@ -1264,6 +1264,7 @@ POut main(PIn i) {
     s += Hooks().Output();
     if (opt_.alpha_test) {
         s += R"(    float a = oC[0].a;
+    float across = max(fwidth(a), 1e-4);
     bool shown = true;
     switch (g_alpha_func & 7) {
         case 0: shown = false; break;
@@ -1279,6 +1280,11 @@ POut main(PIn i) {
     if (g_alpha_func & 0x100) {
         uint samples = g_alpha_func >> 9 & 15;
         bool marked = (g_alpha_func & 0x2000) != 0;
+        // the alpha test's edge as a ramp a pixel wide, however large the texels
+        if (g_alpha_func & 0x4000) {
+            a = saturate((a - g_alpha_ref) / across + 0.5);
+            shown = true;
+        }
         // with MSAA or TAA over host pixels, which their samples or 2x2 quads average back
         float2 cell = samples > 1 || marked ? i.pos.xy : i.pos.xy * g_vpos_scale;
         uint2 quad = uint2(floor(cell)) & 1;

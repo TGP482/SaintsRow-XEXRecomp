@@ -37,10 +37,24 @@ std::array<float, 9> ColourBlindMatrix(uint32_t mode);
 // host alpha to coverage leaves out, so the shader writes the coverage over the host samples (bits 9 to 12) itself.
 // Bits for DrawConstants::alpha_func, 0 when off
 constexpr uint32_t kAlphaDither = 0x100;
+constexpr uint32_t kAlphaEdge = 0x4000;  // the coverage comes from the alpha test's edge
+
+// a draw cut out by its alpha test alone, such as trees, which MSAA leaves jagged
+inline bool AlphaCutout(const State& s) {
+    constexpr float kCutoutRef = 3.5f / 255;  // the rest of the world is tested at 3 (82191328)
+    uint32_t cc = s.Reg(kRbColorControl);
+    uint32_t func = cc & 7;
+    bool greater = func == 4 || func == 6;
+    return (cc & 8) && greater && s.RegF(kRbAlphaRef) > kCutoutRef;
+}
+
 inline uint32_t AlphaDither(const State& s, uint32_t host_samples) {
     uint32_t cc = s.Reg(kRbColorControl);
-    if (!(cc & 0x10)) return 0;
-    return kAlphaDither | host_samples << 9 | (cc >> 24) << 16;
+    bool to_mask = (cc & 0x10) != 0;
+    bool edge = !to_mask && host_samples > 1 && AlphaCutout(s);
+    if (!to_mask && !edge) return 0;
+    uint32_t dither = kAlphaDither | host_samples << 9 | (cc >> 24) << 16;
+    return edge ? dither | kAlphaEdge : dither;
 }
 
 // under TAA's jitter the dither goes over host pixels and marks the motion target, so TAA averages each 2x2 quad back

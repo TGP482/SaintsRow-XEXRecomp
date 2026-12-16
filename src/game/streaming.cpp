@@ -4,6 +4,7 @@
 // game does.
 #include <cmath>
 #include <iterator>
+#include <string_view>
 
 #include "core/log.h"
 #include "game/city.h"
@@ -21,6 +22,8 @@ constexpr float kKeepLoaded = 30;  // metres a loaded chunk counts as nearer, so
 // the city
 constexpr uint32_t kCityNameCount = 0x08;
 constexpr uint32_t kCityNames = 0x0C;
+constexpr uint32_t kCityMapAreas = 0x88;  // what each chunk's minimap covers: min x, min z, max x, max z
+constexpr uint32_t kMapAreaBytes = 16;
 constexpr uint32_t kCityTriggerCount = 0x94;
 constexpr uint32_t kCityTriggers = 0x98;
 constexpr uint8_t kNoChunk = 0xFF;
@@ -411,6 +414,21 @@ void FollowSetting(PPCContext& ctx, uint32_t camera, uint32_t position) {
     LOGR("streaming: %s, %zu city chunks in", streaming ? "on" : "off", Loaded(0).size());
 }
 
+// sr_chunk05 comes with its piece of the minimap, sr_chunk05_mec01 has none
+bool HasMap(uint32_t chunk) {
+    if ((R8(chunk + kChunkFlags) & (kAlwaysLoaded | kInterior | kReady)) != kReady) return false;
+    std::string_view name = GuestText(R32(chunk + kChunkName));
+    return name.find('_') == name.rfind('_');
+}
+
+// metres to the nearest edge of the chunk's minimap, below 0 outside it
+float InsideMap(uint32_t chunk, uint32_t position) {
+    uint32_t area = R32(R32(SYM_City) + kCityMapAreas) + R8(chunk + kChunkId) * kMapAreaBytes;
+    float x = GF(position);
+    float z = GF(position + 8);
+    return std::min({x - GF(area), z - GF(area + 4), GF(area + 8) - x, GF(area + 12) - z});
+}
+
 uint32_t LinkedChunks() {
     static const uint32_t chunks = mem::AllocSystem(kMostLinked * 4);
     return chunks;
@@ -506,6 +524,28 @@ void TriggerSlots(PPCContext& ctx, uint8_t*) {
     ctx.r[11] = slots;
     ctx.r[10] = uint64_t(int64_t(kGameSlots) - int64_t(kTriggerSlots));
     ctx.r[6] = kTriggerSlots;
+}
+
+// r3 the player's chunk, r31 the two the minimap can show. With more loaded the player's may be missing there, and the
+// black past another's edge showed. Streaming shows the one that reaches farthest around the player.
+void MinimapChunk(PPCContext& ctx, uint8_t*) {
+    constexpr uint32_t kPosition = 0x14;
+    if (!StreamedCity()) return;
+    uint32_t shown = kNoChunk;
+    float farthest = -HUGE_VALF;
+    for (uint32_t c = 0; c < R32(SYM_ChunkCount); c++) {
+        uint32_t chunk = ChunkAt(c);
+        uint32_t id = R8(chunk + kChunkId);
+        if (!HasMap(chunk) || (!Streaming() && id != uint32_t(ctx.r[3]))) continue;
+        float inside = InsideMap(chunk, R32(SYM_Player) + kPosition);
+        if (inside <= farthest) continue;
+        farthest = inside;
+        shown = id;
+    }
+    if (shown == kNoChunk) return;
+    ctx.r[3] = shown;
+    uint32_t list = uint32_t(ctx.r[31]);
+    if (R32(list) != shown && R32(list + 4) != shown) W32(list, shown);
 }
 
 FrameChunks FrameChunksNow() {

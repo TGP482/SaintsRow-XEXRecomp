@@ -26,6 +26,7 @@ struct Settings {
     uint32_t object_distance = 1;  // the city's buildings, props and clutter
     uint32_t detail_distance = 1;  // every model's and tree's LODs, trees and small vehicle parts
     uint32_t shadow_distance = 1;
+    bool city_streaming = false;  // the nearest chunks stay loaded, LODs by distance; else two chunks as the game
     bool item_glow = true;  // the glow on dropped cash and weapons
     bool depth_of_field = true;  // the cutscenes' blur on what is out of focus
     bool motion_blur = false;  // the scene smeared along its motion, more when sprinting, falling or driving

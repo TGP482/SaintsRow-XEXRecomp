@@ -263,6 +263,23 @@ Screen_Fade                          = 0x8214C098  # (ms, 0, f1 1 to go dark) fa
 # DRAW DISTANCE past the baked lists (src/game/draw_distance.cpp)
 City_QueueObject                     = 0x825C2F38  # (chunk, object, frustum, job group) queues it for 82129550, a job per 30
 City_CastsShadow                     = 0x82127138  # (chunk, object, light) true when the light draws its stencil shadow
+# the city's chunks streamed and their LODs by distance (src/game/streaming.cpp, city_lods.cpp)
+City_Stream                          = 0x82510A58  # (camera, player position, u8 keep the player's chunk) once a frame
+City_FindChunks                      = 0x8250FB68  # fills two lists each for chunks and interiors: what may go, what to load
+City_FreePool                        = 0x8211D940  # the pool the next chunk loads into, 0 for none
+City_Unload                          = 0x8211D060  # (its place in Chunks)
+Render_Wait                          = 0x82189418  # until the render thread is done with the last frame
+City_ShowChunks                      = 0x82128848  # (frustum, u8 1 to take the camera cell) sets ChunkDrawn
+City_SwapDetail                      = 0x8211D568  # (chunk, u8 1 its detail shows) hides or shows what stands in for it
+Shape_Holds                          = 0x82637C90  # (a trigger's shape, position) u8 1 inside
+Tree_MakeShape                       = 0x82519020  # (model, f1 size) a collision shape, -1 for none
+Tree_MakeBody                        = 0x8251A4F0  # (chunk, tree) a body with the shape in the tree's runtime
+Physics_FreeBody                     = 0x82253450
+Physics_FreeShape                    = 0x822584E0
+Physics_EndBatch                     = 0x8224BD60  # adds or removes the bodies gathered since PhysicsBatch was set
+VertexBuffer_Free                    = 0x82240EF8  # (VertexBuffers, header)
+IndexBuffer_Free                     = 0x82241408  # (IndexBuffers, header)
+TriggerSlot_Construct                = 0x824E8010  # (slot) the 32 triggers of one chunk
 # DRAW DISTANCE on shadows (src/game/shadow_distance.cpp)
 Shadow_CityDistance                  = 0x82154530  # Frame_Build each frame: R_city_shadow_dist from the time of day
 Shadow_LightJobs                     = 0x82192490  # the render thread queues each light's shadow casters as jobs
@@ -429,7 +446,30 @@ WeaponTypes = 0x832ABCA8  # pointer to the weapon types, 0x208 apart: +0 name (8
 WeaponTypeCount = 0x832ABCAC  # s32
 ChunkCount = 0x829A97E8  # s32, the streamed chunks loaded
 Chunks = 0x829A97F8  # pointers to them
+ChunksById = 0x829A9900  # pointers by chunk id, 0 while not loaded
 ChunkDrawn = 0x829ABE10  # u8 per chunk id, 8 apart
+ChunkPool0 = 0x827DD37C  # the two pools streamed chunks load into: +4 memory, +0x28 used, +0x38 size, +0x40 end
+ChunkPool1 = 0x827DD3C0
+ChunkLoadState = 0x8314DE2C  # u32, 0, 3 or 4 while no chunk loads
+City = 0x829A98F8  # pointer: +8 chunk names, +0x94 triggers that ask for chunks
+CityLoads = 0x827AC5AE  # u8, 0 while cutscenes hold the chunks as they are
+CityAsked = 0x8314DDA8  # the triggers the player is in: +0 chunk name, +4 trigger
+CityAskedCount = 0x83710070
+CityVariant = 0x8371007C  # u32, which sr_chunk32_ms the missions show
+CityYacht = 0x83710080  # u32, sr_chunk32_yacht may load
+CityMissionSwap = 0x8370D0DD  # u8, the city has those variants
+CityMissionStandIns = 0x829ABDD4  # u32, the chunk with their stand ins
+CityCell = 0x832AC0C4  # pointer to the camera cell's baked record, a bit per chunk it shows first
+CityPvs = 0x832AC0F8  # the baked visibility of each chunk id, 12 apart
+CityPvsChunk = 0x832AC0D0  # u32, the chunk id whose CityPvs holds the cell
+CityCellOwnIds = 0x83710216  # u8, the cell's chunk ids need no remap
+Multiplayer = 0x8370E9F6  # u8
+VertexBuffers = 0x83951AE4  # the vertex buffer headers' free list, 10240 of them
+IndexBuffers = 0x83951B20
+PhysicsBatch = 0x8370DCB8  # u32, 1 gathers bodies to add, 2 to remove
+PhysicsBatchCount = 0x8370DCB4
+PhysicsBatchActive = 0x8370DC86  # u8, the bodies added start active
+TreeModels = 0x8314FD48  # pointers, by the first field of a tree's runtime
 CityJobs = 0x8370D0E4  # the job group the city's objects draw in
 RenderItems = 0x827DDD34  # render_inst_pool: +4 its memory, +0x28 bytes used, +0x38 its size
 CarShadowDist = 0x827D6BE4  # float, R_car_shadow_dist, 50
@@ -618,6 +658,89 @@ regs = ["f0"]
 at = 0x825C43B8
 call = "QueueFarObjects"
 
+[[hook]]  # 82128848, r11 the camera cell shows the chunk r31
+at = 0x821289E8
+call = "ChunkShown"
+regs = ["r11", "r31"]
+
+[[hook]]  # 82128848 before a drawn chunk turns its stand ins' chunk off
+at = 0x82128A14
+call = "StandInsStay"
+on_true = 0x82128A3C
+regs = ["r31"]
+
+[[hook]]  # 82510A58 loaded the count of streamed chunks
+at = 0x82510D54
+call = "ChunkRoom"
+after = true
+regs = ["r11"]
+
+[[hook]]  # 82510520, the same when a teleport waits for them
+at = 0x825106F8
+call = "ChunkRoom"
+after = true
+regs = ["r11"]
+
+[[hook]]  # 8251A6E0, a loaded chunk's trees, before a tree's shape; false goes on without a body
+at = 0x8251A820
+call = "TreeLoadsSolid"
+on_false = 0x8251A840
+
+[[hook]]  # 824A3A88 before it appends the chunk r31 to the linked ones, r10 the array
+at = 0x824A3ABC
+call = "LinkedChunksAppend"
+regs = ["r10"]
+
+[[hook]]  # 824A6FD0 before it looks for a chunk, r11 the array
+at = 0x824A6FF8
+call = "LinkedChunksFind"
+after = true
+regs = ["r11"]
+
+[[hook]]  # 824A6FD0 before it moves the rest down, r8 and r9 the array
+at = 0x824A712C
+call = "LinkedChunksRemove"
+regs = ["r8", "r9"]
+
+[[hook]]  # 824A7158 before it links a chunk's paths to the others, r30 the array
+at = 0x824A71AC
+call = "LinkedChunksWalk"
+regs = ["r30"]
+
+[[hook]]  # 824E8CE8, a trigger for a chunk
+at = 0x824E8CF8
+call = "TriggerSlots"
+after = true
+regs = ["r10", "r11"]
+
+[[hook]]  # 824E8DD0, a trigger back to its chunk's slot
+at = 0x824E8E3C
+call = "TriggerSlots"
+after = true
+regs = ["r10", "r11"]
+
+[[hook]]  # 824EB040 empties the slots
+at = 0x824EB320
+call = "TriggerSlots"
+after = true
+regs = ["r6", "r11"]
+
+[[hook]]  # 824EBF48, the slot of a chunk that unloads
+at = 0x824EBFF0
+call = "TriggerSlots"
+after = true
+regs = ["r10", "r11"]
+
+[[hook]]  # 8218F050 kept which chunks it found the frame's lights for
+at = 0x8218F178
+call = "FrameChunksFound"
+
+[[hook]]  # Frame_Build before it compares them with the loaded ones, r5 1 when the same
+at = 0x8218EAD4
+call = "FrameChunksKept"
+on_true = 0x8218EB54
+regs = ["r5"]
+
 [[hook]]  # 82497F00 once r27 holds the whole animation ticks of f31 the frame time
 at = 0x82497FB0
 call = "MoverTicks"
@@ -701,6 +824,7 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x82188CC4 = 0x82199030  # SprintShakeCamera, after Camera_DrawnFov
 0x82188CC8 = 0x82199034  # MotionBlurFrame
 0x82458D00 = 0x8246EDF0  # ExplosionKnockdown
+0x8218EAD4 = 0x8219F08C  # FrameChunksKept, the count's load
 # data only reached from a base address: 829E1348 moved to 82A01DD0, 82FF5EC8 to 82ED8B68, 830866C8 to 82F6A5E0
 0x829E1370 = 0x82A01DF8  # BasePassSlot
 0x829E1374 = 0x82A01DFC  # BasePassGroup
@@ -728,3 +852,7 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x8282B4F4 = 0x8284BE3C  # OptionsStepTimer
 0x8370EB28 = 0x835F3510  # DisplayCursor
 0x8370E864 = 0x835F324C  # DownloadsCursor
+# the city streaming's, counted from the code that reads them
+0x83710070 = 0x835F4A80  # CityAskedCount
+0x8371007C = 0x835F4A8C  # CityVariant
+0x83710080 = 0x835F4A90  # CityYacht

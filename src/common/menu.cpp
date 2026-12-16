@@ -154,6 +154,7 @@ enum RowId {
     kObjectDistance,
     kDetailDistance,
     kShadowDistance,
+    kCityLoading,
     kSkipIntros,
     kTutorials,
     kAchievementNotification,
@@ -224,6 +225,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kObjectDistance, "OBJECTS"},
     {Kind::Value, kDetailDistance, "LEVEL OF DETAIL"},
     {Kind::Value, kShadowDistance, "SHADOWS"},
+    {Kind::Value, kCityLoading, "CITY LOADING"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kTutorials, "TUTORIALS"},
@@ -678,6 +680,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kShadowDistance:
             StepDistance(Get().shadow_distance, step, text);
             break;
+        case kCityLoading:
+            Flip(Get().city_streaming, step);
+            std::snprintf(text, sizeof(text), "%s", Get().city_streaming ? "STREAMING" : "CHUNKS (DEFAULT)");
+            break;
         case kItemGlow:
             Flip(Get().item_glow, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().item_glow));
@@ -900,6 +906,7 @@ void RestoreDefaults(int page) {
     Get().object_distance = Settings{}.object_distance;
     Get().detail_distance = Settings{}.detail_distance;
     Get().shadow_distance = Settings{}.shadow_distance;
+    Get().city_streaming = Settings{}.city_streaming;
     Get().item_glow = Settings{}.item_glow;
     Get().depth_of_field = Settings{}.depth_of_field;
     Get().motion_blur = Settings{}.motion_blur;

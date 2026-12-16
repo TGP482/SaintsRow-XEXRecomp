@@ -60,6 +60,7 @@ void LoadSettings(const void* table) {
     s.object_distance = LoadDistance(t, "draw_distance_objects");
     s.detail_distance = LoadDistance(t, "draw_distance_detail");
     s.shadow_distance = LoadDistance(t, "draw_distance_shadows");
+    s.city_streaming = t["city_streaming"].value_or(s.city_streaming);
     s.item_glow = t["item_glow"].value_or(s.item_glow);
     s.depth_of_field = t["depth_of_field"].value_or(s.depth_of_field);
     s.motion_blur = t["motion_blur"].value_or(s.motion_blur);
@@ -120,6 +121,7 @@ void SaveSettings(void* table) {
     t.insert_or_assign("draw_distance_objects", int64_t(s.object_distance));
     t.insert_or_assign("draw_distance_detail", int64_t(s.detail_distance));
     t.insert_or_assign("draw_distance_shadows", int64_t(s.shadow_distance));
+    t.insert_or_assign("city_streaming", s.city_streaming);
     t.insert_or_assign("item_glow", s.item_glow);
     t.insert_or_assign("depth_of_field", s.depth_of_field);
     t.insert_or_assign("motion_blur", s.motion_blur);

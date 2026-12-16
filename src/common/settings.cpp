@@ -55,7 +55,8 @@ void LoadSettings(const void* table) {
     s.frame_generation = std::min(t["frame_generation"].value_or(s.frame_generation), fsr::kMaxGenerated);
     s.ambient_occlusion = std::min(t["ambient_occlusion"].value_or(s.ambient_occlusion), 3u);
     s.volumetric_clouds = t["volumetric_clouds"].value_or(s.volumetric_clouds);
-    s.shadow_resolution = std::clamp(t["shadow_resolution"].value_or(s.shadow_resolution), 960u, 8192u);
+    s.shadow_resolution = std::min(t["shadow_resolution"].value_or(s.shadow_resolution), 8192u);
+    if (s.shadow_resolution) s.shadow_resolution = std::max(s.shadow_resolution, 960u);
     s.shadow_filter = std::min(t["shadow_filter"].value_or(s.shadow_filter), uint32_t(kFilterPcss));
     s.object_distance = LoadDistance(t, "draw_distance_objects");
     s.detail_distance = LoadDistance(t, "draw_distance_detail");

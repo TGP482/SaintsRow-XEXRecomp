@@ -40,7 +40,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Frame Generation** - Generates one, two or three frames between each two rendered ones (2X, 3X or 4X) with AMD FSR Frame Generation.
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
-- **Shadow Resolution** - Sets the sun shadow resolution from 960x960 (default) up to 8192x8192.
+- **Shadow Resolution** - Sets the sun shadow resolution from 960x960 (default) up to 8192x8192 or turns all shadows off.
 - **Item Glow** - Enables or disables the glow on dropped cash and weapons.
 - **Depth of Field** - Enables or disables the depth of field effect in cutscenes.
 - **Motion Blur** - Enables or disables Saints Row 2 motion blur, which grows stronger when sprinting, falling and driving.

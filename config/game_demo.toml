@@ -427,6 +427,7 @@ ScreenCopies = 0x843507E0
 SelectSound = 0x8273F1C8
 ShadowFrustumDistances = 0  # no frustum split by distance
 ShadowJobInstances = 0  # no light shadow jobs
+ShadowMode = 0x82745704
 ShadowCasters = 0  # no sun shadow cascades
 ShadowCasterCount = 0
 SunLightDir = 0
@@ -510,6 +511,10 @@ call = "SprintShakeCamera"
 [[hook]]  # Frame_Build, the same place, once a game frame
 at = 0x82177684
 call = "MotionBlurFrame"
+
+[[hook]]  # Frame_Build (82177348), the render thread idle
+at = 0x8217768C
+call = "ShadowsOff"
 
 [[hook]]  # an explosion hitting a human, once it knocked r31 into a ragdoll
 at = 0x823F2EBC

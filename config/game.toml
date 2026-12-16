@@ -478,6 +478,7 @@ ShownSides = 0x83710560  # u8 each: +0 the inside shows, +1 the outside, +6 leav
 TreeModels = 0x8314FD48  # pointers, by the first field of a tree's runtime
 CityJobs = 0x8370D0E4  # the job group the city's objects draw in
 RenderItems = 0x827DDD34  # render_inst_pool: +4 its memory, +0x28 bytes used, +0x38 its size
+ShadowMode = 0x827D6C90  # u32, r_shadows: 0 none, 1 stencil, 2 stencil and the sun map, 3 the map
 CarShadowDist = 0x827D6BE4  # float, R_car_shadow_dist, 50
 CharShadowDist = 0x827D6BE8  # float, R_char_shadow_dist, 30
 CityShadowDist = 0x827D6BEC  # float, R_city_shadow_dist, the buildings' stencil volumes, from the time of day
@@ -572,6 +573,10 @@ call = "SprintShakeCamera"
 [[hook]]  # Frame_Build, the same place, once a game frame (src/game/motion_blur.cpp)
 at = 0x82188CC8
 call = "MotionBlurFrame"
+
+[[hook]]  # Frame_Build, the render thread idle (src/game/shadow_filtering.cpp)
+at = 0x82188CD0
+call = "ShadowsOff"
 
 [[hook]]  # 82458A50, an explosion hitting a human, once 824497F0 knocked r31 into a ragdoll (src/game/motion_blur.cpp)
 at = 0x82458D00

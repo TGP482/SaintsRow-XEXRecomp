@@ -63,7 +63,7 @@ const char* const kShadowFilterNames[] = {"SHARP (DEFAULT)", "SOFT", "PCSS"};
 const char* const kMinimapSizeNames[] = {"LARGE (DEFAULT)", "MEDIUM", "SMALL", "VERY SMALL"};
 constexpr app::Renderer kRenderers[] = {app::Renderer::D3D12, app::Renderer::D3D11, app::Renderer::Vulkan};
 const char* const kRendererNames[] = {"DIRECTX 12", "DIRECTX 11", "VULKAN"};
-constexpr uint32_t kShadowSizes[] = {960, 1024, 2048, 3072, 4096, 6144, 8192};
+constexpr uint32_t kShadowSizes[] = {0, 960, 1024, 2048, 3072, 4096, 6144, 8192};
 constexpr uint32_t kDistances[] = {1, 2, 4, 6, 8};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, app::kFpsCapRefresh, 0};
 
@@ -665,7 +665,8 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             break;
         case kShadowResolution: {
             uint32_t size = kShadowSizes[StepTable(kShadowSizes, Get().shadow_resolution, step)];
-            std::snprintf(text, sizeof(text), size == 960 ? "%ux%u (DEFAULT)" : "%ux%u", size, size);
+            if (size) std::snprintf(text, sizeof(text), size == 960 ? "%ux%u (DEFAULT)" : "%ux%u", size, size);
+            else std::snprintf(text, sizeof(text), "OFF");
             break;
         }
         case kShadowFilter:

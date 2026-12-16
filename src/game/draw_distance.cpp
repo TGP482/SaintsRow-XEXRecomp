@@ -42,6 +42,7 @@ struct Far {
 
 int g_room = 0;  // the entries trees leave to the city
 int g_baked = 0;  // the entries the baked list takes of them
+uint32_t g_walk = 1;  // of the baked list, on the render thread. FrameCount moves on the game's, in the middle of one
 std::vector<uint32_t> g_far_trees;  // runtimes, sorted
 
 double Squared(uint32_t multiplier) { return double(multiplier) * multiplier; }
@@ -160,7 +161,7 @@ PPC_FUNC(GUEST(City_QueueObject)) {
         GUEST_ORIG(City_QueueObject)(ctx, base);
     }
     if (!Streaming() || !R16(object + kObjectHidden)) return;
-    for (const CityObject& o : DetailBehind(object, frustum)) {
+    for (const CityObject& o : DetailBehind(object, frustum, g_walk)) {
         CallGuest(ctx, SYM_City_QueueObject, {o.chunk, o.index, view, jobs});
     }
 }
@@ -168,6 +169,7 @@ PPC_FUNC(GUEST(City_QueueObject)) {
 // with the camera cell's baked list queued and its last batch not sent yet
 void QueueFarObjects(PPCContext& ctx, uint8_t*) {
     static std::vector<Far> far_objects;
+    g_walk++;
     int room = g_room - std::exchange(g_baked, 0);
     float most = float(Squared(sr::Get().object_distance));
     if (most <= 1) return;

@@ -64,7 +64,7 @@ struct Covered {
     uint16_t shown_by = 0;  // hidden stand ins, 1 more when none shows it
     uint16_t stood_for = 0;  // stand ins drawn in its place
     bool hidden = false;
-    uint32_t queued = 0;  // the last frame DetailBehind gave it
+    uint32_t queued = 0;  // the last walk DetailBehind gave it in
 };
 
 struct Detail {
@@ -338,11 +338,10 @@ bool CellShows(uint32_t chunk) {
     return id != 0xFF && R8(cell + (id >> 3)) >> (id & 7) & 1;
 }
 
-const std::vector<CityObject>& DetailBehind(uint32_t stand_in, uint32_t frustum) {
+const std::vector<CityObject>& DetailBehind(uint32_t stand_in, uint32_t frustum, uint32_t walk) {
     static std::vector<CityObject> found;
     std::lock_guard<std::mutex> lock(g_mutex);
     found.clear();
-    uint32_t frame = R32(SYM_FrameCount);
     auto [first, last] = g_places.equal_range(stand_in);
     for (auto it = first; it != last; ++it) {
         Detail& detail = g_details[it->second.detail];
@@ -350,7 +349,7 @@ const std::vector<CityObject>& DetailBehind(uint32_t stand_in, uint32_t frustum)
         if (!s.hidden || CellShows(detail.chunk)) continue;
         uint32_t place = PlaceOf(detail.chunk);
         for (uint32_t index : s.covers) {
-            if (std::exchange(detail.objects[index].queued, frame) == frame) continue;
+            if (std::exchange(detail.objects[index].queued, walk) == walk) continue;
             uint32_t object = ChunkObject(detail.chunk, index);
             if (!R16(object + kObjectHidden) && InView(frustum, object, object + kBoxMax)) {
                 found.push_back({place, index});

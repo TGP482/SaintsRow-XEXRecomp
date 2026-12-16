@@ -114,8 +114,8 @@ bool Streamed(uint32_t chunk);
 // the camera cell's baked list holds the chunk's objects
 bool CellShows(uint32_t chunk);
 
-// the objects in view the hidden stand_in covers, when the baked list has only the stand in
-const std::vector<CityObject>& DetailBehind(uint32_t stand_in, uint32_t frustum);
+// the objects in view the hidden stand_in covers, when the baked list has only the stand in, each once in a walk of it
+const std::vector<CityObject>& DetailBehind(uint32_t stand_in, uint32_t frustum, uint32_t walk);
 
 // a building stands between the camera and the whole box
 bool Hidden(uint32_t lo, uint32_t hi);

@@ -1,7 +1,7 @@
 // Occlusion culling. The city's buildings have boxes inside them that hide what is behind. The game tests trees, cars,
 // people and movers against the 32 nearest (8218D0C8), and leaves the city's objects to its baked lists. Here every
-// box in view counts, for the city's objects too. The lights find those on their own, so hidden ones keep their
-// shadows.
+// box in view counts, for the city's objects and their shadows too. The lights find those on their own, so a hidden one
+// still casts a shadow that is in sight.
 #include <algorithm>
 #include <vector>
 
@@ -122,6 +122,14 @@ PPC_EXTERN_FUNC(GUEST_ORIG(View_Prepare));
 PPC_FUNC(GUEST(View_Prepare)) {
     GUEST_ORIG(View_Prepare)(ctx, base);
     FindShafts(ctx);
+}
+
+// in City_CastsShadow, whose stack holds the object's box swept to where its shadow ends
+bool CityShadowHidden(PPCContext& ctx, uint8_t*) {
+    constexpr uint32_t kSweptMin = 0x50;
+    constexpr uint32_t kSweptMax = 0x60;
+    uint32_t stack = uint32_t(ctx.r[1]);
+    return Hidden(stack + kSweptMin, stack + kSweptMax);
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Occluders_Miss));

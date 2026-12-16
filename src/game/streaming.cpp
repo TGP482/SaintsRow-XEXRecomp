@@ -1,6 +1,6 @@
 // City streaming. The game held the two chunks around the player and traded one for another at the border. Here as many
 // as fit in memory stay loaded, the nearest ones, each read before the player gets to it, and what comes and goes with
-// them is made room for. CITY LOADING picks between the two. Multiplayer maps are one chunk and always load as the
+// them is made room for. WORLD CULLING picks between the two. Multiplayer maps are one chunk and always load as the
 // game does.
 #include <cmath>
 #include <iterator>
@@ -95,7 +95,7 @@ struct FrameChunks {
 std::vector<uint32_t> g_extra_pools;
 thread_local bool g_ahead = false;  // the player's frame asks, not a teleport that waits for the chunks
 FrameChunks g_frame_chunks;
-bool g_streaming = false;  // CITY LOADING once the loaded chunks follow it
+bool g_streaming = false;  // WORLD CULLING once the loaded chunks follow it
 
 const char* GuestText(uint32_t text) { return static_cast<const char*>(HostPtr(text)); }
 
@@ -401,7 +401,7 @@ void SwapDrawnChunks(PPCContext& ctx, bool shown) {
     }
 }
 
-// CITY LOADING changed: the loaded chunks go over to the other way between two loads
+// WORLD CULLING changed: the loaded chunks go over to the other way between two loads
 void FollowSetting(PPCContext& ctx, uint32_t camera, uint32_t position) {
     bool streaming = sr::Get().city_streaming;
     if (streaming == g_streaming || !StreamedCity() || !R8(SYM_CityLoads) || LoadsNow()) return;

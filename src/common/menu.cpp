@@ -154,7 +154,7 @@ enum RowId {
     kObjectDistance,
     kDetailDistance,
     kShadowDistance,
-    kCityLoading,
+    kWorldCulling,
     kSkipIntros,
     kTutorials,
     kAchievementNotification,
@@ -225,7 +225,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kObjectDistance, "OBJECTS"},
     {Kind::Value, kDetailDistance, "LEVEL OF DETAIL"},
     {Kind::Value, kShadowDistance, "SHADOWS"},
-    {Kind::Value, kCityLoading, "CITY LOADING"},
+    {Kind::Value, kWorldCulling, "WORLD CULLING"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntros, "SKIP INTROS"},
     {Kind::Value, kTutorials, "TUTORIALS"},
@@ -680,7 +680,7 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kShadowDistance:
             StepDistance(Get().shadow_distance, step, text);
             break;
-        case kCityLoading:
+        case kWorldCulling:
             Flip(Get().city_streaming, step);
             std::snprintf(text, sizeof(text), "%s", Get().city_streaming ? "STREAMING" : "CHUNKS (DEFAULT)");
             break;

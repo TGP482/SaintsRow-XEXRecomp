@@ -107,7 +107,7 @@ inline bool InView(uint32_t frustum, uint32_t lo, uint32_t hi, float margin = 0)
     return true;
 }
 
-// CITY LOADING is on streaming, in the single player city
+// WORLD CULLING is on streaming, in the single player city
 bool Streaming();
 // one of the chunks that come and go, with Streaming
 bool Streamed(uint32_t chunk);

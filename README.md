@@ -51,7 +51,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Objects** - Increases how far buildings, lamp posts, street signs, fences and other objects are drawn up to 8x.
 - **Level of Detail** - Increases how far models keep their full detail up to 8x.
 - **Shadows** - Increases how far shadows are drawn up to 8x.
-- **City Loading** - Choose between Chunks, the game's own loading where the area you leave turns low detail or Streaming which keeps the nearest areas loaded and lowers their detail by distance.
+- **World Culling** - Choose between Chunks, the game's own loading where the area you leave turns low detail or Streaming which keeps the nearest areas loaded and lowers their detail by distance.
 
 ### General
 - **Skip Intros** - Skips the intro movies.

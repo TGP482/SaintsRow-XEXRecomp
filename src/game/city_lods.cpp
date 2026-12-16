@@ -2,6 +2,7 @@
 // the chunk they stand in for. The game swapped them a whole chunk at a time (8211D568), and only in the chunks its
 // baked camera cell shows. Here each stand in gives way on its own to the objects it covers once the camera is near,
 // in every loaded chunk. Objects whose stand ins the cell leaves out keep showing, or they would be missing.
+#include <bit>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -21,6 +22,12 @@ constexpr float kSwapBack = 1.1f;  // a stand in returns this much farther out, 
 constexpr float kEverywhere = 1e6f;
 constexpr float kThinnest = 0.05f;  // flat boxes still get a volume
 constexpr float kCovered = 0.2f;  // the share of the smaller box inside the other
+constexpr float kBehind = 1.005f;  // a stand in draws this much farther and larger, the same on screen
+
+// a render item
+constexpr uint32_t kItemPosition = 0x08;
+constexpr uint32_t kItemRotation = 0x14;  // 3x3 floats
+constexpr uint32_t kRotationBytes = 36;
 
 // a chunk's baked visibility: its own order of chunks and objects, each with the loaded one's place
 constexpr uint32_t kPvsBytes = 12;
@@ -298,6 +305,13 @@ void Renew(uint32_t chunk, bool shown) {
     IndexPlaces();
 }
 
+bool StandsIn(uint32_t object) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_places.count(object) != 0;
+}
+
+void SetFloat(uint32_t address, float value) { W32(address, std::bit_cast<uint32_t>(value)); }
+
 bool Attached(uint32_t chunk) {
     std::lock_guard<std::mutex> lock(g_mutex);
     return Find(chunk) != g_details.end();
@@ -369,6 +383,24 @@ void ChunkShown(PPCContext& ctx, uint8_t*) {
 
 // before the drawn chunk r31 turns off the whole chunk its stand ins are in
 bool StandInsStay(PPCContext& ctx, uint8_t*) { return Streaming() && !SwapsWhole(uint32_t(ctx.r[31])); }
+
+// r31 the entry 82129550 queued for object r25 of the chunk r24, r19 its list, 0 the view's. An object shows as soon
+// as one of its stand ins gives way, while the others still draw around it, so those go behind it.
+void StandInBehind(PPCContext& ctx, uint8_t*) {
+    uint32_t chunk = uint32_t(ctx.r[24]);
+    if (uint32_t(ctx.r[19]) || !Streaming() || !(R8(chunk + kChunkFlags) & kAlwaysLoaded)) return;
+    if (!StandsIn(ChunkObject(chunk, ctx.r[25]))) return;
+    uint32_t item = R32(uint32_t(ctx.r[31]));
+    uint32_t eye = ViewFrustum(ctx) - kEyeToFrustum;
+    for (uint32_t i = 0; i < 12; i += 4) {
+        uint32_t at = item + kItemPosition + i;
+        SetFloat(at, GF(eye + i) + (GF(at) - GF(eye + i)) * kBehind);
+    }
+    for (uint32_t i = 0; i < kRotationBytes; i += 4) {
+        uint32_t at = item + kItemRotation + i;
+        SetFloat(at, GF(at) * kBehind);
+    }
+}
 
 PPC_EXTERN_FUNC(GUEST_ORIG(City_SwapDetail));
 

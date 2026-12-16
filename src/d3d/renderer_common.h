@@ -49,6 +49,14 @@ inline uint32_t MarkAlphaDither(uint32_t alpha_func) {
     return alpha_func & kAlphaDither ? alpha_func | kAlphaDitherMarked : alpha_func;
 }
 
+// host pixels a screen pass reads its inputs back by to copy exactly; depth or stencil tested draws read where they
+// cover, as the shadow mask they look up was drawn
+inline float InputShift(const State& s, float scale) {
+    bool whole_centres = !(s.Reg(kPaSuVtxCntl) & 1);
+    bool tested = (s.Reg(kRbDepthControl) & 3) != 0;
+    return whole_centres && !tested ? (scale - 1) / 2 : 0;
+}
+
 constexpr int kAoConstants = 56;  // kViewHlsl's b1
 constexpr int kCloudConstantsAt = 28;  // where its CloudView starts
 static_assert(kCloudConstantsAt + sizeof(CloudView) / sizeof(float) == kAoConstants, "kViewHlsl's CloudView");

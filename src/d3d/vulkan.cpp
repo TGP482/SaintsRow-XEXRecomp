@@ -1370,7 +1370,7 @@ private:
         uint32_t w = 0;
         uint32_t h = 0;
         uint32_t samples = 1;
-        float inverse[16] = {};  // this frame's title clip space back to the world
+        double inverse[4][4] = {};  // this frame's title clip space back to the world
         float last_clip[16] = {};
         bool has_last = false;
         float reproject[16] = {};
@@ -3673,6 +3673,7 @@ bool VulkanBackend::BindTargets(const State& s, const ShaderInfo& ps, Bound& b, 
 // filters the screen and stays put
 void VulkanBackend::TitleDrawConstants(const State& s, const Bound& b, DrawConstants& c) const {
     FillDrawConstants(s, b.w, b.h, b.scale, c);
+    c.input_shift = InputShift(s, b.scale);
     c.alpha_func |= AlphaDither(s, HostSamples(SurfaceSamples(s)));
     bool screen = b.rt && !b.ds;
     if (motion_.open && b.w == motion_.width && !screen) {
@@ -5790,15 +5791,15 @@ void VulkanBackend::BindMotion(const State& s, const DrawArgs& a, const ShaderIn
     uint64_t signature = Hash64(parts, sizeof(parts));
     auto reads = [&](uint32_t constant) { return vs.constants[constant / 128] >> (constant / 2 % 64) & 1; };
     bool placed = reads(kWorldViewProj) && reads(kWorldViewProj + 2);
-    float origin[4] = {};
+    double origin[4] = {};
     for (uint32_t r = 0; r < 4 && placed; r++) {
         float t = std::bit_cast<float>(Be32(s.consts + (kWorldViewProj + r) * 16 + 12));
-        for (uint32_t c = 0; c < 4; c++) origin[c] += t * motion_.inverse[r * 4 + c];
+        for (uint32_t c = 0; c < 4; c++) origin[c] += t * motion_.inverse[r][c];
     }
     placed = placed && std::isfinite(origin[3]) && origin[3] != 0;
     float pos[3];
     for (uint32_t i = 0; i < 3 && placed; i++) {
-        pos[i] = std::round(origin[i] / origin[3] * kPlaceSteps) / kPlaceSteps;
+        pos[i] = float(std::round(origin[i] / origin[3] * kPlaceSteps) / kPlaceSteps);
         placed = std::isfinite(pos[i]);
     }
     MotionHistory::Draw& now = motion_history_.Record(signature, placed ? pos : nullptr, vs.constants, s.consts);

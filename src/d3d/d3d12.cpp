@@ -1169,7 +1169,7 @@ private:
         uint32_t w = 0;
         uint32_t h = 0;
         uint32_t samples = 1;
-        float inverse[16] = {};  // this frame's title clip space back to the world
+        double inverse[4][4] = {};  // this frame's title clip space back to the world
         float last_clip[16] = {};
         bool has_last = false;
         float reproject[16] = {};
@@ -3504,17 +3504,14 @@ void D3D12Backend::FillDrawConstants(const State& s, const Bound& b, DrawConstan
         yo += float(SignedBits(wo, 16, 15));
     }
     // Direct3D 9 pixel centres sit on whole coordinates: positions move half a host pixel, so an edge through a title
-    // pixel centre covers that whole title pixel. Screen passes read their inputs the rest of the way back to copy
-    // pixel exact; depth or stencil tested draws read them where they cover, the way a shadow mask they look up was
-    // drawn
+    // pixel centre covers that whole title pixel
     bool whole_centres = !Bits(s.Reg(kPaSuVtxCntl), 0, 1);
     if (whole_centres) {
         xo += 0.5f / b.scale;
         yo += 0.5f / b.scale;
     }
     c = {};
-    bool tested = Bits(s.Reg(kRbDepthControl), 0, 2) != 0;
-    if (whole_centres && !tested) c.input_shift = (b.scale - 1) / 2;
+    c.input_shift = InputShift(s, b.scale);
     c.ndc_scale[0] = xs * 2 / w;
     c.ndc_scale[1] = -ys * 2 / h;
     c.ndc_scale[2] = zs;
@@ -5380,14 +5377,14 @@ D3D12Backend::MotionDraw D3D12Backend::FindMotionDraw(const State& s, const Draw
     m.consts = s.consts;
     auto reads = [&](uint32_t constant) { return vs.constants[constant / 128] >> (constant / 2 % 64) & 1; };
     bool placed = reads(kWorldViewProj) && reads(kWorldViewProj + 2);
-    float origin[4] = {};
+    double origin[4] = {};
     for (uint32_t r = 0; r < 4 && placed; r++) {
         float t = std::bit_cast<float>(Be32(s.consts + (kWorldViewProj + r) * 16 + 12));
-        for (uint32_t c = 0; c < 4; c++) origin[c] += t * motion_.inverse[r * 4 + c];
+        for (uint32_t c = 0; c < 4; c++) origin[c] += t * motion_.inverse[r][c];
     }
     placed = placed && std::isfinite(origin[3]) && origin[3] != 0;
     for (uint32_t i = 0; i < 3 && placed; i++) {
-        m.pos[i] = std::round(origin[i] / origin[3] * kPlaceSteps) / kPlaceSteps;
+        m.pos[i] = float(std::round(origin[i] / origin[3] * kPlaceSteps) / kPlaceSteps);
         placed = std::isfinite(m.pos[i]);
     }
     m.placed = placed;

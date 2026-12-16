@@ -61,13 +61,17 @@ bool InvertMatrix(const double m[4][4], double out[4][4]) {
     return true;
 }
 
-bool InvertMatrix(const float m[16], float out[16]) {
+bool InvertMatrix(const float m[16], double out[4][4]) {
     double in[4][4];
-    double inverse[4][4];
     for (int r = 0; r < 4; r++) {
         for (int c = 0; c < 4; c++) in[r][c] = m[r * 4 + c];
     }
-    if (!InvertMatrix(in, inverse)) return false;
+    return InvertMatrix(in, out);
+}
+
+bool InvertMatrix(const float m[16], float out[16]) {
+    double inverse[4][4];
+    if (!InvertMatrix(m, inverse)) return false;
     for (int r = 0; r < 4; r++) {
         for (int c = 0; c < 4; c++) out[r * 4 + c] = float(inverse[r][c]);
     }
@@ -76,10 +80,17 @@ bool InvertMatrix(const float m[16], float out[16]) {
 
 void ClipMatrix(const MotionCamera& c, float out[16]) { Multiply(c.view, c.proj, out); }
 
+// in doubles: far from the world origin floats leave a still camera drifting pixels a frame
 bool Reprojection(const float now[16], const float last[16], float out[16]) {
-    float inv[16];
+    double inv[4][4];
     if (!InvertMatrix(now, inv)) return false;
-    Multiply(inv, last, out);
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            double v = 0;
+            for (int k = 0; k < 4; k++) v += inv[r][k] * last[k * 4 + c];
+            out[r * 4 + c] = float(v);
+        }
+    }
     return true;
 }
 

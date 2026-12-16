@@ -41,6 +41,7 @@ struct HdrLook {
 void ClipMatrix(const MotionCamera& c, float out[16]);
 // row major; false when singular
 bool InvertMatrix(const double m[4][4], double out[4][4]);
+bool InvertMatrix(const float m[16], double out[4][4]);
 bool InvertMatrix(const float m[16], float out[16]);
 // a clip position this frame to last frame's, for what stood still
 bool Reprojection(const float now[16], const float last[16], float out[16]);

@@ -1,4 +1,5 @@
-// The streamed city's chunks and the detail of them in use (streaming.cpp, city_lods.cpp, draw_distance.cpp)
+// The streamed city's chunks and the detail of them in use (streaming.cpp, city_lods.cpp, draw_distance.cpp,
+// occlusion.cpp)
 #pragma once
 #include <algorithm>
 #include <vector>
@@ -11,6 +12,7 @@ namespace sr::city {
 using namespace kernel;
 
 constexpr float kDistanceScale = 0.7697514f;  // on every distance the game measures (821287B0)
+constexpr uint32_t kThreadContext = 0x1E0C;
 constexpr uint32_t kEyeToFrustum = 0x30;  // the view frustum follows the eye in the context
 
 // a streamed chunk
@@ -68,6 +70,29 @@ inline uint32_t ChunkObject(uint32_t chunk, uint64_t index) {
     return R32(chunk + kChunkObjects) + uint32_t(index) * kObjectBytes;
 }
 
+inline uint32_t ViewFrustum(PPCContext& ctx) {
+    return R32(R32(uint32_t(ctx.r[13])) + kThreadContext) + XDK_Context_Frustum;
+}
+
+inline float DistanceSquared(uint32_t lo, uint32_t hi, uint32_t eye) {
+    float sum = 0;
+    for (uint32_t i = 0; i < 12; i += 4) {
+        float e = GF(eye + i);
+        float d = std::max({GF(lo + i) - e, e - GF(hi + i), 0.0f}) * kDistanceScale;
+        sum += d * d;
+    }
+    return sum;
+}
+
+inline float SizeSquared(uint32_t lo, uint32_t hi) {
+    float sum = 0;
+    for (uint32_t i = 0; i < 12; i += 4) {
+        float side = GF(hi + i) - GF(lo + i);
+        sum += side * side;
+    }
+    return sum;
+}
+
 // as 824A00D0: out once the corner deepest inside a plane is outside it
 inline bool InView(uint32_t frustum, uint32_t lo, uint32_t hi, float margin = 0) {
     uint32_t plane = frustum + XDK_Frustum_Planes;
@@ -91,5 +116,8 @@ bool CellShows(uint32_t chunk);
 
 // the objects in view the hidden stand_in covers, when the baked list has only the stand in
 const std::vector<CityObject>& DetailBehind(uint32_t stand_in, uint32_t frustum);
+
+// a building stands between the camera and the whole box
+bool Hidden(uint32_t lo, uint32_t hi);
 
 }  // namespace sr::city

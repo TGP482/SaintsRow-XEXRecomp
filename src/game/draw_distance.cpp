@@ -20,8 +20,6 @@ using namespace sr::city;
 
 namespace {
 
-constexpr uint32_t kThreadContext = 0x1E0C;
-
 // its groups of clutter
 constexpr uint32_t kGroupBytes = 0x30;
 constexpr uint32_t kGroupBox = 0x10;
@@ -47,20 +45,6 @@ int g_baked = 0;  // the entries the baked list takes of them
 std::vector<uint32_t> g_far_trees;  // runtimes, sorted
 
 double Squared(uint32_t multiplier) { return double(multiplier) * multiplier; }
-
-float DistanceSquared(uint32_t lo, uint32_t hi, uint32_t eye) {
-    float sum = 0;
-    for (uint32_t i = 0; i < 12; i += 4) {
-        float e = GF(eye + i);
-        float d = std::max({GF(lo + i) - e, e - GF(hi + i), 0.0f}) * kDistanceScale;
-        sum += d * d;
-    }
-    return sum;
-}
-
-uint32_t ViewFrustum(PPCContext& ctx) {
-    return R32(R32(uint32_t(ctx.r[13])) + kThreadContext) + XDK_Context_Frustum;
-}
 
 bool ChunkDrawn(uint32_t chunk) { return R8(SYM_ChunkDrawn + R8(chunk + kChunkId) * kChunkDrawnBytes); }
 
@@ -92,15 +76,6 @@ Distances ObjectDistances(uint32_t chunk, uint32_t object, uint32_t eye) {
         reach = group + kGroupReach;
     }
     return {DistanceSquared(box, box + kBoxMax, eye), GF(reach)};
-}
-
-float SizeSquared(uint32_t lo, uint32_t hi) {
-    float sum = 0;
-    for (uint32_t i = 0; i < 12; i += 4) {
-        float side = GF(hi + i) - GF(lo + i);
-        sum += side * side;
-    }
-    return sum;
 }
 
 }  // namespace
@@ -178,8 +153,12 @@ PPC_FUNC(GUEST(City_QueueObject)) {
     uint32_t view = uint32_t(ctx.r[5]);
     uint32_t jobs = uint32_t(ctx.r[6]);
     uint32_t frustum = ViewFrustum(ctx);
-    if (InView(frustum, object, object + kBoxMax)) g_baked++;
-    GUEST_ORIG(City_QueueObject)(ctx, base);
+    bool in_view = InView(frustum, object, object + kBoxMax);
+    bool hidden = in_view && Hidden(object, object + kBoxMax);
+    if (!hidden) {
+        g_baked += in_view;
+        GUEST_ORIG(City_QueueObject)(ctx, base);
+    }
     if (!Streaming() || !R16(object + kObjectHidden)) return;
     for (const CityObject& o : DetailBehind(object, frustum)) {
         CallGuest(ctx, SYM_City_QueueObject, {o.chunk, o.index, view, jobs});
@@ -206,7 +185,8 @@ void QueueFarObjects(PPCContext& ctx, uint8_t*) {
             Distances d = ObjectDistances(chunk, object, frustum - kEyeToFrustum);
             if (d.now <= d.stock || !(d.now <= d.stock * most)) continue;
             float rank = d.now / SizeSquared(object, object + kBoxMax);
-            if (rank < kTooSmall && InView(frustum, object, object + kBoxMax)) far_objects.push_back({rank, c, i});
+            if (rank >= kTooSmall || !InView(frustum, object, object + kBoxMax)) continue;
+            if (!Hidden(object, object + kBoxMax)) far_objects.push_back({rank, c, i});
         }
     }
     Keep(far_objects, room);

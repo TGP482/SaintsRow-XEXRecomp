@@ -263,6 +263,10 @@ Screen_Fade                          = 0x8214C098  # (ms, 0, f1 1 to go dark) fa
 # DRAW DISTANCE past the baked lists (src/game/draw_distance.cpp)
 City_QueueObject                     = 0x825C2F38  # (chunk, object, frustum, job group) queues it for 82129550, a job per 30
 City_CastsShadow                     = 0x82127138  # (chunk, object, light) true when the light draws its stencil shadow
+# occlusion culling by the city's buildings (src/game/occlusion.cpp)
+View_Prepare                         = 0x8218EA58  # Frame_Build: the frame's view frustum, occluders and lights
+Occluder_Shaft                       = 0x8249FF40  # (shaft, eye, occluder, 0) the planes around what it hides, as a frustum's
+Occluders_Miss                       = 0x82236C70  # (box min, box max, occluders, count) 1 when none hides the box
 # the city's chunks streamed and their LODs by distance (src/game/streaming.cpp, city_lods.cpp)
 City_Stream                          = 0x82510A58  # (camera, player position, u8 keep the player's chunk) once a frame
 City_FindChunks                      = 0x8250FB68  # fills two lists each for chunks and interiors: what may go, what to load
@@ -469,6 +473,8 @@ IndexBuffers = 0x83951B20
 PhysicsBatch = 0x8370DCB8  # u32, 1 gathers bodies to add, 2 to remove
 PhysicsBatchCount = 0x8370DCB4
 PhysicsBatchActive = 0x8370DC86  # u8, the bodies added start active
+ViewOccluders = 0x838B4F10  # the 32 nearest occluders' shafts for the frame's view
+ShownSides = 0x83710560  # u8 each: +0 the inside shows, +1 the outside, +6 leaves out what flag 4 marks
 TreeModels = 0x8314FD48  # pointers, by the first field of a tree's runtime
 CityJobs = 0x8370D0E4  # the job group the city's objects draw in
 RenderItems = 0x827DDD34  # render_inst_pool: +4 its memory, +0x28 bytes used, +0x38 its size

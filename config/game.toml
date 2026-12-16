@@ -262,6 +262,7 @@ Cutscene_End                         = 0x821F9700  # ends the playing cutscene, 
 Screen_Fade                          = 0x8214C098  # (ms, 0, f1 1 to go dark) fades the screen to Draw_SetColour's colour
 # DRAW DISTANCE past the baked lists (src/game/draw_distance.cpp)
 City_QueueObject                     = 0x825C2F38  # (chunk, object, frustum, job group) queues it for 82129550, a job per 30
+City_CastsShadow                     = 0x82127138  # (chunk, object, light) true when the light draws its stencil shadow
 # DRAW DISTANCE on shadows (src/game/shadow_distance.cpp)
 Shadow_CityDistance                  = 0x82154530  # Frame_Build each frame: R_city_shadow_dist from the time of day
 Shadow_LightJobs                     = 0x82192490  # the render thread queues each light's shadow casters as jobs

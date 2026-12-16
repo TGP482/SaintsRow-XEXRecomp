@@ -31,6 +31,7 @@ Camera_DrawnFov                      = 0x820FC0E0
 Camera_FollowsVehicle                = 0x820FFB68
 Camera_Pitch                         = 0x820FFEF0
 Camera_Yaw                           = 0x82100350
+City_CastsShadow                     = 0  # the lights take every object they reach
 City_QueueObject                     = 0x8254CB30  # draws it at once, the demo has no call that queues
 Clock_Advance                        = 0x821DC588
 Combo_DrawElement                    = 0x821CCB08

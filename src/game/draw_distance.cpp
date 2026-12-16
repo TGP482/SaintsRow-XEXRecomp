@@ -7,6 +7,7 @@
 // The city draws from a list baked per camera cell (825C4030, trees 825C43D8), made at the stock distances, so whatever
 // is past its stock distance is added here, as much as the render lists hold.
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "common/settings.h"
@@ -61,14 +62,16 @@ constexpr uint32_t kItemBytes = 0x400000;  // the game's 1,000,000 runs out
 
 constexpr int kListEntries = 1900;  // of the opaque list's 2500, the rest for people, cars and shadow casters
 constexpr int kFarTrees = 300;
+constexpr float kTooSmall = 12500;  // squared distance over squared size, about 8 pixels at 1080p
 
 struct Far {
-    float over;  // squared distance over squared stock distance
+    float rank;  // squared distance over a tree's squared stock distance, or an object's squared size
     uint32_t chunk;
     uint32_t index;  // the object, or the tree's runtime
 };
 
 int g_room = 0;  // the entries trees leave to the city
+int g_baked = 0;  // the entries the baked list takes of them
 std::vector<uint32_t> g_far_trees;  // runtimes, sorted
 
 double Squared(uint32_t multiplier) { return double(multiplier) * multiplier; }
@@ -103,12 +106,42 @@ uint32_t ViewFrustum(PPCContext& ctx) {
 
 bool ChunkDrawn(uint32_t chunk) { return R8(SYM_ChunkDrawn + R8(chunk + kChunkId) * kChunkDrawnBytes); }
 
-// with too many, the ones least past their stock distance
+// with too many, the lowest ranks
 void Keep(std::vector<Far>& list, int room) {
     size_t count = std::min(list.size(), size_t(std::max(room, 0)));
     std::nth_element(list.begin(), list.begin() + count, list.end(),
-                     [](const Far& a, const Far& b) { return a.over < b.over; });
+                     [](const Far& a, const Far& b) { return a.rank < b.rank; });
     list.resize(count);
+}
+
+// an object's squared distance and squared stock distance, its group's for clutter
+struct Distances {
+    float now;
+    float stock;
+};
+
+Distances ObjectDistances(uint32_t chunk, uint32_t object, uint32_t eye) {
+    uint32_t box = object;
+    uint32_t reach = object + kObjectReach;
+    if (R32(object + kObjectFlags) & kGrouped) {
+        uint32_t group = R32(chunk + kChunkGroups) + R16(object + kObjectGroup) * kGroupBytes;
+        box = group + kGroupBox;
+        reach = group + kGroupReach;
+    }
+    return {DistanceSquared(box, box + kBoxMax, eye), GF(reach)};
+}
+
+float SizeSquared(uint32_t lo, uint32_t hi) {
+    float sum = 0;
+    for (uint32_t i = 0; i < 12; i += 4) {
+        float side = GF(hi + i) - GF(lo + i);
+        sum += side * side;
+    }
+    return sum;
+}
+
+uint32_t ChunkObject(uint32_t chunk, uint64_t index) {
+    return R32(chunk + kChunkObjects) + uint32_t(index) * kObjectBytes;
 }
 
 }  // namespace
@@ -172,35 +205,50 @@ void TreeDistance(PPCContext& ctx, uint8_t*) {
     }
 }
 
+PPC_EXTERN_FUNC(GUEST_ORIG(City_QueueObject));
+
+// (chunk, object, frustum, job group)
+PPC_FUNC(GUEST(City_QueueObject)) {
+    uint32_t object = ChunkObject(R32(SYM_Chunks + uint32_t(ctx.r[3]) * 4), ctx.r[4]);
+    if (InView(ViewFrustum(ctx), object, object + kBoxMax)) g_baked++;
+    GUEST_ORIG(City_QueueObject)(ctx, base);
+}
+
 // with the camera cell's baked list queued and its last batch not sent yet
 void QueueFarObjects(PPCContext& ctx, uint8_t*) {
     static std::vector<Far> far_objects;
+    int room = g_room - std::exchange(g_baked, 0);
     float most = float(Squared(sr::Get().object_distance));
     if (most <= 1) return;
     uint32_t frustum = ViewFrustum(ctx);
-    int room = g_room;
     far_objects.clear();
     for (uint32_t c = 0; c < R32(SYM_ChunkCount); c++) {
         uint32_t chunk = R32(SYM_Chunks + c * 4);
         if (!ChunkDrawn(chunk)) continue;
-        uint32_t object = R32(chunk + kChunkObjects);
-        for (uint32_t i = 0; i < R32(chunk + kChunkObjectCount); i++, object += kObjectBytes) {
-            uint32_t flags = R32(object + kObjectFlags);
-            if (flags & kNeverDrawn) continue;
-            uint32_t box = object;
-            uint32_t reach = object + kObjectReach;
-            if (flags & kGrouped) {
-                uint32_t clutter = R32(chunk + kChunkGroups) + R16(object + kObjectGroup) * kGroupBytes;
-                box = clutter + kGroupBox;
-                reach = clutter + kGroupReach;
-            }
-            float over = DistanceSquared(box, box + kBoxMax, frustum - kEyeToFrustum) / GF(reach);
-            if (!(over <= most) || !InView(frustum, object, object + kBoxMax)) continue;
-            if (over > 1) far_objects.push_back({over, c, i});
-            else room--;
+        for (uint32_t i = 0; i < R32(chunk + kChunkObjectCount); i++) {
+            uint32_t object = ChunkObject(chunk, i);
+            if (R32(object + kObjectFlags) & kNeverDrawn) continue;
+            Distances d = ObjectDistances(chunk, object, frustum - kEyeToFrustum);
+            if (d.now <= d.stock || !(d.now <= d.stock * most)) continue;
+            float rank = d.now / SizeSquared(object, object + kBoxMax);
+            if (rank < kTooSmall && InView(frustum, object, object + kBoxMax)) far_objects.push_back({rank, c, i});
         }
     }
     Keep(far_objects, room);
     for (const Far& o : far_objects)
         CallGuest(ctx, SYM_City_QueueObject, {o.chunk, o.index, frustum, R32(SYM_CityJobs)});
+    g_baked = 0;
+}
+
+PPC_EXTERN_FUNC(GUEST_ORIG(City_CastsShadow));
+
+// No stencil shadow past the stock distance: the lights ask for objects left out too, whose shadow then draws alone.
+PPC_FUNC(GUEST(City_CastsShadow)) {
+    uint32_t chunk = R32(SYM_Chunks + uint32_t(ctx.r[3]) * 4);
+    Distances d = ObjectDistances(chunk, ChunkObject(chunk, ctx.r[4]), ViewFrustum(ctx) - kEyeToFrustum);
+    if (d.now > d.stock) {
+        ctx.r[3] = 0;
+        return;
+    }
+    GUEST_ORIG(City_CastsShadow)(ctx, base);
 }

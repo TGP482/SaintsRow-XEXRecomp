@@ -1344,7 +1344,7 @@ std::string Translator::Translate() {
 }  // namespace
 
 std::string TranslateShader(ShaderStage stage, const uint32_t* code, size_t dwords, const ShaderOptions& opt,
-                            ShaderInfo& info, ShaderTarget target) {
+                            ShaderInfo& info, ShaderTarget target, const FetchLayouts&) {
     info = {};
     return Translator(stage, code, dwords, opt, info, target).Translate();
 }

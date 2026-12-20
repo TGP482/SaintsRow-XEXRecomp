@@ -5,7 +5,6 @@
 // arrow presses left or right, again and again while the click is held there.
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 
@@ -83,12 +82,7 @@ std::atomic<uint64_t> g_arrow_ms{0};
 int g_repeat_arrow = 0;  // pad thread: the arrow a held click steps, -1 left, 1 right, and its next step's time
 uint64_t g_repeat_ms = 0;
 
-uint64_t NowMs() {
-    auto since = std::chrono::steady_clock::now().time_since_epoch();
-    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
-}
-
-bool Recent(const std::atomic<uint64_t>& ms) { return NowMs() - ms.load() < kFreshMs; }
+bool Recent(const std::atomic<uint64_t>& ms) { return sr::keys::NowMs() - ms.load() < kFreshMs; }
 
 // the cursor in the 2D target's pixels, with the frame placed over the window as the renderer places it
 bool CursorOnScreen(int screen_w, int screen_h, float& x, float& y) {
@@ -126,7 +120,7 @@ void NoteRow(PPCContext& ctx, uint32_t list, uint32_t item, int index) {
     uint32_t row = uint32_t(index) + 1;
     if (inside) {
         g_hover = row;
-        g_hover_ms = NowMs();
+        g_hover_ms = sr::keys::NowMs();
         if (Recent(g_moved_ms)) g_target = row;
     } else if (g_hover.load() == row) {
         g_hover = 0;
@@ -159,7 +153,7 @@ void NoteTab(PPCContext& ctx) {
     bool right = cx - half_w > centre;
     if (!left && !right) return;
     g_tab_hover = left ? -1 : 1;
-    g_tab_hover_ms = NowMs();
+    g_tab_hover_ms = sr::keys::NowMs();
 }
 
 // a bitmap about to be drawn: (bitmap) f1 left, f2 top, f3 width, f4 height; the selected row's arrows under the cursor
@@ -186,7 +180,7 @@ void NoteArrow(PPCContext& ctx) {
     bool on = CursorOnScreen(int32_t(R32(screen)), int32_t(R32(screen + kScreenHeight)), x, y);
     if (!on || x < left || x >= left + width || y < top || y >= top + height) return;
     g_arrow = side;
-    g_arrow_ms = NowMs();
+    g_arrow_ms = sr::keys::NowMs();
 }
 
 // a click on a tab beside the current one holds its trigger for kHoldMs
@@ -231,7 +225,7 @@ uint16_t MouseButton() {
     int selected = R16(list + kListSelected);
     uint64_t click = g_click_ms.load();
     uint32_t hover = g_hover.load();
-    uint64_t now = NowMs();
+    uint64_t now = sr::keys::NowMs();
     if (click && arrow) {
         g_click_ms = 0;
         DropTarget();
@@ -271,7 +265,7 @@ uint16_t MouseButton() {
 void JumpBesideTarget(PPCContext& ctx) {
     uint32_t list = R32(SYM_MenuList);
     uint32_t target = g_target.load();
-    bool options = NowMs() - g_options_ms.load() < kOptionsFreshMs;
+    bool options = sr::keys::NowMs() - g_options_ms.load() < kOptionsFreshMs;
     if (!SYM_Menu_Highlight || !list || !target || (!options && !Recent(g_list_page_ms))) return;
     int index = int(target) - 1;
     int selected = R16(list + kListSelected);
@@ -298,11 +292,11 @@ void sr::NoteMenuMouse(uint32_t msg) {
     bool moved = msg == WM_MOUSEMOVE && GetCursorPos(&at) && (at.x != last.x || at.y != last.y);
     if (moved) last = at;
     if (moved || msg == WM_LBUTTONDOWN) sr::keys::NoteKbm();
-    if (msg == WM_MOUSEMOVE) g_moved_ms = NowMs();
-    if (msg == WM_LBUTTONDOWN) g_click_ms = NowMs();
+    if (msg == WM_MOUSEMOVE) g_moved_ms = sr::keys::NowMs();
+    if (msg == WM_LBUTTONDOWN) g_click_ms = sr::keys::NowMs();
 }
 
-void sr::NoteListPage() { g_list_page_ms = NowMs(); }
+void sr::NoteListPage() { g_list_page_ms = sr::keys::NowMs(); }
 
 void sr::MenuMouseJump(PPCContext& ctx) {
     if (!g_target.load()) return;
@@ -314,7 +308,7 @@ void sr::MenuMouseJump(PPCContext& ctx) {
 // the pad is polled far more often than the menus read it: a press holds until the selection moves or kHoldMs pass,
 // then a release of kReleaseMs, so the menu sees each one
 void sr::MenuMousePad(input::Pad& pad) {
-    uint64_t now = NowMs();
+    uint64_t now = sr::keys::NowMs();
     if (PullTab(pad, now)) return;
     if (g_pressed) {
         uint32_t list = R32(SYM_MenuList);
@@ -355,7 +349,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Draw_Image));
 PPC_FUNC(GUEST(Menu_InputReady)) {
     bool options = uint32_t(ctx.lr) == SYM_OptionsReady_return;
     GUEST_ORIG(Menu_InputReady)(ctx, base);
-    if (options && (ctx.r[3] & 0xFF)) g_options_ms = NowMs();
+    if (options && (ctx.r[3] & 0xFF)) g_options_ms = sr::keys::NowMs();
 }
 
 PPC_FUNC(GUEST(Menu_DrawList)) {

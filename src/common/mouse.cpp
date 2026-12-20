@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -72,11 +71,6 @@ constexpr uint32_t kComboButtons = 4;  // elements 0 to 3 are A, B, X and Y, the
 constexpr uint32_t kComboLastCircle = 0x1B;  // 4 to 0x1B circles, then the four directions
 constexpr uint32_t kGestureSize = 0xC;  // ComboGestures: s32 start octant, clockwise from up
 
-uint64_t NowMs() {
-    auto since = std::chrono::steady_clock::now().time_since_epoch();
-    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
-}
-
 // when the game last ran something, by the clock and by its frame count
 struct Seen {
     std::atomic<uint64_t> ms{0};
@@ -84,14 +78,14 @@ struct Seen {
 
     void Note() {
         frame.store(kernel::R32(SYM_FrameCount), std::memory_order_relaxed);
-        ms.store(NowMs(), std::memory_order_relaxed);
+        ms.store(sr::keys::NowMs(), std::memory_order_relaxed);
     }
 
     bool Recent() const {
         uint64_t at = ms.load(std::memory_order_relaxed);
         if (!at) return false;
         uint32_t frames = kernel::R32(SYM_FrameCount) - frame.load(std::memory_order_relaxed);
-        return NowMs() - at < kPlayTimeoutMs || frames < kPlayTimeoutFrames;
+        return sr::keys::NowMs() - at < kPlayTimeoutMs || frames < kPlayTimeoutFrames;
     }
 };
 
@@ -455,7 +449,7 @@ const MouseStick& TakeComboStick() {
     if (!sr::keys::KbmActive()) return TakeStick();
     double dx = double(g_dx.exchange(0));
     double dy = double(g_dy.exchange(0));
-    uint64_t now = NowMs();
+    uint64_t now = sr::keys::NowMs();
     if (dx != 0 || dy != 0) g_combo_moved_ms = now;
     if (g_combo_settling) {
         g_combo_settling = now - g_combo_moved_ms < kRestMs;

@@ -9,7 +9,6 @@
 #include <unordered_set>
 #include <utility>
 
-#include "core/log.h"
 #include "game/city.h"
 #include "kernel/memory.h"
 
@@ -220,8 +219,6 @@ void ListStandIns() {
     }
 }
 
-const char* GuestText(uint32_t text) { return static_cast<const char*>(HostPtr(text)); }
-
 // what always_loaded holds in place of chunk
 void AddStandIns(uint32_t always_loaded, uint32_t chunk, std::vector<StandIn>& found) {
     const char* name = GuestText(R32(chunk + kChunkName));
@@ -282,7 +279,6 @@ void Attach(uint32_t chunk) {
     for (StandIn& s : detail.stand_ins) Set(detail, s, false, true);
     SwapByDistance(detail);
     g_cell = 0;
-    LOGR("streaming: %s in, %zu stand ins", GuestText(R32(chunk + kChunkName)), detail.stand_ins.size());
     g_details.push_back(std::move(detail));
 }
 

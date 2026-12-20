@@ -640,8 +640,6 @@ public:
         for (std::thread& t : threads_) t.join();
     }
 
-    size_t Workers() const { return threads_.size(); }
-
     void Run(size_t count, const std::function<void(size_t)>& job) {
         Start(count, job);
         Wait();
@@ -2387,8 +2385,7 @@ ListRecorder OpenRecorder() {
 }
 
 // every pipeline a draw asks for, added to pipeline_list.bin beside the exe across runs; copied over
-// src/d3d/pipeline_list.bin to ship it
-// once per entry, across runs
+// src/d3d/pipeline_list.bin to ship it; once per entry
 void WriteRecorded(const ListedPipeline& e) {
     static ListRecorder r = OpenRecorder();
     if (!r.recorded.insert(Hash64(&e, sizeof(e))).second) return;
@@ -3081,12 +3078,12 @@ UINT ComponentMapping(const xenos::TextureFetch& t) {
     return D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(t.swizzle[0], t.swizzle[1], t.swizzle[2], t.swizzle[3]);
 }
 
-// the resolve a fetch reads in place of guest memory, null for none
 // a 3D or stacked fetch whose fetch constant holds a 2D texture: one layer, sampled as 2D
 bool FlatFetch(const TextureBinding& b, const xenos::TextureFetch& t) {
     return b.dimension == uint8_t(xenos::Dimension::D3) && t.dimension == xenos::Dimension::D2;
 }
 
+// the resolve a fetch reads in place of guest memory, null for none
 Resolved* D3D12Backend::FindResolved(const xenos::TextureFetch& t, const TextureBinding& b, ShaderStage stage,
                                      uint32_t slot) {
     uint64_t key = 0;

@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
-#include <chrono>
 #include <cmath>
 #include <span>
 #include <string>
@@ -64,14 +63,9 @@ constexpr int kButtonB = 1;
 constexpr uint64_t kTabsFreshMs = 250;
 std::atomic<uint64_t> g_tabs_ms{0};
 
-uint64_t NowMs() {
-    auto since = std::chrono::steady_clock::now().time_since_epoch();
-    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
-}
-
 }  // namespace
 
-bool sr::TabsShown() { return NowMs() - g_tabs_ms.load(std::memory_order_relaxed) < kTabsFreshMs; }
+bool sr::TabsShown() { return K::NowMs() - g_tabs_ms.load(std::memory_order_relaxed) < kTabsFreshMs; }
 
 namespace {
 
@@ -712,6 +706,6 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Menu_DrawTabs));
 
 PPC_FUNC(GUEST(Menu_DrawTabs)) {
     bool triggers = kernel::R8(SYM_TabsShown) && int32_t(kernel::R32(SYM_TabCount)) > 1;
-    if (triggers) g_tabs_ms.store(NowMs(), std::memory_order_relaxed);
+    if (triggers) g_tabs_ms.store(K::NowMs(), std::memory_order_relaxed);
     GUEST_ORIG(Menu_DrawTabs)(ctx, base);
 }

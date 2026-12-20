@@ -97,8 +97,6 @@ thread_local bool g_ahead = false;  // the player's frame asks, not a teleport t
 FrameChunks g_frame_chunks;
 bool g_streaming = false;  // WORLD CULLING once the loaded chunks follow it
 
-const char* GuestText(uint32_t text) { return static_cast<const char*>(HostPtr(text)); }
-
 bool StreamedCity() {
     if (!SYM_City) return false;  // the demo
     uint32_t city = R32(SYM_City);
@@ -411,7 +409,6 @@ void FollowSetting(PPCContext& ctx, uint32_t camera, uint32_t position) {
     g_streaming = streaming;
     SwapDrawnChunks(ctx, true);
     if (!streaming) MakeTreesSolid(ctx);
-    LOGR("streaming: %s, %zu city chunks in", streaming ? "on" : "off", Loaded(0).size());
 }
 
 // sr_chunk05 comes with its piece of the minimap, sr_chunk05_mec01 has none

@@ -64,6 +64,8 @@ struct CityObject {
     uint32_t index;
 };
 
+inline const char* GuestText(uint32_t text) { return static_cast<const char*>(HostPtr(text)); }
+
 inline uint32_t ChunkAt(uint32_t place) { return R32(SYM_Chunks + place * 4); }
 
 inline uint32_t ChunkObject(uint32_t chunk, uint64_t index) {

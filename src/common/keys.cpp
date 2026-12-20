@@ -27,6 +27,11 @@
 
 namespace sr::keys {
 
+uint64_t NowMs() {
+    auto since = std::chrono::steady_clock::now().time_since_epoch();
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
+}
+
 namespace {
 
 // what an action presses on the pad
@@ -286,11 +291,6 @@ bool UpdateMovieSkip() {
 
 constexpr uint64_t kContinueFreshMs = 250;  // a continue press older than this is no longer waiting
 std::atomic<uint64_t> g_continue_ms{0};
-
-uint64_t NowMs() {
-    auto since = std::chrono::steady_clock::now().time_since_epoch();
-    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
-}
 
 // a help box took the continue: its keys press nothing more until released, as the game is back in play under them
 std::atomic<bool> g_continue_taken{false};

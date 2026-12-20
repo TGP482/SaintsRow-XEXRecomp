@@ -32,6 +32,8 @@ constexpr uint8_t kTabRight = 0x10;
 constexpr uint8_t kWheelUp = 0x0E;
 constexpr uint8_t kWheelDown = 0x0F;
 
+uint64_t NowMs();
+
 const char* Label(int action);
 uint8_t Key(int action, int slot);  // 0 for none
 void Bind(int action, uint8_t vk, int slot);  // 0 clears

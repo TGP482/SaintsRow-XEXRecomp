@@ -232,6 +232,27 @@ void AddStandIns(uint32_t always_loaded, uint32_t chunk, std::vector<StandIn>& f
     }
 }
 
+// The game stops drawing a chunk's own always loaded chunk whole while the chunk draws (82128848), so some of what is
+// in there is in no list at all, the first crib's low detail building for one. Those stand in for the chunk too.
+void AddUnlisted(uint32_t chunk, std::vector<StandIn>& found) {
+    uint32_t id = R8(chunk + kChunkStandInChunk);
+    uint32_t own = id != 0xFF ? R32(SYM_ChunksById + id * 4) : 0;
+    if (!own) return;
+    std::vector<bool> listed(R32(own + kChunkObjectCount));
+    for (uint32_t i = 0; i < R32(own + kChunkStandInCount); i++) {
+        uint32_t list = R32(own + kChunkStandIns) + i * kStandInBytes;
+        for (uint32_t o = 0; o < R32(list + kStandInObjectCount); o++) {
+            uint32_t index = R32(R32(list + kStandInObjects) + o * 4);
+            if (index < listed.size()) listed[index] = true;
+        }
+    }
+    for (uint32_t i = 0; i < listed.size(); i++) {
+        uint32_t object = ChunkObject(own, i);
+        if (listed[i] || (R32(object + kObjectFlags) & kNeverDrawn)) continue;
+        found.push_back({object, ReadBox(object), {}});
+    }
+}
+
 std::vector<uint32_t> AlwaysLoaded() {
     std::vector<uint32_t> chunks;
     for (uint32_t c = 0; c < R32(SYM_ChunkCount); c++) {
@@ -269,6 +290,7 @@ void IndexPlaces() {
 void Attach(uint32_t chunk) {
     Detail detail{chunk, {}, {}};
     for (uint32_t other : AlwaysLoaded()) AddStandIns(other, chunk, detail.stand_ins);
+    AddUnlisted(chunk, detail.stand_ins);
     if (detail.stand_ins.empty()) return;
     uint32_t count = R32(chunk + kChunkObjectCount);
     detail.objects.resize(count);
@@ -313,6 +335,35 @@ bool Attached(uint32_t chunk) {
     return Find(chunk) != g_details.end();
 }
 
+// a loaded chunk of that name whose detail shows, other than except
+bool DetailShown(const char* name, uint32_t except) {
+    for (uint32_t c = 0; c < R32(SYM_ChunkCount); c++) {
+        uint32_t chunk = ChunkAt(c);
+        bool shown = (R8(chunk + kChunkFlags) & (kReady | kStandInsShown)) == kReady;
+        bool named = _stricmp(GuestText(R32(chunk + kChunkName)), name) == 0;
+        if (chunk != except && shown && named) return true;
+    }
+    return false;
+}
+
+// the objects chunk holds in place of others: all of them, or with shown_only those for chunks whose detail shows
+template <typename Visit>
+void EachHeldStandIn(uint32_t chunk, bool shown_only, Visit visit) {
+    for (uint32_t i = 0; i < R32(chunk + kChunkStandInCount); i++) {
+        uint32_t list = R32(chunk + kChunkStandIns) + i * kStandInBytes;
+        if (shown_only && !DetailShown(GuestText(list), chunk)) continue;
+        for (uint32_t o = 0; o < R32(list + kStandInObjectCount); o++) {
+            visit(ChunkObject(chunk, R32(R32(list + kStandInObjects) + o * 4)));
+        }
+    }
+}
+
+// The game hides what a chunk holds in place of another only as that other loads (8211D568). One already in was
+// missed, so its low detail came back once it left. A chunk fresh in hides those itself.
+void HideForLoaded(uint32_t chunk) {
+    EachHeldStandIn(chunk, true, [](uint32_t object) { Hide(object, true); });
+}
+
 uint32_t PlaceOf(uint32_t chunk) {
     uint32_t place = 0;
     while (place < R32(SYM_ChunkCount) && ChunkAt(place) != chunk) place++;
@@ -332,6 +383,14 @@ bool CellShows(uint32_t chunk) {
     uint32_t names = R8(SYM_CityCellOwnIds) ? 0 : R32(pvs + kPvsNames);
     if (names) id = R8(names + kNamesIds + id);
     return id != 0xFF && R8(cell + (id >> 3)) >> (id & 7) & 1;
+}
+
+void ForgetHeldStandIns() {
+    for (uint32_t c = 0; c < R32(SYM_ChunkCount); c++) {
+        uint32_t chunk = ChunkAt(c);
+        if ((R8(chunk + kChunkFlags) & (kAlwaysLoaded | kReady)) != kReady) continue;
+        EachHeldStandIn(chunk, false, [](uint32_t object) { W16(object + kObjectHidden, 0); });
+    }
 }
 
 const std::vector<CityObject>& DetailBehind(uint32_t stand_in, uint32_t frustum, uint32_t walk) {
@@ -405,8 +464,11 @@ PPC_FUNC(GUEST(City_SwapDetail)) {
     bool shown = uint8_t(ctx.r[4]);
     uint8_t flags = R8(chunk + kChunkFlags);
     bool by_distance = shown ? Streaming() && !(flags & (kAlwaysLoaded | kInterior)) : Attached(chunk);
+    // not ready yet: loading, where a later swap finds every chunk in
+    bool fresh = shown && Streaming() && !(flags & (kAlwaysLoaded | kReady));
     if (!by_distance) {
         GUEST_ORIG(City_SwapDetail)(ctx, base);
+        if (fresh) HideForLoaded(chunk);
         if (!shown || !(flags & kAlwaysLoaded)) return;
         // its stand ins may be for chunks already in
         for (uint32_t c = 0; c < R32(SYM_ChunkCount); c++) {
@@ -425,5 +487,6 @@ PPC_FUNC(GUEST(City_SwapDetail)) {
     }
     GUEST_ORIG(City_SwapDetail)(ctx, base);
     for (auto [count, kept] : counts) W32(count, kept);
+    if (fresh) HideForLoaded(chunk);
     Renew(chunk, shown);
 }

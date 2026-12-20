@@ -406,6 +406,7 @@ void FollowSetting(PPCContext& ctx, uint32_t camera, uint32_t position) {
     CallGuest(ctx, SYM_Render_Wait, {});
     if (!streaming) UnloadExtra(ctx, camera, position);
     SwapDrawnChunks(ctx, false);
+    if (streaming) ForgetHeldStandIns();
     g_streaming = streaming;
     SwapDrawnChunks(ctx, true);
     if (!streaming) MakeTreesSolid(ctx);

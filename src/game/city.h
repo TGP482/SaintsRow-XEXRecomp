@@ -119,6 +119,10 @@ bool CellShows(uint32_t chunk);
 // the objects in view the hidden stand_in covers, when the baked list has only the stand in, each once in a walk of it
 const std::vector<CityObject>& DetailBehind(uint32_t stand_in, uint32_t frustum, uint32_t walk);
 
+// With every chunk's detail swapped out: what the streamed chunks hold in place of others counts from 0 again, as
+// the game's own load order left some of it off by one
+void ForgetHeldStandIns();
+
 // a building stands between the camera and the whole box
 bool Hidden(uint32_t lo, uint32_t hi);
 

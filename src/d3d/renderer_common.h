@@ -57,6 +57,9 @@ inline uint32_t AlphaDither(const State& s, uint32_t host_samples) {
     return edge ? dither | kAlphaEdge : dither;
 }
 
+// HDR RENDERING's half float scene: colour not under 0 and alpha in 0 to 1, as the title's 8 bit target clamps them
+constexpr uint32_t kAlphaFuncClamp = 0x80000000;
+
 // under TAA's jitter the dither goes over host pixels and marks the motion target, so TAA averages each 2x2 quad back
 constexpr uint32_t kAlphaDitherMarked = 0x2000;
 inline uint32_t MarkAlphaDither(uint32_t alpha_func) {

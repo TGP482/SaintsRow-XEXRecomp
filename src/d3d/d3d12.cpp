@@ -3521,6 +3521,7 @@ void D3D12Backend::FillDrawConstants(const State& s, const Bound& b, DrawConstan
     uint32_t cc = s.Reg(kRbColorControl);
     c.alpha_func = Bits(cc, 3, 1) ? Bits(cc, 0, 3) : 7;
     c.alpha_func |= AlphaDither(s, HostSamples(SurfaceSamples(s)));
+    if (b.rt && b.rt->fmt == kBloomFormat && b.rt->surface.format == 0) c.alpha_func |= kAlphaFuncClamp;
     c.alpha_ref = s.RegF(kRbAlphaRef);
     c.vpos_scale = 1 / b.scale;
     c.vtx_fmt = Bits(vte, 8, 3);

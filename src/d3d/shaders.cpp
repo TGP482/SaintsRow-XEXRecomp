@@ -1305,6 +1305,9 @@ POut main(PIn i) {
     for (uint32_t i = 0; i < kColorTargets; i++) {
         if (info_.exports >> i & 1) s += F("    o.c%u = oC[%u];\n", i, i);
     }
+    if (info_.exports & 1) {
+        s += "    if (g_alpha_func & 0x80000000) o.c0 = float4(max(o.c0.rgb, 0), saturate(o.c0.a));\n";
+    }
     if (info_.writes_depth) s += "    o.depth = 1 - oDepth;\n";
     if (!info_.exports && !info_.writes_depth) s += "    o.c0 = 0;\n";
     // where the pixel was last frame, in the target's uv

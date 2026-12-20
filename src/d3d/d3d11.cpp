@@ -1875,6 +1875,7 @@ void D3D11Backend::TitleDrawConstants(const State& s, const Bound& b, DrawConsta
     FillDrawConstants(s, b.w, b.h, b.scale, c);
     c.input_shift = InputShift(s, b.scale);
     c.alpha_func |= AlphaDither(s, HostSamples(SurfaceSamples(s)));
+    if (b.rt && b.rt->fmt == kBloomFormat && b.rt->surface.format == 0) c.alpha_func |= kAlphaFuncClamp;
     bool screen = b.rt && !b.ds;
     if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);

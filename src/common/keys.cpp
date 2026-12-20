@@ -207,6 +207,7 @@ constexpr int kTapPolls = 2;  // a wheel notch holds its key this many polls, th
 
 std::atomic<uint8_t> g_wheel_held{0};  // the wheel key a notch holds down now
 std::atomic<bool> g_kbm{false};
+std::atomic<bool> g_pad_held{false};  // a controller button, trigger or stick is held now
 std::atomic<bool> g_hud_hidden{false};
 std::atomic<bool> g_console_toggle{false};
 std::atomic<int> g_weapon_steps{0};
@@ -438,6 +439,7 @@ bool PadUsed(const input::Pad& pad) {
     bool triggers = pad.left_trigger > kPadTrigger || pad.right_trigger > kPadTrigger;
     bool sticks = std::abs(pad.lx) > kPadStick || std::abs(pad.ly) > kPadStick || std::abs(pad.rx) > kPadStick ||
                   std::abs(pad.ry) > kPadStick;
+    g_pad_held = pad.buttons || triggers || sticks;
     return pressed || triggers || sticks;
 }
 
@@ -588,7 +590,10 @@ bool ItemHeld() {
     return false;
 }
 
-void NoteKbm() { g_kbm = true; }
+// a mouse nudged while the controller holds something does not take over: a held button would change its action
+void NoteKbm() {
+    if (!g_pad_held) g_kbm = true;
+}
 
 void Load(const void* table) {
     ResetBinds();

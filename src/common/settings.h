@@ -2,6 +2,7 @@
 #pragma once
 #include <string>
 
+#include "app/app.h"
 #include "common/gyro.h"
 
 namespace sr {
@@ -58,8 +59,14 @@ struct Settings {
 enum : uint32_t { kFilterSharp, kFilterSoft, kFilterPcss };
 
 Settings& Get();
+// without MSAA alpha to mask's dither is averaged back by its marks in the motion target; Direct3D 12 so far
+inline bool SmoothDither() {
+    return app::Get().msaa <= 1 && app::Get().renderer == app::Renderer::D3D12 && !Get().taa && !Get().fsr;
+}
 // the scene's motion vectors are wanted
-inline bool Motion() { return Get().taa || Get().fsr || Get().frame_generation || Get().motion_blur; }
+inline bool Motion() {
+    return Get().taa || Get().fsr || Get().frame_generation || Get().motion_blur || SmoothDither();
+}
 
 // the game window's display has Windows HDR on (d3d12.cpp); any thread
 bool HdrDisplay();

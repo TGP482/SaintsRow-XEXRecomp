@@ -1012,7 +1012,8 @@ private:
     static bool Taa() { return sr::Get().taa; }
     bool EnsureHistory(uint32_t w, uint32_t h);
     void ResolveTemporal(Target& scene);
-    void ResolveDither(Target& scene, fsr::Frame& f);
+    void ResolveDither(Target& scene, fsr::Frame& f, const char* entry = "dither");
+    void SmoothDither(Target& scene);
     bool EnsureBlurred(uint32_t w, uint32_t h);
     void BlurMotion(Target& out, const MotionBlur& blur);
     bool DrawSharpened(ID3D12Resource* src, D3D12_RESOURCE_STATES& state, ID3D12Resource* alpha, DXGI_FORMAT alpha_fmt,
@@ -3528,7 +3529,7 @@ void D3D12Backend::FillDrawConstants(const State& s, const Bound& b, DrawConstan
     if (motion_.open && b.w == motion_.width && !screen) {
         c.ndc_offset[0] += 2 * jitter_[0] / (b.w * b.scale);
         c.ndc_offset[1] -= 2 * jitter_[1] / (b.h * b.scale);
-        if (jittered_) c.alpha_func = MarkAlphaDither(c.alpha_func);
+        if (jittered_ || sr::SmoothDither()) c.alpha_func = MarkAlphaDither(c.alpha_func);
     } else if (b.ds && b.w == motion_.width && Bits(s.Reg(kRbDepthControl), 1, 1)) {
         // the glow's redraw of the buildings ties with their depth, so it lands where they did
         c.ndc_offset[0] += after_jitter_[0];
@@ -4965,6 +4966,7 @@ void D3D12Backend::EndScene(const State& s, const MotionBlur& blur, const HdrLoo
         shown = Upscale(*rt, ds);
     } else {
         if (Taa() && ours) ResolveTemporal(*rt);
+        else if (ours && sr::SmoothDither()) SmoothDither(*rt);
         bool from_bloom = lit && ms;
         if (own) {
             DXGI_FORMAT fmt = from_bloom ? kBloomFormat : ReadFormat(*rt);
@@ -5655,15 +5657,25 @@ bool D3D12Backend::AddBloom(Target& scene, const HdrLook& look) {
 }
 
 // FSR's colour from the TAA history's first target, the scene with alpha to mask's dither averaged back
-void D3D12Backend::ResolveDither(Target& scene, fsr::Frame& f) {
+void D3D12Backend::ResolveDither(Target& scene, fsr::Frame& f, const char* entry) {
     if (!EnsureHistory(scene.w, scene.h)) return;
     Transition(taa_.history[0].Get(), taa_.state[0], D3D12_RESOURCE_STATE_RENDER_TARGET);
     ID3D12Resource* const src[3] = {scene.res.Get(), nullptr, motion_.done.Get()};
     const DXGI_FORMAT fmt[3] = {ReadFormat(scene), kTaaFormat, kMotionFormat};
     const float p[8] = {};
-    if (!DrawPass(kTaaHlsl, "vs", "dither", kTaaFormat, Rtv(kTaaRtv), scene.w, scene.h, src, fmt, p, -1)) return;
+    if (!DrawPass(kTaaHlsl, "vs", entry, kTaaFormat, Rtv(kTaaRtv), scene.w, scene.h, src, fmt, p, -1)) return;
     Transition(taa_.history[0].Get(), taa_.state[0], D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     f.color = {taa_.history[0].Get(), uint32_t(kTaaFormat), scene.w, scene.h};
+}
+
+// no TAA or MSAA to average the dither: the scene with it averaged back, in place
+void D3D12Backend::SmoothDither(Target& scene) {
+    if (scene.samples > 1) return;
+    Transition(scene.res.Get(), scene.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    Transition(motion_.done.Get(), motion_.done_state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+    fsr::Frame f;
+    ResolveDither(scene, f, "undither");
+    if (f.color.res) DrawStretched(taa_.history[0].Get(), taa_.state[0], kTaaFormat, scene);
 }
 
 // TAA's or FSR's frame into out through AMD CAS, alpha from alpha shift uv over, readable by shaders; false when its

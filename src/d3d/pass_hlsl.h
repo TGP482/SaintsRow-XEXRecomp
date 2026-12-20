@@ -873,13 +873,14 @@ float2 complete(float4 pos, float2 m, float z) {
     float2 mv = (last.xy / last.w - n) * zuv.zw;
     return last.w > 0 ? clamp(mv, -2, 2) : 2;
 }
-// z: a dither mark anywhere in the pixel's 2x2 quad
+// z: a dither mark anywhere in the pixel's 2x2 quad, 1 where the dither covered the pixel itself, 0.75 elsewhere
 float4 motion(float4 pos : SV_Position) : SV_Target {
     int3 p = int3(pos.xy, 0);
     int2 q = int2(pos.xy) & ~1;
     float mark = 0;
     for (int i = 0; i < 4; i++) mark = max(mark, drawn.Load(int3(q + int2(i & 1, i >> 1), 0)).z);
-    return float4(complete(pos, drawn.Load(p).xy, depth.Load(p)), mark, 0);
+    float own = drawn.Load(p).z > 0.5 ? 1 : 0.75;
+    return float4(complete(pos, drawn.Load(p).xy, depth.Load(p)), mark > 0.5 ? own : 0, 0);
 }
 float4 motion_ms(float4 pos : SV_Position) : SV_Target {
     int2 p = int2(pos.xy);
@@ -975,6 +976,37 @@ float4 taa(float4 pos : SV_Position) : SV_Target {
     float wc = 0.1 / (1 + c.x);
     float wh = 0.9 / (1 + h.x);
     return float4(rgb((c * wc + h * wh) / (wc + wh)), alpha);
+}
+// the scene without TAA: a dithered surface and what shows through it keep their own pixels, each filled in from
+// the neighbours that hold it and mixed by the quad's coverage
+float4 undither(float4 pos : SV_Position) : SV_Target {
+    int2 px = int2(pos.xy);
+    float2 extent;
+    scene.GetDimensions(extent.x, extent.y);
+    int2 size = int2(extent);
+    float4 own = scene.Load(int3(px, 0));
+    float mark = motion.Load(int3(px, 0)).z;
+    if (mark < 0.5) return own;
+    bool covered = mark > 0.9;
+    int2 q = px & ~1;
+    float share = 0;
+    for (int i = 0; i < 4; i++) {
+        int2 at = min(q + int2(i & 1, i >> 1), size - 1);
+        if (motion.Load(int3(at, 0)).z > 0.9) share += 0.25;
+    }
+    float3 other = 0;
+    float count = 0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            int2 at = clamp(px + int2(x, y), 0, size - 1);
+            if ((motion.Load(int3(at, 0)).z > 0.9) == covered) continue;
+            other += scene.Load(int3(at, 0)).rgb;
+            count++;
+        }
+    }
+    if (count == 0) return own;
+    other /= count;
+    return float4(covered ? lerp(other, own.rgb, share) : lerp(own.rgb, other, share), own.a);
 }
 // the scene for FSR, its dither averaged back as TAA reads it
 float4 dither(float4 pos : SV_Position) : SV_Target {

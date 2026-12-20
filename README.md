@@ -41,9 +41,10 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 - **Shadow Resolution** - Sets the sun shadow resolution from 960x960 (default) up to 8192x8192 or turns all shadows off.
+- **Shadow Filtering** - Choose between Sharp (default), Soft and PCSS, which softens shadows the further they are from what casts them.
 - **Item Glow** - Enables or disables the glow on dropped cash and weapons.
 - **Depth of Field** - Enables or disables the depth of field effect in cutscenes.
-- **Motion Blur** - Enables or disables Saints Row 2 motion blur, which grows stronger when sprinting, falling and driving.
+- **Motion Blur** - Enables or disables Saints Row 2 motion blur, which grows stronger when sprinting, falling, driving and being blown over by explosions.
 - **HDR Rendering** - Enables or disables Saints Row 2 HDR rendering, which adds a soft glow and a warm colour grade.
 - **Shader Compilation** - Compiles the shaders and pipelines on the loading screens so gameplay never stutters, or asynchronously in the background.
 
@@ -51,11 +52,12 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Objects** - Increases how far buildings, lamp posts, street signs, fences and other objects are drawn up to 8x.
 - **Level of Detail** - Increases how far models keep their full detail up to 8x.
 - **Shadows** - Increases how far shadows are drawn up to 8x.
-- **World Culling** - Choose between Chunks, the game's own loading where the area you leave turns low detail or Streaming which keeps the nearest areas loaded and lowers their detail by distance.
+- **World Culling** - Choose between Chunks, the game's own loading where the area you leave turns low detail, or Streaming, which keeps the nearest areas loaded and lowers their detail by distance.
 
 ### General
 - **Skip Intros** - Skips the intro movies.
 - **Tutorials** - Enables or disables the tutorial messages that pop up throughout the game.
+- **Achievement Notification** - Enables or disables the popup shown when an achievement is unlocked. Achievements are listed in the pause menu and can be reset from there.
 - **Minimap Size** - Choose between Large (default), Medium, Small and Very Small.
 - **Sprint Camera Shake** - Enables or disables camera shake while sprinting.
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.

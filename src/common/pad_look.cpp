@@ -40,6 +40,8 @@ float PanRate(const Pan& pan, float push, float reach, float seconds, float rate
     return rate + std::clamp(target - rate, -step, step);
 }
 
+constexpr float kSlowY = 0.775f;  // aim assist slows up and down less, from its aim_assist.xtbl
+
 float g_rate_x = 0;
 float g_rate_y = 0;
 
@@ -64,6 +66,15 @@ void sr::TurnFineAim(float seconds) {
     float x = GF(x_at) * GF(SYM_Camera + XDK_Camera_SensitivityX);
     float y = GF(y_at) * GF(SYM_Camera + XDK_Camera_SensitivityY);
     if (kernel::R8(SYM_PadInvert) & kInvertX) x = -x;
+    if (SYM_AimTuning) {
+        float slow = GF(SYM_Camera + XDK_Camera_AimSlow);
+        float share = (1.0f - slow) / (1.0f - GF(SYM_AimTuning));
+        x *= slow;
+        y *= std::lerp(1.0f, kSlowY, share);
+        AddTo(SYM_Camera + XDK_Camera_ShoulderHeading, GF(SYM_Camera + XDK_Camera_AimSteer) * seconds);
+    }
+    kernel::W32(SYM_Camera + XDK_Camera_StickX, std::bit_cast<uint32_t>(x));
+    kernel::W32(SYM_Camera + XDK_Camera_StickY, std::bit_cast<uint32_t>(y));
     // the game would turn by them too, at one flat speed
     kernel::W32(x_at, 0);
     kernel::W32(y_at, 0);

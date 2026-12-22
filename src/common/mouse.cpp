@@ -626,7 +626,14 @@ PPC_EXTERN_FUNC(GUEST_ORIG(AimAssist_Apply));
 // the steer
 PPC_FUNC(GUEST(AimAssist_Apply)) {
     if (!sr::keys::KbmActive() && sr::Get().aim_assist) {
+        uint32_t pitch_at = SYM_Camera + XDK_Camera_Pitch;
+        float pitch = GF(pitch_at);
         GUEST_ORIG(AimAssist_Apply)(ctx, base);
+        if (!sr::FineAiming()) return;
+        // it only knows the follow camera
+        uint32_t shoulder_at = SYM_Camera + XDK_Camera_ShoulderPitch;
+        PutFloat(shoulder_at, GF(shoulder_at) + GF(pitch_at) - pitch);
+        PutFloat(pitch_at, pitch);
         return;
     }
     uint8_t slow = kernel::R8(SYM_AimAssistSlow);

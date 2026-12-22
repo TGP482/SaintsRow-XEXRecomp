@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <iterator>
 
 #include "common/aspect.h"
 #include "common/settings.h"
@@ -41,6 +42,10 @@ constexpr float kCrouchDrop = 0.45f;
 
 constexpr float kRecover = 2.0f;  // shares of the full distance a second, once a wall lets go
 
+// the aim assist's numbers in AimTuning's order, from aim_assist.xtbl
+constexpr float kAimTuning[] = {0.35f, 0.7f, 0.35f, 0.0605f, 50.0f, 150.0f, 0.9f, 0.9f, 4.0f, 1.8f, 7.5f, 2.0f};
+constexpr float kAimTargetHeight = 0.9f;
+
 // how much of its way back and to the side the walls leave the camera
 float g_back = 1.0f;
 float g_side = 1.0f;
@@ -55,6 +60,23 @@ bool CanAim(uint32_t player) {
 
 bool Pressed(PPCContext& ctx) { return CallGuest(ctx, SYM_Input_JustPressed, {kShoulderAction}) & 0xFF; }
 
+// trades the aim assist's numbers for Saints Row 2's fine aim ones and back
+void TuneAimAssist(bool fine) {
+    constexpr uint32_t kCount = std::size(kAimTuning);
+    static float own[kCount];
+    static float own_height;
+    static bool tuned = false;
+    if (!SYM_AimTuning || fine == tuned) return;
+    tuned = fine;
+    if (fine) {
+        for (uint32_t i = 0; i < kCount; i++) own[i] = GF(SYM_AimTuning + i * 4);
+        own_height = GF(SYM_AimTargetHeight);
+    }
+    const float* numbers = fine ? kAimTuning : own;
+    for (uint32_t i = 0; i < kCount; i++) WF(SYM_AimTuning + i * 4, numbers[i]);
+    WF(SYM_AimTargetHeight, fine ? kAimTargetHeight : own_height);
+}
+
 // the command does nothing unless the console says it is running one
 void Toggle(PPCContext& ctx) {
     uint32_t running = R32(SYM_ConsoleRunning);
@@ -64,6 +86,7 @@ void Toggle(PPCContext& ctx) {
     WF(SYM_CameraBlendTime, kBlendSeconds);
     WF(SYM_ShoulderPitchUp, kPitchUp);
     WF(SYM_ShoulderPitchDown, kPitchDown);
+    TuneAimAssist(sr::FineAiming());
 }
 
 // moves the camera along one of its rows as far as the walls allow: in at once, back out slowly

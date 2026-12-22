@@ -31,6 +31,7 @@ constexpr uint8_t kOffPivot = 0x80;  // XDK_Camera_ShoulderFlags bit
 
 constexpr uint32_t kHumanHeight = 0x18;  // the y of its feet
 constexpr uint32_t kHumanState = 0x1FC;  // 0 while it just stands or moves
+constexpr uint32_t kFalling = 4;  // a kHumanState
 constexpr uint32_t kHumanAction = 0x2F4;  // the action it plays, -1 for none
 constexpr uint32_t kItemGun = 0x10;  // the held item's gun
 constexpr uint32_t kGunNextShot = 0x18;  // when it can fire again
@@ -81,9 +82,12 @@ bool GunReady(uint32_t player) { return R32(player + XDK_Human_FootActions) & kG
 // with anything in hand or nothing, so changing weapons doesn't end it
 bool CanAim(uint32_t player) {
     uint32_t actions = R32(player + XDK_Human_FootActions);
-    bool free = (actions & kFree) && !(actions & kCanZoom) && !R32(player + kHumanState);
+    uint32_t state = R32(player + kHumanState);
+    bool free = (actions & kFree) && !(actions & kCanZoom) && !state;
+    // the camera turns the player, which would keep it from ever reaching a car it walks to
+    bool gun = GunReady(player) && (!state || state == kFalling);
     bool sprinting = R8(player + XDK_Human_SprintFlags) & kSprinting;
-    return sr::Get().fine_aim && (GunReady(player) || free) && !sprinting;
+    return sr::Get().fine_aim && (gun || free) && !sprinting;
 }
 
 bool Pressed(PPCContext& ctx) { return CallGuest(ctx, SYM_Input_JustPressed, {kShoulderAction}) & 0xFF; }
@@ -127,7 +131,8 @@ uint32_t NextShot(uint32_t player) {
 // down once the gun could fire again, so it stays up while the trigger is held
 void LowerGun(uint32_t player) { W32(player + XDK_Human_GunTimer, NextShot(player)); }
 
-// the shoulder fire animations loop, and until one ends the game takes no inventory, vehicle, sprint or jump
+// the shoulder fire animations are the sniper rifle's 1.8 s one, and the game takes no inventory, vehicle, sprint or
+// jump until one ends
 void EndShoulderFire(PPCContext& ctx, uint32_t player) {
     uint32_t action = R32(player + kHumanAction);
     if (action != kStandShoulderFire && action != kWalkShoulderFire) return;

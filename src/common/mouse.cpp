@@ -495,6 +495,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(ShoulderCamera_Update));
 // FINE AIM's camera runs in place of the follow camera and keeps its own angles, so it takes the mouse here
 PPC_FUNC(GUEST(ShoulderCamera_Update)) {
     g_play.Note();
+    sr::TurnFineAim(float(ctx.f[1]));
     sr::GyroLook gyro = sr::TakeGyroLook();
     if (!StickShown()) {
         uint32_t pitch_at = SYM_Camera + XDK_Camera_ShoulderPitch;

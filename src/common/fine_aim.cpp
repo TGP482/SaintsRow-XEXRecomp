@@ -7,8 +7,11 @@
 #include <bit>
 #include <cmath>
 #include <iterator>
+#include <numbers>
+#include <utility>
 
 #include "common/aspect.h"
+#include "common/mouse.h"
 #include "common/settings.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -24,6 +27,8 @@ constexpr uint8_t kSprinting = 4;  // XDK_Human_SprintFlags bit
 constexpr uint8_t kOffPivot = 0x80;  // XDK_Camera_ShoulderFlags bit
 
 constexpr uint32_t kHumanHeight = 0x18;  // the y of its feet
+constexpr uint32_t kItemGun = 0x10;  // the held item's gun
+constexpr uint32_t kGunNextShot = 0x18;  // when it can fire again
 // Camera: the rows of the matrix it is turning to
 constexpr uint32_t kRight = 0x74;
 constexpr uint32_t kForward = 0x8C;
@@ -31,7 +36,7 @@ constexpr uint32_t kForward = 0x8C;
 constexpr float kFov = 40.0f;
 constexpr float kNormalFov = 60.0f;
 constexpr float kAimLift = 0.0605432354f;  // the game's own AimLift
-constexpr float kFineAimLift = kAimLift * kFov / kNormalFov;
+constexpr float kFineAimLift = 0.0381955f;  // the same height on screen at kFov
 constexpr float kBlendSeconds = 0.2f;
 constexpr float kPitchUp = -1.309f;  // 75 degrees
 constexpr float kPitchDown = 0.96f;  // 55 degrees
@@ -40,8 +45,8 @@ constexpr float kPitchDown = 0.96f;  // 55 degrees
 constexpr float kSide[] = {0.65f, 0.55f};
 constexpr float kSide43 = 0.45f;
 constexpr float kBack[] = {1.38f, 1.19f};
-constexpr float kStandingHead = 1.539f;  // the game's own (8210FEE0)
-constexpr float kCrouchDrop = 0.45f;
+constexpr float kHead[] = {1.5f, 1.05f};  // over the feet
+constexpr float kCrouchSeconds = 0.25f;
 
 constexpr float kRecover = 2.0f;  // shares of the full distance a second, once a wall lets go
 
@@ -54,9 +59,12 @@ constexpr float kKick = 0.00015f;
 constexpr uint32_t kKickMs = 200;
 constexpr uint32_t kKickScaleMs = 1414;  // makes Camera_Shake's fading part 0.003
 
+constexpr float kLongestStep = 1.0f;  // metres, any further is a teleport
+
 // how much of its way back and to the side the walls leave the camera
 float g_back = 1.0f;
 float g_side = 1.0f;
+float g_crouch = 0.0f;  // 0 standing, 1 crouched
 
 void WF(uint32_t addr, float value) { W32(addr, std::bit_cast<uint32_t>(value)); }
 
@@ -97,12 +105,11 @@ void Toggle(PPCContext& ctx) {
     TuneAimAssist(sr::FineAiming());
 }
 
-// the lift is an angle, so it shrinks as the view zooms in to keep the crosshair at its height on screen
-void LiftAim(bool fine) {
-    static float lift = kAimLift;
-    float step = (kAimLift - kFineAimLift) / kBlendSeconds * GF(SYM_FrameTime);
-    lift += std::clamp((fine ? kFineAimLift : kAimLift) - lift, -step, step);
-    WF(SYM_AimLift, lift);
+// down once the gun could fire again, so it stays up while the trigger is held
+void LowerGun(uint32_t player) {
+    uint32_t held = R32(player + XDK_Human_HeldItem);
+    uint32_t gun = held ? R32(held + kItemGun) : 0;
+    W32(player + XDK_Human_GunTimer, gun ? R32(gun + kGunNextShot) : 0);
 }
 
 // moves the camera along one of its rows as far as the walls allow: in at once, back out slowly
@@ -134,7 +141,18 @@ void UpdateFineAim(PPCContext& ctx) {
     bool lost = aiming && R32(SYM_Camera) != kShoulderCamera;
     bool wanted = !lost && CanAim(player) && aiming != Pressed(ctx);
     if (wanted != aiming) Toggle(ctx);
-    LiftAim(wanted);
+    if (wanted) CallGuest(ctx, SYM_Human_RaiseGun, {player, 1, 0});
+    else if (aiming) LowerGun(player);
+}
+
+void LiftAim() {
+    static bool zoomed = false;
+    float fov = GF(SYM_Camera + XDK_Camera_Fov);
+    if (FineAiming()) zoomed = true;
+    else if (fov >= kNormalFov || Zoomed()) zoomed = false;
+    constexpr float kHalf = std::numbers::pi_v<float> / 360.0f;
+    float scale = zoomed ? std::tan(fov * kHalf) / std::tan(kNormalFov * kHalf) : 1.0f;
+    WF(SYM_AimLift, std::atan(std::tan(kAimLift) * scale));
 }
 
 }  // namespace sr
@@ -152,11 +170,14 @@ PPC_FUNC(GUEST(ShoulderCamera_Place)) {
     W8(flags_at, flags);
     if (!(flags & kOffPivot)) return;
 
-    float head = GF(camera + 4) - GF(human + kHumanHeight);
-    float crouch = std::clamp((kStandingHead - head) / kCrouchDrop, 0.0f, 1.0f);
+    // at a set height, as the game's follows the head bone and bobs with it while crouched
+    float step = GF(SYM_FrameTime) / kCrouchSeconds;
+    bool crouched = R32(human + XDK_Human_PoseFlags) & uint32_t(XDK_Human_Crouched);
+    g_crouch = std::clamp(g_crouch + (crouched ? step : -step), 0.0f, 1.0f);
+    WF(camera + 4, GF(human + kHumanHeight) + std::lerp(kHead[0], kHead[1], g_crouch));
     bool wide = sr::GameAspect() > 1.5f;
-    float side = wide ? std::lerp(kSide[0], kSide[1], crouch) : kSide43;
-    Move(ctx, camera, kForward, -std::lerp(kBack[0], kBack[1], crouch), g_back);
+    float side = wide ? std::lerp(kSide[0], kSide[1], g_crouch) : kSide43;
+    Move(ctx, camera, kForward, -std::lerp(kBack[0], kBack[1], g_crouch), g_back);
     Move(ctx, camera, kRight, side, g_side);
     WF(SYM_Camera + XDK_Camera_FovTarget, kFov);
 }
@@ -167,6 +188,24 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Cutscene_Play));
 PPC_FUNC(GUEST(Cutscene_Play)) {
     if (sr::FineAiming()) Toggle(ctx);
     GUEST_ORIG(Cutscene_Play)(ctx, base);
+}
+
+// Havok only moves the player every 1/60 s, which shook the view at higher frame rates
+void FineAimStep(PPCContext& ctx, uint8_t*) {
+    static float from[3], to[3];
+    static float stepped = 0.0f;
+    if (uint32_t(ctx.r[31]) != R32(SYM_Player)) return;
+    uint32_t place = uint32_t(ctx.r[30]);
+    CallGuest(ctx, SYM_Havok_FrameTime, {});
+    if (ctx.f[1] > 0) {
+        stepped = float(ctx.f[1]);
+        for (uint32_t i = 0; i < 3; i++) from[i] = std::exchange(to[i], GF(place + i * 4));
+    }
+    if (!sr::FineAiming() || stepped <= 0) return;
+    float moved = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+    if (moved > kLongestStep) return;
+    float share = std::clamp(1.0f - (GF(SYM_HavokStep) - GF(SYM_HavokLeft)) / stepped, 0.0f, 1.0f);
+    for (uint32_t i = 0; i < 3; i++) WF(place + i * 4, std::lerp(from[i], to[i], share));
 }
 
 void FineAimShot(PPCContext& ctx, uint8_t*) {

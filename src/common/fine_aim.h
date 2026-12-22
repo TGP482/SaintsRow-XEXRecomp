@@ -9,6 +9,9 @@ namespace sr {
 // can't aim
 void UpdateFineAim(PPCContext& ctx);
 
+// once the frame's zoom is set: keeps the crosshair at its height on screen while fine aim zooms
+void LiftAim();
+
 // the shoulder camera is up; any thread
 bool FineAiming();
 

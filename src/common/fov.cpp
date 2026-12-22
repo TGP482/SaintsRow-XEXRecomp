@@ -7,6 +7,7 @@
 #include <numbers>
 
 #include "common/aspect.h"
+#include "common/fine_aim.h"
 #include "common/mouse.h"
 #include "common/settings.h"
 #include "xdk/hle.h"
@@ -21,6 +22,7 @@ constexpr double kHalfRadians = std::numbers::pi / 360.0;
 PPC_EXTERN_FUNC(GUEST_ORIG(Camera_DrawnFov));
 
 PPC_FUNC(GUEST(Camera_DrawnFov)) {
+    sr::LiftAim();
     GUEST_ORIG(Camera_DrawnFov)(ctx, base);
     double scale = std::max(1.0, double(sr::DisplayAspect() / sr::GameAspect()));
     if (!kernel::R8(SYM_CutsceneOn)) {  // Camera_DrawnFov leaves the angle unwidened in cutscenes

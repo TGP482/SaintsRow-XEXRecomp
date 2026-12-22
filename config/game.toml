@@ -256,6 +256,7 @@ Human_SetPosition                    = 0x8243E6F8  # (human, position, 0, -1) mo
 Script_AmmoInfinite                  = 0x824C6E08  # the script's ammo_infinite (bool), sets AmmoInfinite
 Weapon_Fire                          = 0x82470A50  # (human, target, aim point, 0) fires its held weapon once the next shot's time came
 Human_PlayAction                     = 0x82444F88  # (human, action, 0, play now, f1, f2 rate, f3 blend) Weapon_Fire's fire animation
+Human_RaiseGun                       = 0x82449708  # (human, 1 up 0 down, ms) raises the gun in hand for 2.5 s and r5 more, Weapon_Fire does each shot
 Clock_Advance                        = 0x821FC4E0  # (1, 0, 1, f1 seconds) moves the game's clock and time of day on, as set_time_of_day does
 Timer_Due                            = 0x82629278  # (timer) 1 once the game's clock reached it, 0 for a cleared (negative) one
 Notoriety_Set                        = 0x821D2F50  # (notoriety, team, f1 level) as set_notoriety_police (821D1188) does for team 4
@@ -375,6 +376,8 @@ Draw2DImmediate = 0x827AA464  # u8, set while 821888C0 builds the render frame: 
 FrameTimeMin = 0x827AA6D8  # float seconds, the limiter's floor
 CutsceneOn = 0x8370D991  # u8, an in game cutscene plays
 FrameTime = 0x827AA61C  # float seconds the game steps the frame by, scaled and clamped
+HavokStep = 0x8370DC9C  # float seconds, one Havok step
+HavokLeft = 0x8370DCBC  # float seconds, the time no Havok step has taken yet
 FrameTimeUnscaled = 0x827AA6CC  # float, the same before the time scale
 FrameTimeRaw = 0x827AA6C8  # float seconds the frame took, the cutscene camera's step (82109608)
 FrameCount = 0x83710320  # u32, frames Frame_Limit measured
@@ -521,6 +524,9 @@ Human_RespectPerBar = 0xF14  # s32, the respect one HUD bar holds (822DD948)
 Human_Vehicle = 0x9C0     # handle of the vehicle the human is in, 0 on foot
 Human_ControlFlags = 0x1170  # u32, 3 on foot, 5 in a vehicle (821680F0)
 Human_FootActions = 0x1178  # u32, what the player may do on foot this frame (82167690)
+Human_PoseFlags = 0xD8  # u32
+Human_Crouched = 0x20000000  # Human_PoseFlags bit
+Human_GunTimer = 0x7C8  # the game time a raised gun comes down at (82456550)
 Human_SprintFlags = 0xE08  # u8, 4 while sprinting with stamina left (82484F68)
 Human_Ragdoll = 0x30C  # s32, 0 unless a ragdoll, 1 once knocked down (824497F0)
 Screen_CopyStride = 0xC0  # ScreenCopies apart (8263D8D8)
@@ -537,6 +543,7 @@ Camera_ShoulderStickX = 0x200  # float, right positive, x invert not applied
 Camera_ShoulderPitch = 0x204  # float radians, down positive, clamped by ShoulderCamera_Update
 Camera_ShoulderHeading = 0x208  # float radians
 Camera_ShoulderFlags = 0x215  # u8, 0x80 while the shoulder camera sits off the pivot
+Camera_Fov = 0xBC  # float, on its way to Camera_FovTarget
 Camera_FovTarget = 0xC0  # float horizontal degrees at 4:3
 Camera_LevelAtOnce = 0x1B4  # u8, the pitch levels at once when LookTimer runs out, else eases
 Camera_Flags = 0x1C4     # u8
@@ -608,6 +615,10 @@ call = "ShadowsOff"
 [[hook]]  # 82458A50, an explosion hitting a human, once 824497F0 knocked r31 into a ragdoll (src/game/motion_blur.cpp)
 at = 0x82458D00
 call = "ExplosionKnockdown"
+
+[[hook]]  # 8243E518, once 8227B548 put the place of human r31's Havok body at r30 (src/common/fine_aim.cpp)
+at = 0x8243E5B4
+call = "FineAimStep"
 
 [[hook]]  # Weapon_Fire's loop over the shots due, r22 the human, a bullet weapon's shot leaving (src/common/fine_aim.cpp)
 at = 0x82471FB4

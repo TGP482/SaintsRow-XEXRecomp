@@ -1,8 +1,15 @@
 // FINE AIM: the shoulder camera is all still in the game, with its own zoom, strafing walk and tighter spread. Only
-// the debug console's camera_first_mode starts it, so the unused "shoulder cam" button runs that command
+// the debug console's camera_first_mode starts it, so the unused "shoulder cam" button runs that command. Where the
+// camera sits and how it moves is Saints Row 2's, from its camera_free.xtbl
 #include "common/fine_aim.h"
 
+#include <algorithm>
+#include <bit>
+#include <cmath>
+
+#include "common/aspect.h"
 #include "common/settings.h"
+#include "kernel/memory.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -13,6 +20,32 @@ constexpr uint32_t kShoulderAction = 3;  // RS in schemes A and B, LB in C
 constexpr uint32_t kShoulderCamera = 8;  // the camera's type, its first field
 constexpr uint32_t kGunReady = 0x10;  // XDK_Human_FootActions bit, a gun without a scope (82167690)
 constexpr uint8_t kSprinting = 4;  // XDK_Human_SprintFlags bit
+constexpr uint8_t kOffPivot = 0x80;  // XDK_Camera_ShoulderFlags bit
+
+constexpr uint32_t kHumanHeight = 0x18;  // the y of its feet
+// Camera: the rows of the matrix it is turning to
+constexpr uint32_t kRight = 0x74;
+constexpr uint32_t kForward = 0x8C;
+
+constexpr float kFov = 40.0f;
+constexpr float kBlendSeconds = 0.2f;
+constexpr float kPitchUp = -1.309f;  // 75 degrees
+constexpr float kPitchDown = 0.96f;  // 55 degrees
+
+// metres off the head, standing then crouched
+constexpr float kSide[] = {0.65f, 0.55f};
+constexpr float kSide43 = 0.45f;
+constexpr float kBack[] = {1.38f, 1.19f};
+constexpr float kStandingHead = 1.539f;  // the game's own (8210FEE0)
+constexpr float kCrouchDrop = 0.45f;
+
+constexpr float kRecover = 2.0f;  // shares of the full distance a second, once a wall lets go
+
+// how much of its way back and to the side the walls leave the camera
+float g_back = 1.0f;
+float g_side = 1.0f;
+
+void WF(uint32_t addr, float value) { W32(addr, std::bit_cast<uint32_t>(value)); }
 
 bool CanAim(uint32_t player) {
     bool gun = R32(player + XDK_Human_FootActions) & kGunReady;
@@ -28,6 +61,24 @@ void Toggle(PPCContext& ctx) {
     W32(SYM_ConsoleRunning, 1);
     CallGuest(ctx, SYM_ShoulderCamera_Toggle, {});
     W32(SYM_ConsoleRunning, running);
+    WF(SYM_CameraBlendTime, kBlendSeconds);
+    WF(SYM_ShoulderPitchUp, kPitchUp);
+    WF(SYM_ShoulderPitchDown, kPitchDown);
+}
+
+// moves the camera along one of its rows as far as the walls allow: in at once, back out slowly
+void Move(PPCContext& ctx, uint32_t camera, uint32_t row, float distance, float& share) {
+    static const uint32_t end = mem::AllocSystem(12);
+    float from[3], axis[3];
+    for (uint32_t i = 0; i < 3; i++) {
+        from[i] = GF(camera + i * 4);
+        axis[i] = GF(SYM_Camera + row + i * 4);
+        WF(end + i * 4, from[i] + axis[i] * distance);
+    }
+    CallGuest(ctx, SYM_Camera_Sweep, {end, camera, end, SYM_Camera_SweepFilter});
+    float free = std::hypot(GF(end) - from[0], GF(end + 4) - from[1], GF(end + 8) - from[2]);
+    share = std::min({1.0f, free / std::abs(distance), share + kRecover * GF(SYM_FrameTime)});
+    for (uint32_t i = 0; i < 3; i++) WF(camera + i * 4, from[i] + axis[i] * distance * share);
 }
 
 }  // namespace
@@ -47,6 +98,28 @@ void UpdateFineAim(PPCContext& ctx) {
 }
 
 }  // namespace sr
+
+PPC_EXTERN_FUNC(GUEST_ORIG(ShoulderCamera_Place));
+
+// the game's own spot is further back, goes through walls and has the player in the way
+PPC_FUNC(GUEST(ShoulderCamera_Place)) {
+    uint32_t camera = uint32_t(ctx.r[3]);
+    uint32_t human = uint32_t(ctx.r[4]);
+    uint32_t flags_at = SYM_Camera + XDK_Camera_ShoulderFlags;
+    uint8_t flags = R8(flags_at);
+    W8(flags_at, flags & ~kOffPivot);
+    GUEST_ORIG(ShoulderCamera_Place)(ctx, base);
+    W8(flags_at, flags);
+    if (!(flags & kOffPivot)) return;
+
+    float head = GF(camera + 4) - GF(human + kHumanHeight);
+    float crouch = std::clamp((kStandingHead - head) / kCrouchDrop, 0.0f, 1.0f);
+    bool wide = sr::GameAspect() > 1.5f;
+    float side = wide ? std::lerp(kSide[0], kSide[1], crouch) : kSide43;
+    Move(ctx, camera, kForward, -std::lerp(kBack[0], kBack[1], crouch), g_back);
+    Move(ctx, camera, kRight, side, g_side);
+    WF(SYM_Camera + XDK_Camera_FovTarget, kFov);
+}
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Cutscene_Play));
 

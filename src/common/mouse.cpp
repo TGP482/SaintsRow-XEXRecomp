@@ -16,6 +16,7 @@
 #include <numbers>
 
 #include "app/app.h"
+#include "common/fine_aim.h"
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/pad_look.h"
@@ -274,7 +275,7 @@ bool RadialShown() { return g_radial.Now(); }
 
 bool OnFoot() { return !g_in_vehicle.load(std::memory_order_relaxed); }
 
-bool Zoomed() { return int32_t(kernel::R32(SYM_Camera + XDK_Camera_Mode)) == kZoomMode; }
+bool Zoomed() { return FineAiming() || int32_t(kernel::R32(SYM_Camera + XDK_Camera_Mode)) == kZoomMode; }
 
 int TakeWheel() {
     int delta = g_wheel.load();
@@ -325,6 +326,7 @@ PPC_FUNC(GUEST(PlayerControls_Update)) {
     bool vehicle = player && (kernel::R32(player + XDK_Human_ControlFlags) & kVehicleControls);
     g_in_vehicle.store(vehicle, std::memory_order_relaxed);
     sr::UpdateWeaponKeys(ctx, StickShown());
+    sr::UpdateFineAim(ctx);
 }
 
 namespace {
@@ -487,6 +489,22 @@ void PutFloat(uint32_t va, float value) {
 }
 
 }  // namespace
+
+PPC_EXTERN_FUNC(GUEST_ORIG(ShoulderCamera_Update));
+
+// FINE AIM's camera runs in place of the follow camera and keeps its own angles, so it takes the mouse here
+PPC_FUNC(GUEST(ShoulderCamera_Update)) {
+    g_play.Note();
+    sr::GyroLook gyro = sr::TakeGyroLook();
+    if (!StickShown()) {
+        uint32_t pitch_at = SYM_Camera + XDK_Camera_ShoulderPitch;
+        uint32_t heading_at = SYM_Camera + XDK_Camera_ShoulderHeading;
+        double turn = TakePitch() + gyro.pitch;
+        PutFloat(pitch_at, gyro.recenter ? 0.0f : float(GF(pitch_at) + turn));
+        PutFloat(heading_at, float(GF(heading_at) + TakeYaw() + gyro.yaw));
+    }
+    GUEST_ORIG(ShoulderCamera_Update)(ctx, base);
+}
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Map_Input));
 

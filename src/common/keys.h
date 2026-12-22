@@ -13,7 +13,7 @@ namespace sr::keys {
 // the console layout on foot, then in a vehicle, then the port's own, in panel order
 enum Action : int {
     kMoveForward, kMoveBack, kMoveLeft, kMoveRight, kWalk, kSprint, kJump, kCrouch, kFire, kLeftPunch, kKick, kReload,
-    kAction, kWeaponSelect, kZoom, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause,
+    kAction, kWeaponSelect, kFineAim, kHomies, kCancelActivity, kPreviousSong, kNextSong, kMap, kPause,
     kAccelerate, kReverse, kSteerLeft, kSteerRight, kHandbrake, kVehicleFire, kExitVehicle, kVehicleWeaponSelect,
     kLookLeft, kLookRight, kLookBehind, kHorn, kNitrous, kVehicleHomies, kVehicleCancelActivity, kPreviousStation,
     kNextStation, kVehicleMap, kVehiclePause, kNextWeapon, kPreviousWeapon, kWeaponSlot1, kWeaponSlot2, kWeaponSlot3,

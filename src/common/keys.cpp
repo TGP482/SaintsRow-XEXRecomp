@@ -61,7 +61,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"reload", "RELOAD / PICK UP WEAPON", 'R', 0, Target::Button, input::kA},
     {"action", "ENTER VEHICLE / ACTION", 'E', 0, Target::Button, input::kY},
     {"weapon_select", "WEAPON SELECT", 'Q', 0, Target::Button, input::kB},
-    {"zoom", "ZOOM", 'V', 0, Target::Button, input::kRightThumb},
+    {"zoom", "FINE AIM", 'V', 0, Target::Button, input::kRightThumb},
     {"homies", "RECRUIT / DISMISS HOMIES", VK_UP, 0, Target::Button, input::kDpadUp},
     {"cancel_activity", "CANCEL ACTIVITY", VK_DOWN, 0, Target::Button, input::kDpadDown},
     {"previous_song", "PREVIOUS SONG", VK_LEFT, 0, Target::Button, input::kDpadLeft},

@@ -30,7 +30,7 @@ constexpr Action kActions[] = {
     {"reload", "RELOAD / PICK UP WEAPON", kOnFoot, kA, 2, -1},
     {"weapon_select", "WEAPON SELECT", kOnFoot, kB, 0, -1},
     {"action", "ENTER VEHICLE / ACTION", kOnFoot, kY, -1, -1},
-    {"zoom", "ZOOM", kOnFoot, kRs, 3, -1},
+    {"zoom", "FINE AIM", kOnFoot, kRs, 3, -1},
     {"homies", "RECRUIT / DISMISS HOMIES", kOnFoot, kUp, 11, -1},
     {"cancel_activity", "CANCEL ACTIVITY", kOnFoot, kDown, 10, -1},
     {"previous_song", "PREVIOUS SONG", kOnFoot, kLeft, 12, -1},

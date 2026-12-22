@@ -21,7 +21,7 @@ void NoteHudDrawn();
 void NoteMenuShown();
 // the player's controls are not a vehicle's, as of the last frame that ran them; any thread
 bool OnFoot();
-// the follow camera is zoomed in to aim; any thread
+// the camera is zoomed in to aim, down a scope or over the shoulder; any thread
 bool Zoomed();
 // the character creator or a shop showed its turnable view of the player in the last 250 ms or 4 game frames; any
 // thread

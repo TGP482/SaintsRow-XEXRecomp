@@ -257,6 +257,7 @@ Script_AmmoInfinite                  = 0x824C6E08  # the script's ammo_infinite 
 Weapon_Fire                          = 0x82470A50  # (human, target, aim point, 0) fires its held weapon once the next shot's time came
 Weapon_Spread                        = 0x824703A8  # (out f32 least, out f32 most, out u16 ms to settle, out u8 shots to the most, human, weapon type)
 Human_PlayAction                     = 0x82444F88  # (human, action, 0, play now, f1, f2 rate, f3 blend) Weapon_Fire's fire animation
+Human_StopAction                     = 0x82445778  # (human, 1 to fade the gun's sound too, f1 seconds of blend) ends what Human_PlayAction plays
 Human_RaiseGun                       = 0x82449708  # (human, 1 up 0 down, ms) raises the gun in hand for 2.5 s and r5 more, Weapon_Fire does each shot
 Clock_Advance                        = 0x821FC4E0  # (1, 0, 1, f1 seconds) moves the game's clock and time of day on, as set_time_of_day does
 Timer_Due                            = 0x82629278  # (timer) 1 once the game's clock reached it, 0 for a cleared (negative) one

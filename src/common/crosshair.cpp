@@ -1,12 +1,13 @@
 // With FINE AIM on the crosshair moves as in Saints Row 2 (its hud_reticules.lua). A rifle's four lines slide out with
-// the spread, an SMG's ring also grows and splits into arcs, and every crosshair tightens in fine aim. It is all cut
-// from the game's own bitmaps, whose layouts are the same as the sequel's.
+// the spread, an SMG's ring also grows and splits into arcs, a rocket launcher gets an X, and every crosshair tightens
+// in fine aim. It is all cut from the game's own bitmaps, whose layouts are the same as the sequel's.
 #include "common/crosshair.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <numbers>
+#include <string>
 #include <vector>
 
 #include "common/aim_spread.h"
@@ -23,6 +24,7 @@ namespace {
 enum Style { kPistol, kSmg, kShotgun, kRifle, kStyles };
 constexpr uint32_t kReticuleStride = 8;
 
+constexpr uint32_t kHumanTarget = 0xEA8;  // who the player aims at, 0 for no one
 constexpr uint32_t kItemGun = 0x10;
 constexpr uint32_t kGunType = 0x08;
 constexpr uint32_t kGunSpread = 0x28;  // float radians, what the next shot gets
@@ -45,6 +47,8 @@ constexpr uint32_t kWhite = 0x808080;  // the shader doubles it
 // pixels at 720p from here on, seen from the crosshair's middle
 constexpr float kArtMiddle = 24.0f;
 constexpr float kRing = 18.0f;
+constexpr float kPistolRing = 14.0f;
+constexpr float kDotHalf = 6.0f;
 constexpr float kRingHalf = 2.5f;  // the line and its soft edge
 constexpr float kLineHalf = 2.0f;
 constexpr int kArcSteps = 12;
@@ -54,10 +58,12 @@ struct Lines {
     float from, to;
     float settled[2];
     float open[2];
+    float turn = 0.0f;  // radians
 };
 constexpr Lines kSmgLines = {8.0f, 15.0f, {-1.0f, -3.0f}, {19.0f, 16.0f}};
 constexpr Lines kRifleLines = {6.0f, 17.0f, {5.0f, 0.0f}, {19.0f, 16.0f}};
 constexpr Lines kSniperLines = {6.0f, 17.0f, {16.0f, 16.0f}, {0.0f, 0.0f}};
+constexpr Lines kRocketLines = {6.0f, 17.0f, {5.0f, 0.0f}, {0.0f, 0.0f}, std::numbers::pi_v<float> / 4.0f};
 constexpr float kRingSettled[] = {1.0f, 0.85f};  // of its own size
 constexpr float kRingOpen[] = {2.3f, 1.8f};
 constexpr float kRingGap = 20.0f;  // from the middle of a gap to its edge, fully open
@@ -69,6 +75,12 @@ struct Point {
 };
 Point operator+(Point a, Point b) { return {a.x + b.x, a.y + b.y}; }
 Point operator*(Point a, float k) { return {a.x * k, a.y * k}; }
+
+Point Turn(Point p, float angle) {
+    float c = std::cos(angle);
+    float s = std::sin(angle);
+    return {p.x * c - p.y * s, p.x * s + p.y * c};
+}
 
 struct Vertex {
     Point at;
@@ -91,13 +103,20 @@ void AddLines(Strip& strip, const Lines& lines, float out) {
         Point move = dir * out;
         Point corners[] = {dir * lines.to + side * -1, dir * lines.to + side, dir * lines.from + side * -1,
                            dir * lines.from + side};
-        StartPiece(strip, {corners[0] + move, corners[0]});
-        for (Point p : corners) strip.push_back({p + move, p});
+        StartPiece(strip, {Turn(corners[0] + move, lines.turn), corners[0]});
+        for (Point p : corners) strip.push_back({Turn(p + move, lines.turn), p});
     }
 }
 
+void AddDot(Strip& strip) {
+    constexpr float k = kDotHalf;
+    Point corners[] = {{k, -k}, {k, k}, {-k, -k}, {-k, k}};
+    StartPiece(strip, {corners[0], corners[0]});
+    for (Point p : corners) strip.push_back({p, p});
+}
+
 // four arcs with a gap at each line, so the ring grows without its line getting thicker
-void AddRing(Strip& strip, float radius, float gap) {
+void AddRing(Strip& strip, float art_radius, float radius, float gap) {
     constexpr float kQuarter = std::numbers::pi_v<float> / 2.0f;
     float cut = std::asin(std::min(1.0f, gap / radius));
     float step = (kQuarter - cut * 2.0f) / kArcSteps;
@@ -106,8 +125,8 @@ void AddRing(Strip& strip, float radius, float gap) {
         for (int i = 0; i <= kArcSteps; i++) {
             float angle = arc * kQuarter + cut + i * step;
             Point dir = {std::cos(angle), std::sin(angle)};
-            Vertex inner = {dir * (radius - kRingHalf), dir * (kRing - kRingHalf)};
-            Vertex outer = {dir * (radius + kRingHalf), dir * (kRing + kRingHalf)};
+            Vertex inner = {dir * (radius - kRingHalf), dir * (art_radius - kRingHalf)};
+            Vertex outer = {dir * (radius + kRingHalf), dir * (art_radius + kRingHalf)};
             if (i == 0) StartPiece(strip, inner);
             strip.push_back(inner);
             strip.push_back(outer);
@@ -162,22 +181,35 @@ bool sr::DrawCrosshair(PPCContext& ctx) {
     float step = GF(SYM_FrameTime) / kBlendSeconds;
     fine = std::clamp(fine + (FineAiming() ? step : -step), 0.0f, 1.0f);
     float ring = Mix(kRingSettled, fine);
-    if (style == kPistol || style == kShotgun) {
-        ctx.f[4] *= ring;
-        return false;
-    }
 
     uint32_t player = R32(SYM_Player);
     uint32_t held = player ? R32(player + XDK_Human_HeldItem) : 0;
     uint32_t gun = held ? R32(held + kItemGun) : 0;
     uint32_t type = gun ? R32(gun + kGunType) : 0;
     if (!type) return false;
-    float spread = SpreadShare(type, GF(gun + kGunSpread));
-    bool sniper = ReadCString(R32(type), 32) == "sniper_rifle";
-    const Lines& lines = style == kSmg ? kSmgLines : sniper ? kSniperLines : kRifleLines;
+    std::string name = ReadCString(R32(type), 32);
+    bool rocket = name.starts_with("rpg");
+    if (style == kShotgun && !rocket) {
+        ctx.f[4] *= ring;
+        return false;
+    }
+
     Strip strip;
-    AddLines(strip, lines, Mix(lines.settled, fine) + spread * Mix(lines.open, fine));
-    if (style == kSmg) AddRing(strip, kRing * std::lerp(ring, Mix(kRingOpen, fine), spread), kRingGap * spread);
+    if (rocket) {
+        // the game gives it the shotgun's, which never turns red
+        uint32_t aimed = R32(player + kHumanTarget) ? 1 : 0;
+        bitmap = R32(SYM_Reticules + (kRifle * 2 + aimed) * kReticuleStride + 4);
+        AddLines(strip, kRocketLines, Mix(kRocketLines.settled, fine));
+    } else if (style == kPistol) {
+        AddRing(strip, kPistolRing, kPistolRing * ring, 0.0f);
+        AddDot(strip);
+    } else {
+        float spread = SpreadShare(type, GF(gun + kGunSpread));
+        const Lines& lines = style == kSmg ? kSmgLines : name == "sniper_rifle" ? kSniperLines : kRifleLines;
+        AddLines(strip, lines, Mix(lines.settled, fine) + spread * Mix(lines.open, fine));
+        float radius = kRing * std::lerp(ring, Mix(kRingOpen, fine), spread);
+        if (style == kSmg) AddRing(strip, kRing, radius, kRingGap * spread);
+    }
     Draw(ctx, bitmap, {float(ctx.f[1]), float(ctx.f[2])}, float(ctx.f[4]), strip);
     return true;
 }

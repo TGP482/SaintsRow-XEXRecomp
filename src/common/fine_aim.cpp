@@ -31,8 +31,12 @@ constexpr uint8_t kOffPivot = 0x80;  // XDK_Camera_ShoulderFlags bit
 
 constexpr uint32_t kHumanHeight = 0x18;  // the y of its feet
 constexpr uint32_t kHumanState = 0x1FC;  // 0 while it just stands or moves
+constexpr uint32_t kHumanAction = 0x2F4;  // the action it plays, -1 for none
 constexpr uint32_t kItemGun = 0x10;  // the held item's gun
 constexpr uint32_t kGunNextShot = 0x18;  // when it can fire again
+// actions from anim_actions.xtbl
+constexpr uint32_t kStandShoulderFire = 0x9D;
+constexpr uint32_t kWalkShoulderFire = 0x9E;
 // Camera: the rows of the matrix it is turning to
 constexpr uint32_t kRight = 0x74;
 constexpr uint32_t kForward = 0x8C;
@@ -113,11 +117,23 @@ void Toggle(PPCContext& ctx) {
     TuneAimAssist(sr::FineAiming());
 }
 
-// down once the gun could fire again, so it stays up while the trigger is held
-void LowerGun(uint32_t player) {
+// when the gun in hand can fire again, -1 once it can
+uint32_t NextShot(uint32_t player) {
     uint32_t held = R32(player + XDK_Human_HeldItem);
     uint32_t gun = held ? R32(held + kItemGun) : 0;
-    W32(player + XDK_Human_GunTimer, gun ? R32(gun + kGunNextShot) : 0);
+    return gun ? R32(gun + kGunNextShot) : 0xFFFFFFFF;
+}
+
+// down once the gun could fire again, so it stays up while the trigger is held
+void LowerGun(uint32_t player) { W32(player + XDK_Human_GunTimer, NextShot(player)); }
+
+// the shoulder fire animations loop, and until one ends the game takes no inventory, vehicle, sprint or jump
+void EndShoulderFire(PPCContext& ctx, uint32_t player) {
+    uint32_t action = R32(player + kHumanAction);
+    if (action != kStandShoulderFire && action != kWalkShoulderFire) return;
+    if (int32_t(NextShot(player)) >= 0) return;
+    ctx.f[1] = kBlendSeconds;
+    CallGuest(ctx, SYM_Human_StopAction, {player, 0});
 }
 
 // moves the camera along one of its rows as far as the walls allow: in at once, back out slowly
@@ -144,6 +160,7 @@ bool FineAiming() { return R8(SYM_ShoulderCameraOn) != 0; }
 void UpdateFineAim(PPCContext& ctx) {
     uint32_t player = R32(SYM_Player);
     if (!player || int32_t(R32(SYM_PauseDepth)) > 0) return;
+    EndShoulderFire(ctx, player);
     bool aiming = FineAiming();
     // loading a game resets the camera but leaves the flag set
     bool lost = aiming && R32(SYM_Camera) != kShoulderCamera;

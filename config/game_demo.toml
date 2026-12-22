@@ -143,6 +143,7 @@ Human_Passenger                      = 0x823E2280
 Human_PlayAction                     = 0  # only Weapon_Fire's, not matched in the demo
 Human_RaiseGun                       = 0x823E3868
 Human_SetPosition                    = 0x823D8FB0
+Human_StopAction                     = 0x823DFD70
 Human_TakeDamage                     = 0x823E15E0
 Input_ActionAxis                     = 0x8215E1E8
 Input_Confirm                        = 0x8215EE78

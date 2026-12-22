@@ -234,6 +234,7 @@ ShoulderCamera_Update                = 0x82103758
 ShoulderCamera_Place                 = 0x821031E8
 Camera_Sweep                         = 0x820FBC20
 Camera_SweepFilter                   = 0x820FC190
+Camera_Shake                         = 0x82104C68
 Sky_Colours                          = 0x82143150
 Startup_Load                         = 0x821DED80
 State_Frame                          = 0x821E83D8

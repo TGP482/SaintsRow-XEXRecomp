@@ -46,6 +46,11 @@ constexpr float kRecover = 2.0f;  // shares of the full distance a second, once 
 constexpr float kAimTuning[] = {0.35f, 0.7f, 0.35f, 0.0605f, 50.0f, 150.0f, 0.9f, 0.9f, 4.0f, 1.8f, 7.5f, 2.0f};
 constexpr float kAimTargetHeight = 0.9f;
 
+// the kick of a shot, 0.003 radians fading out, from camera_shake.xtbl
+constexpr float kKick = 0.00015f;
+constexpr uint32_t kKickMs = 200;
+constexpr uint32_t kKickScaleMs = 1414;  // makes Camera_Shake's fading part 0.003
+
 // how much of its way back and to the side the walls leave the camera
 float g_back = 1.0f;
 float g_side = 1.0f;
@@ -150,4 +155,10 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Cutscene_Play));
 PPC_FUNC(GUEST(Cutscene_Play)) {
     if (sr::FineAiming()) Toggle(ctx);
     GUEST_ORIG(Cutscene_Play)(ctx, base);
+}
+
+void FineAimShot(PPCContext& ctx, uint8_t*) {
+    if (uint32_t(ctx.r[22]) != R32(SYM_Player) || !sr::FineAiming()) return;
+    ctx.f[1] = kKick;
+    CallGuest(ctx, SYM_Camera_Shake, {0, kKickMs, kKickScaleMs});
 }

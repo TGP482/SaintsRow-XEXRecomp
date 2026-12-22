@@ -222,6 +222,7 @@ ShoulderCamera_Update                = 0x82110438  # (f1 seconds) camera type 8'
 ShoulderCamera_Place                 = 0x8210FEE0  # (out, human, f1 pitch) the pivot at its head, then the way off it under ShoulderFlags' bit
 Camera_Sweep                         = 0x8210A2B0  # (out, from, to, filter) where a camera sent from one point to the other stops
 Camera_SweepFilter                   = 0x8210A910  # the follow camera's filter: people and the player's own car don't stop it
+Camera_Shake                         = 0x821119A0  # (f1 steady strength, r4 ms, r5 ms) shakes the view, by 0.15 (r4 / r5)^2 more at the start
 # NEXT WEAPON and PREVIOUS WEAPON (src/common/weapon_keys.cpp)
 Radial_Fill                          = 0x8229CD70  # fills RadialSlots from Player's inventory, RadialSlotLocked by RadialVehicle
 Radial_Close                         = 0x8229DD58  # the radial's close (vtable 0x8205FC48): equips RadialFood, else RadialSlot's item
@@ -606,6 +607,10 @@ call = "ShadowsOff"
 [[hook]]  # 82458A50, an explosion hitting a human, once 824497F0 knocked r31 into a ragdoll (src/game/motion_blur.cpp)
 at = 0x82458D00
 call = "ExplosionKnockdown"
+
+[[hook]]  # Weapon_Fire's loop over the shots due, r22 the human, a bullet weapon's shot leaving (src/common/fine_aim.cpp)
+at = 0x82471FB4
+call = "FineAimShot"
 
 [[hook]]  # the render loop (82188FB8) past the scene, before it draws the 2D the game queued
 at = 0x821891D8

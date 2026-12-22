@@ -255,6 +255,7 @@ Timer_Due                            = 0x825C5510
 Timer_Start                          = 0x825C5428
 View_Setup                           = 0x825CCA50
 Weapon_Fire                          = 0  # not matched in the demo
+Weapon_Spread                        = 0  # its human and weapon type are laid out differently
 Weapon_Slot                          = 0x8239AAE8
 XAudioCreateSourceVoice              = 0x8259B910
 XAudioCreateSubmixVoice              = 0x8259B970

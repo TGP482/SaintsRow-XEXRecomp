@@ -255,6 +255,7 @@ Human_Move                           = 0x82439B78  # (human, f1 seconds) walks i
 Human_SetPosition                    = 0x8243E6F8  # (human, position, 0, -1) moves it and its proxy without a collision check
 Script_AmmoInfinite                  = 0x824C6E08  # the script's ammo_infinite (bool), sets AmmoInfinite
 Weapon_Fire                          = 0x82470A50  # (human, target, aim point, 0) fires its held weapon once the next shot's time came
+Weapon_Spread                        = 0x824703A8  # (out f32 least, out f32 most, out u16 ms to settle, out u8 shots to the most, human, weapon type)
 Human_PlayAction                     = 0x82444F88  # (human, action, 0, play now, f1, f2 rate, f3 blend) Weapon_Fire's fire animation
 Human_RaiseGun                       = 0x82449708  # (human, 1 up 0 down, ms) raises the gun in hand for 2.5 s and r5 more, Weapon_Fire does each shot
 Clock_Advance                        = 0x821FC4E0  # (1, 0, 1, f1 seconds) moves the game's clock and time of day on, as set_time_of_day does

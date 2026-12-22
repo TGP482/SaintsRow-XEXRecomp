@@ -1,5 +1,7 @@
 // Spread with FINE AIM on, the player's guns on foot spread as in Saints Row 2. Moving, crouching and aiming all count
 // at once, where the game picks one, and on the move a rifle's spread grows faster and settles slower
+#include "common/aim_spread.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -50,7 +52,23 @@ constexpr uint32_t kSettleMs = 0x22;  // u16
 
 void WF(uint32_t addr, float value) { W32(addr, std::bit_cast<uint32_t>(value)); }
 
+struct Range {
+    float least, most;  // radians
+};
+
+Range RangeOf(uint32_t type, const std::string& name) {
+    for (const Gun& gun : kGuns) {
+        if (name == gun.name) return {gun.min * kRadiansPerDegree, gun.max * kRadiansPerDegree};
+    }
+    return {GF(type + kSpreadBlock), GF(type + kSpreadBlock + 4)};
+}
+
 }  // namespace
+
+float sr::SpreadShare(uint32_t weapon_type, float spread) {
+    auto [least, most] = RangeOf(weapon_type, ReadCString(R32(weapon_type), kMaxName));
+    return most > least ? std::max(0.0f, (spread - least) / (most - least)) : 0.0f;
+}
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_Spread));
 
@@ -86,13 +104,7 @@ PPC_FUNC(GUEST(Weapon_Spread)) {
         steadier *= GF(block + kSteadierAiming);
     }
 
-    float least = GF(block);
-    float most = GF(block + 4);
-    for (const Gun& gun : kGuns) {
-        if (name != gun.name) continue;
-        least = gun.min * kRadiansPerDegree;
-        most = gun.max * kRadiansPerDegree;
-    }
+    auto [least, most] = RangeOf(type, name);
     // a lowered gun settles all the way
     if (!(pose & kGunRaised)) least = 0.0f;
     most = std::min(most * wider, std::numbers::pi_v<float> / 2.0f);

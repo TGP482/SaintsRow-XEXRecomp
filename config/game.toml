@@ -397,6 +397,7 @@ LegalBitmap = 0x827D5EE0  # s32, the legal screen the startup draw (821FF2A0) fa
 MovieHandle = 0x8370D9B4  # the Bink movie playing, 0 for none (821FB318, 821FB070)
 PromptIcons = 0x82FFB67C  # u32 bitmap per prompt icon slot, 9 of them (82287778)
 BitmapSizes = 0x82FF5ED4  # u32 width, height per bitmap, 0x14 apart (8228EB50, 8227E720)
+Reticules = 0x827AF210  # {name, u32 bitmap} per crosshair: pistol, SMG, shotgun, rifle, thrown, each plain then over a target (822DF388)
 ComboElements = 0x827D5FF0  # the combo minigames' elements 0x18 apart, +0xC bitmap: A, B, X, Y, circles, directions
 ComboBitmaps = 0x827D6388  # s32 the combo minigames' stick knob, disc and circle bitmaps (821E74B8)
 ComboGestures = 0x8203A060  # per element {s32 start octant clockwise from up, u8 clockwise, u32 octants} 0xC apart (821E5878)
@@ -900,6 +901,7 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x829E1374 = 0x82A01DFC  # BasePassGroup
 0x829E1380 = 0x82A01E08  # BasePassDrawn
 0x82FF5ED4 = 0x82ED8B74  # BitmapSizes
+0x827AF210 = 0x827CF428  # Reticules
 0x830866D4 = 0x82F6A5EC  # Objects
 0x827DDBB8 = 0x827FDE08  # FrameCamera
 # the radial's globals the update laid out anew, only reached from a base address

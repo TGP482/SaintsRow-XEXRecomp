@@ -60,6 +60,7 @@ This port was created using the [Xbox 360 XEX Recomp](https://github.com/TGP482/
 - **Achievement Notification** - Enables or disables the popup shown when an achievement is unlocked. Achievements are listed in the pause menu and can be reset from there.
 - **Minimap Size** - Choose between Large (default), Medium, Small and Very Small.
 - **Sprint Camera Shake** - Enables or disables camera shake while sprinting.
+- **Fine Aim** - Enables or disables fine aim from Saints Row 2.
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
 - **Language** - Choose between Automatic, which follows the Windows display language, English, French, German, Italian and Spanish.
 - **Audio Output** - Choose between Automatic, which follows the speakers set up in Windows, Mono, 2.0 Stereo and 5.1 Surround.

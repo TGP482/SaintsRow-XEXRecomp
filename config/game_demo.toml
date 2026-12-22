@@ -299,6 +299,7 @@ BasePassDrawn = 0  # no recorder pools
 BasePassGroup = 0  # no recorder pools
 BasePassSlot = 0  # no recorder pools
 BitmapSizes = 0x82F48E1C
+Reticules = 0  # the spread is not looked up in the demo
 Bitmaps = 0x82758BE4
 Camera = 0x82748130
 CheatFlags = 0  # no cheats in the demo

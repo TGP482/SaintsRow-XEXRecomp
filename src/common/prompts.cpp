@@ -12,6 +12,7 @@
 
 #include "common/prompts.h"
 
+#include "common/crosshair.h"
 #include "common/keys.h"
 #include "common/mouse.h"
 #include "common/options_menu.h"
@@ -595,6 +596,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Bitmap_DrawFlipped));
 PPC_EXTERN_FUNC(GUEST_ORIG(Combo_DrawElement));
 
 PPC_FUNC(GUEST(Bitmap_Draw)) {
+    if (sr::DrawCrosshair(ctx)) return;
     if (!DrawKey(ctx, uint32_t(ctx.r[8]), false)) GUEST_ORIG(Bitmap_Draw)(ctx, base);
 }
 

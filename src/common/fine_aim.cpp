@@ -22,11 +22,15 @@ namespace {
 
 constexpr uint32_t kShoulderAction = 3;  // RS in schemes A and B, LB in C
 constexpr uint32_t kShoulderCamera = 8;  // the camera's type, its first field
-constexpr uint32_t kGunReady = 0x10;  // XDK_Human_FootActions bit, a gun without a scope (82167690)
+// XDK_Human_FootActions bits (82167690)
+constexpr uint32_t kFree = 0x2;  // on foot, not knocked down, falling or sprinting
+constexpr uint32_t kGunReady = 0x10;  // a gun without a scope
+constexpr uint32_t kCanZoom = 0x20;  // one with a scope
 constexpr uint8_t kSprinting = 4;  // XDK_Human_SprintFlags bit
 constexpr uint8_t kOffPivot = 0x80;  // XDK_Camera_ShoulderFlags bit
 
 constexpr uint32_t kHumanHeight = 0x18;  // the y of its feet
+constexpr uint32_t kHumanState = 0x1FC;  // 0 while it just stands or moves
 constexpr uint32_t kItemGun = 0x10;  // the held item's gun
 constexpr uint32_t kGunNextShot = 0x18;  // when it can fire again
 // Camera: the rows of the matrix it is turning to
@@ -48,7 +52,7 @@ constexpr float kBack[] = {1.38f, 1.19f};
 constexpr float kHead[] = {1.5f, 1.05f};  // over the feet
 constexpr float kCrouchSeconds = 0.25f;
 
-constexpr float kRecover = 2.0f;  // shares of the full distance a second, once a wall lets go
+constexpr float kRecover = 0.74f;  // shares of the full distance a second, once a wall lets go
 
 // the aim assist's numbers in AimTuning's order, from aim_assist.xtbl
 constexpr float kAimTuning[] = {0.35f, 0.7f, 0.35f, kFineAimLift, 50.0f, 150.0f, 0.9f, 0.9f, 4.0f, 1.8f, 7.5f, 2.0f};
@@ -68,10 +72,14 @@ float g_crouch = 0.0f;  // 0 standing, 1 crouched
 
 void WF(uint32_t addr, float value) { W32(addr, std::bit_cast<uint32_t>(value)); }
 
+bool GunReady(uint32_t player) { return R32(player + XDK_Human_FootActions) & kGunReady; }
+
+// with anything in hand or nothing, so changing weapons doesn't end it
 bool CanAim(uint32_t player) {
-    bool gun = R32(player + XDK_Human_FootActions) & kGunReady;
+    uint32_t actions = R32(player + XDK_Human_FootActions);
+    bool free = (actions & kFree) && !(actions & kCanZoom) && !R32(player + kHumanState);
     bool sprinting = R8(player + XDK_Human_SprintFlags) & kSprinting;
-    return sr::Get().fine_aim && gun && !sprinting;
+    return sr::Get().fine_aim && (GunReady(player) || free) && !sprinting;
 }
 
 bool Pressed(PPCContext& ctx) { return CallGuest(ctx, SYM_Input_JustPressed, {kShoulderAction}) & 0xFF; }
@@ -141,8 +149,8 @@ void UpdateFineAim(PPCContext& ctx) {
     bool lost = aiming && R32(SYM_Camera) != kShoulderCamera;
     bool wanted = !lost && CanAim(player) && aiming != Pressed(ctx);
     if (wanted != aiming) Toggle(ctx);
-    if (wanted) CallGuest(ctx, SYM_Human_RaiseGun, {player, 1, 0});
-    else if (aiming) LowerGun(player);
+    if (wanted && GunReady(player)) CallGuest(ctx, SYM_Human_RaiseGun, {player, 1, 0});
+    if (aiming && !wanted) LowerGun(player);
 }
 
 void LiftAim() {

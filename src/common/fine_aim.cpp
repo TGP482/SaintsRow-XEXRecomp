@@ -29,6 +29,9 @@ constexpr uint32_t kRight = 0x74;
 constexpr uint32_t kForward = 0x8C;
 
 constexpr float kFov = 40.0f;
+constexpr float kNormalFov = 60.0f;
+constexpr float kAimLift = 0.0605432354f;  // the game's own AimLift
+constexpr float kFineAimLift = kAimLift * kFov / kNormalFov;
 constexpr float kBlendSeconds = 0.2f;
 constexpr float kPitchUp = -1.309f;  // 75 degrees
 constexpr float kPitchDown = 0.96f;  // 55 degrees
@@ -43,7 +46,7 @@ constexpr float kCrouchDrop = 0.45f;
 constexpr float kRecover = 2.0f;  // shares of the full distance a second, once a wall lets go
 
 // the aim assist's numbers in AimTuning's order, from aim_assist.xtbl
-constexpr float kAimTuning[] = {0.35f, 0.7f, 0.35f, 0.0605f, 50.0f, 150.0f, 0.9f, 0.9f, 4.0f, 1.8f, 7.5f, 2.0f};
+constexpr float kAimTuning[] = {0.35f, 0.7f, 0.35f, kFineAimLift, 50.0f, 150.0f, 0.9f, 0.9f, 4.0f, 1.8f, 7.5f, 2.0f};
 constexpr float kAimTargetHeight = 0.9f;
 
 // the kick of a shot, 0.003 radians fading out, from camera_shake.xtbl
@@ -94,6 +97,14 @@ void Toggle(PPCContext& ctx) {
     TuneAimAssist(sr::FineAiming());
 }
 
+// the lift is an angle, so it shrinks as the view zooms in to keep the crosshair at its height on screen
+void LiftAim(bool fine) {
+    static float lift = kAimLift;
+    float step = (kAimLift - kFineAimLift) / kBlendSeconds * GF(SYM_FrameTime);
+    lift += std::clamp((fine ? kFineAimLift : kAimLift) - lift, -step, step);
+    WF(SYM_AimLift, lift);
+}
+
 // moves the camera along one of its rows as far as the walls allow: in at once, back out slowly
 void Move(PPCContext& ctx, uint32_t camera, uint32_t row, float distance, float& share) {
     static const uint32_t end = mem::AllocSystem(12);
@@ -123,6 +134,7 @@ void UpdateFineAim(PPCContext& ctx) {
     bool lost = aiming && R32(SYM_Camera) != kShoulderCamera;
     bool wanted = !lost && CanAim(player) && aiming != Pressed(ctx);
     if (wanted != aiming) Toggle(ctx);
+    LiftAim(wanted);
 }
 
 }  // namespace sr

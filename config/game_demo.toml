@@ -391,6 +391,7 @@ ShoulderCameraOn = 0x83760526
 ShoulderPitchUp = 0x82081F90
 ShoulderPitchDown = 0x82081F94
 CameraBlendTime = 0x83784BC4
+AimLift = 0x82081E58
 MainMenuShown = 0x8273F51C
 MainRecorder = 0x83A0A930
 MarketplaceKey = 0

@@ -407,6 +407,7 @@ ShoulderCameraOn = 0x8370D01E  # u8, FINE AIM's camera is up: no jump or run, a 
 ShoulderPitchUp = 0x82089C68  # float radians, constants only ShoulderCamera_Update reads
 ShoulderPitchDown = 0x82089C6C
 CameraBlendTime = 0x8373185C  # float seconds the blend from one camera to the next takes (82112310)
+AimLift = 0x82089B30  # float radians, a constant: how far over the view's middle the crosshair and every shot aim
 LookDelay = 0x827D9364  # float seconds a driven vehicle's camera waits after look input before following (8210D518)
 LookDelaySlow = 0x827D9368  # float, the wait under LookSlowSpeed
 LookSlowSpeed = 0x827D936C  # float, squared speed of the camera's target

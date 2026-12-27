@@ -118,16 +118,18 @@ private:
 };
 
 constexpr int kFrames = 3;  // frames in flight, one more queued than the GPU runs
-constexpr uint64_t kUploadSize = 96ull << 20;  // per frame, more chunks while a frame needs them
-constexpr uint64_t kDrawUploads = 16ull << 20;  // a draw's indices, vertices and constants, at most
-constexpr uint64_t kTexelChunk = 32ull << 20;  // texture data per frame, more chunks while a burst lasts
+// upload memory a frame starts with, each later chunk doubles
+constexpr uint64_t kDrawUploads = 16ull << 20;   // a draw's indices, vertices and constants, at most
+constexpr uint64_t kDrawConsts = 64ull << 10;    // the constants and padding of those, at most
+constexpr uint64_t kUploadChunk = kDrawUploads;  // the render thread's, which any draw fits once a wait empties it
+constexpr uint64_t kLaneChunk = 4ull << 20;      // each batch lane's
+constexpr uint64_t kTexelChunk = 8ull << 20;     // texture data
+constexpr uint64_t kGrownChunk = 64ull << 20;    // chunks stop doubling here
 constexpr uint32_t kViewsPerFrame = 1u << 18;
 constexpr uint32_t kLanes = 8;  // the render thread's and seven that record batches of draws (DrawBatch)
 // the render thread's lane takes half of a frame's descriptors, the batch lanes share the rest
 constexpr uint32_t kRenderLaneViews = kViewsPerFrame / 2;
 constexpr uint32_t kBatchLaneViews = (kViewsPerFrame - kRenderLaneViews) / (kLanes - 1);
-// a batch lane's upload ring chunks; above kDrawUploads, the room each draw makes, or every draw takes a new one
-constexpr uint64_t kLaneChunk = kDrawUploads * 2;
 constexpr size_t kLaneDraws = 64;  // fewest draws a lane takes; smaller batches stay on the render thread
 constexpr uint32_t kSamplerCount = kSamplerHeapSlots;
 constexpr uint32_t kSamplerHeaps = 8;  // a full heap is used again once the GPU is past its draws
@@ -460,14 +462,15 @@ UploadChunk MakeChunk(ID3D12Device* dev, uint64_t size) {
     return c;
 }
 
-// where size bytes fit in the chunk in use, moving on to the next chunk or a new one
-uint64_t Room(ID3D12Device* dev, UploadChunks& chunks, uint64_t size, uint64_t align, uint64_t chunk_size) {
+// where size bytes fit in the chunk in use, the next one or a new one
+uint64_t Room(ID3D12Device* dev, UploadChunks& chunks, uint64_t size, uint64_t align, uint64_t least) {
     for (; chunks.at < chunks.list.size(); chunks.at++) {
         const UploadChunk& c = chunks.list[chunks.at];
         uint64_t o = (c.used + align - 1) & ~(align - 1);
         if (o + size <= c.size) return o;
     }
-    chunks.list.push_back(MakeChunk(dev, std::max(size, chunk_size)));
+    uint64_t grown = chunks.list.empty() ? 0 : std::min(chunks.list.back().size * 2, kGrownChunk);
+    chunks.list.push_back(MakeChunk(dev, std::max({size, least, grown})));
     return 0;
 }
 
@@ -1370,7 +1373,7 @@ private:
         uint32_t views[kFrames] = {};  // used of its slice of each frame's descriptors
         uint32_t view_base = 0;
         uint32_t view_count = kRenderLaneViews;
-        uint64_t chunk_size = kUploadSize;
+        uint64_t chunk_size = kUploadChunk;
         uint64_t unbinds = 0;  // unbinds_ as of its last batch
         Binds binds;
         std::unordered_map<uint64_t, Table> tables[2];  // vertex then pixel
@@ -1681,7 +1684,7 @@ void D3D12Backend::CreateFrames() {
         Frame& f = frames_[i];
         dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&f.alloc));
         UploadChunks& ring = lanes_[0]->rings[i];
-        ring.list.push_back(MakeChunk(dev_.Get(), kUploadSize));
+        ring.list.push_back(MakeChunk(dev_.Get(), kUploadChunk));
         D3D12_SHADER_RESOURCE_VIEW_DESC raw = RawView(ring.list[0]);
         dev_->CreateShaderResourceView(ring.list[0].res.Get(), &raw, CopyView(kPsTextures + i));
     }
@@ -1841,7 +1844,8 @@ void D3D12Backend::WaitFence(uint64_t value) {
 uint64_t D3D12Backend::RingRoom(uint64_t size, uint64_t align) {
     UploadChunks& ring = LaneRing();
     size_t at = ring.at;
-    uint64_t o = Room(dev_.Get(), ring, size, align, L().chunk_size);
+    // twice the size, or a run of big draws takes a chunk each
+    uint64_t o = Room(dev_.Get(), ring, size, align, std::max(L().chunk_size, size * 2));
     if (ring.at == at) return o;
     L().upload_epoch++;
     Unbind();
@@ -3734,6 +3738,33 @@ bool D3D12Backend::UploadIndices(const DrawArgs& a, D3D12_PRIMITIVE_TOPOLOGY& to
     return true;
 }
 
+// the shader computes an index into the stream at data, so any vertex may be read
+bool ReadsAnywhere(const DrawArgs& a, const ShaderInfo& vs, const uint8_t* data) {
+    if (!vs.fetch_anywhere) return false;
+    for (size_t k = 0; k < vs.fetches.size(); k++) {
+        if (vs.fetches[k].anywhere && a.streams[k].data == data) return true;
+    }
+    return false;
+}
+
+// the most of the upload ring a draw can take, known before its indices are read
+uint64_t DrawRoom(const DrawArgs& a, const ShaderInfo& vs) {
+    constexpr uint64_t kListIndices = 3 * 4;  // bytes a fan's vertex takes as a list, the most of any primitive's
+    D3D12_PRIMITIVE_TOPOLOGY topo;
+    uint64_t room = kDrawConsts + a.count * (DirectTopology(a.prim, topo) ? 4 : kListIndices);
+    uint64_t reach = a.count;  // vertices between the first and the last it reads
+    if (a.indices) reach = a.index32 ? UINT32_MAX : 0x10000;
+    for (size_t k = 0; k < vs.fetches.size(); k++) {
+        const StreamFetch& sf = a.streams[k];
+        auto same = [&](const StreamFetch& o) { return o.data == sf.data && o.fetch.stride == sf.fetch.stride; };
+        if (std::any_of(a.streams, a.streams + k, same)) continue;  // copied once
+        uint64_t whole = sf.size > sf.first ? sf.size - sf.first : 0;
+        uint64_t read = reach * std::max(sf.fetch.stride, 4u);
+        room += ReadsAnywhere(a, vs, sf.data) ? whole : std::min(whole, read);
+    }
+    return std::min(room, kDrawUploads);
+}
+
 // the vertices the draw reads, copied raw into the upload ring; the vertex shader decodes them
 D3D12_GPU_VIRTUAL_ADDRESS D3D12Backend::UploadStreams(const DrawArgs& a, const ShaderInfo& vs, uint32_t min,
                                                       uint32_t max) {
@@ -3749,11 +3780,7 @@ D3D12_GPU_VIRTUAL_ADDRESS D3D12Backend::UploadStreams(const DrawArgs& a, const S
         auto key = std::make_pair(sf.data, stride);
         auto it = std::find_if(copied.begin(), copied.end(), [&](const auto& c) { return c.first == key; });
         if (it == copied.end()) {
-            // a fetch at an index the shader computed may read any vertex of its stream; the rest read the draw's
-            bool anywhere = false;
-            for (size_t j = 0; j < vs.fetches.size(); j++) {
-                anywhere = anywhere || (vs.fetches[j].anywhere && a.streams[j].data == sf.data);
-            }
+            bool anywhere = ReadsAnywhere(a, vs, sf.data);
             int64_t low = anywhere ? 0 : std::max<int64_t>(int64_t(min) + a.base_vertex, 0);
             int64_t high = anywhere ? UINT32_MAX : std::max<int64_t>(int64_t(max) + a.base_vertex + 1, 0);
             uint64_t first = std::max<uint64_t>(uint64_t(low) * stride, sf.first);
@@ -4134,7 +4161,7 @@ void D3D12Backend::Draw(const State& s, const DrawArgs& a) {
     static const ShaderInfo kNoPixelShader;
     const ShaderInfo& ps_info = ps ? ps->info : kNoPixelShader;
     // the draw's vertices land in the chunk its vertex view covers
-    RingRoom(kDrawUploads, 16);
+    RingRoom(DrawRoom(a, vs->info), 16);
     BindViews(s, vs->info, ps_info);
 
     PipelineKey k;
@@ -6332,7 +6359,9 @@ void D3D12Backend::Present(const uint32_t front[6]) {
     ShowFrame(t);
     latency::Submitted(latency_fence_, CurrentFrame().fence);
 
-    for (const UploadChunk& c : LaneRing().list) g_perf.upload_bytes += c.used;
+    for (auto& lane : lanes_) {
+        for (const UploadChunk& c : lane->rings[frame_ % kFrames].list) g_perf.upload_bytes += c.used;
+    }
     presents_++;
     frame_++;
     after_jitter_[0] = 0;

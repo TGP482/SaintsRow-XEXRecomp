@@ -250,6 +250,7 @@ float3 Normal(float2 pos, float3 c) {
     float3 dy = abs(d.z - c.z) < abs(c.z - u.z) ? d - c : c - u;
     return normalize(cross(dx, dy));
 }
+static const float kDither[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 )";
 
 // SHADOW FILTERING on the stencil volumes' mask (t1, then the first pass's), a disc of it on the receiver's surface.
@@ -351,7 +352,6 @@ float4 mask_soft(float4 pos : SV_Position) : SV_Target {
 // the colour. The sky is far: a pixel's samples there span less than one pixel and it stays lit
 inline constexpr char kAoHlsl[] = R"(
 Texture2D<float2> ao : register(t1);
-static const float kDither[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 static const float kStrength = 0.6;  // share of the occlusion that darkens the scene
 // opt: world radius, most pixels it may span; out: occlusion, view distance
 float2 occlusion(float4 pos : SV_Position) : SV_Target {
@@ -644,7 +644,7 @@ Texture2D<float> mask : register(t2);
 bool Sky(int2 p) { return mask.Load(int3(p, 0)) > 0.5; }
 #endif
 float4 sky_mask(float4 pos : SV_Position) : SV_Target { return 1; }
-// true when cloud_apply blends the march's texel p into a sky pixel: it reads p for full size pixels 2p - 1 to 2p + 2
+// true when sky shows in the march's texel p or right beside it
 bool SkyNear(int2 p) {
     for (int y = -1; y <= 2; y++) {
         for (int x = -1; x <= 2; x++) {
@@ -654,7 +654,7 @@ bool SkyNear(int2 p) {
     return false;
 }
 float4 cloud_march(float4 pos : SV_Position) : SV_Target {
-    if (!SkyNear(int2(pos.xy))) return float4(0, 0, 0, 1);
+    if (!SkyNear(int2(pos.xy))) return float4(0, 0, 0, -1);  // cloud_apply skips it
     float2 n = pos.xy * 2 * ndc.xy + ndc.zw;
     float3 dir = normalize(ToWorld(float3((n - proj.zw) * proj.xy, 1)));
     if (dir.z <= 0.005) return float4(0, 0, 0, 1);
@@ -665,7 +665,8 @@ float4 cloud_march(float4 pos : SV_Position) : SV_Target {
     float mu = dot(dir, toward);
     float3 sunlight = suncolour.rgb * kSunGain * (0.8 * Phase(mu, 0.55) + 0.2 * Phase(mu, -0.2));
     float dt = (t1 - t0) / kSteps;
-    float jitter = frac(52.9829189 * frac(dot(pos.xy, float2(0.06711056, 0.00583715))));
+    int2 cell = int2(pos.xy) & 3;
+    float jitter = (kDither[cell.y * 4 + cell.x] + 0.5) / 16;
     float3 light = 0;
     float trans = 1;
     for (int i = 0; i < kSteps && trans > 0.02; i++) {
@@ -684,14 +685,24 @@ float4 cloud_march(float4 pos : SV_Position) : SV_Target {
 }
 // the march's texel at p, held to its size
 float4 Marched(int2 p) { return march.Load(int3(clamp(p, 0, int2(opt.xy) - 1), 0)); }
+// four texels each way hold every offset of kDither once, so their mean hides the steps
 float4 cloud_apply(float4 pos : SV_Position) : SV_Target {
     if (!Sky(int2(pos.xy))) return float4(0, 0, 0, 1);
-    float2 at = pos.xy * 0.5 - 0.5;
+    float2 at = pos.xy * 0.5 - 1;
     int2 i = int2(floor(at));
     float2 f = at - i;
-    float4 top = lerp(Marched(i), Marched(i + int2(1, 0)), f.x);
-    float4 bottom = lerp(Marched(i + int2(0, 1)), Marched(i + int2(1, 1)), f.x);
-    return lerp(top, bottom, f.y);
+    float4 sum = 0;
+    float n = 0;
+    for (int y = -1; y <= 3; y++) {
+        for (int x = -1; x <= 3; x++) {
+            float4 texel = Marched(i + int2(x, y));
+            if (texel.a < 0) continue;
+            float w = (x < 0 ? 1 - f.x : x > 2 ? f.x : 1) * (y < 0 ? 1 - f.y : y > 2 ? f.y : 1);
+            sum += texel * w;
+            n += w;
+        }
+    }
+    return sum / n;
 }
 )";
 

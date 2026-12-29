@@ -5,6 +5,8 @@ struct PPCContext;
 
 namespace sr {
 
+inline constexpr float kNormalFov = 60.0f;  // horizontal degrees at 4:3, the game's on foot
+
 // game thread, each frame the player's controls run: starts or ends it on a press, and ends it once the player
 // can't aim
 void UpdateFineAim(PPCContext& ctx);

@@ -9,6 +9,7 @@
 #include "common/aspect.h"
 #include "common/fine_aim.h"
 #include "common/first_person.h"
+#include "common/gun_view.h"
 #include "common/mouse.h"
 #include "common/settings.h"
 #include "xdk/hle.h"
@@ -29,7 +30,13 @@ PPC_FUNC(GUEST(Camera_DrawnFov)) {
     if (!kernel::R8(SYM_CutsceneOn)) {  // Camera_DrawnFov leaves the angle unwidened in cutscenes
         uint32_t fov = sr::FirstPerson() ? sr::Get().first_person_fov : sr::Get().fov;
         double user = std::tan(fov * kHalfRadians) / std::tan(kStockFov * kHalfRadians);
-        if (sr::Zoomed()) user = std::min(user, 1.0);
+        double share = sr::Zoomed() ? 1.0 : 0.0;
+        // a wide first person view narrows along with the camera's own zoom
+        if (sr::FirstPerson()) {
+            double zoomed = sr::kNormalFov - GF(SYM_Camera + XDK_Camera_Fov);
+            share = std::clamp(zoomed / (sr::kNormalFov - sr::AimedFov(kernel::R32(SYM_Player))), 0.0, 1.0);
+        }
+        user = std::lerp(user, std::min(user, 1.0), share);
         scale *= user;
     }
     if (scale == 1.0) return;

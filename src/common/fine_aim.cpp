@@ -45,7 +45,6 @@ constexpr uint32_t kRight = 0x74;
 constexpr uint32_t kForward = 0x8C;
 
 constexpr float kFov = 40.0f;
-constexpr float kNormalFov = 60.0f;
 constexpr float kAimLift = 0.0605432354f;  // the game's own AimLift
 constexpr float kFineAimLift = 0.0381955f;  // the same height on screen at kFov
 constexpr float kBlendSeconds = 0.2f;
@@ -89,7 +88,7 @@ bool CanAim(uint32_t player) {
     // the camera turns the player, which would keep it from ever reaching a car it walks to
     bool gun = GunReady(player) && (!state || state == kFalling);
     bool sprinting = R8(player + XDK_Human_SprintFlags) & kSprinting;
-    return sr::Get().fine_aim && (gun || free) && !sprinting;
+    return (sr::Get().fine_aim || sr::FirstPerson()) && (gun || free) && !sprinting;
 }
 
 bool Pressed(PPCContext& ctx) { return CallGuest(ctx, SYM_Input_JustPressed, {kShoulderAction}) & 0xFF; }
@@ -201,7 +200,7 @@ PPC_FUNC(GUEST(ShoulderCamera_Place)) {
     uint32_t flags_at = SYM_Camera + XDK_Camera_ShoulderFlags;
     uint8_t flags = R8(flags_at);
     if (sr::PlaceFirstPerson(ctx, camera, human)) {
-        if (flags & kOffPivot) WF(SYM_Camera + XDK_Camera_FovTarget, kFov);
+        if (flags & kOffPivot) WF(SYM_Camera + XDK_Camera_FovTarget, sr::AimedFov(human));
         return;
     }
     W8(flags_at, flags & ~kOffPivot);

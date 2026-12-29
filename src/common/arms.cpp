@@ -57,7 +57,7 @@ constexpr uint32_t kRight[kArmBones] = {18, 20, 22, 24, 46, 26, 31, 32, 34, 38, 
 constexpr float kOnGun = 0.18f;
 constexpr float kOffGun = 0.3f;
 constexpr float kBarrel = 0.7f;
-constexpr float kDropElbow = 0.6f;  // radians at most, keeps elbows under the view with a long gun
+constexpr float kDropElbow = 0.6f;  // radians at most, keeps elbows under a long gun and any gun at the eye
 
 // a fist: radians the fingers turn at the knuckles and in all past the middle, then the thumb's halves by how far
 // they go along the hand, into the palm and to the thumb's side
@@ -226,7 +226,7 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     for (uint32_t i = 0; i < kArmBones; i++) left[i] = Mix(left[i], posed(kLeft[i], firing), on_gun);
     uint32_t palette = R32(model + kPalette);
     WriteArm(anims, palette, kLeft, left, on_gun * kDropElbow);
-    WriteArm(anims, palette, kRight, right, on_gun * kDropElbow);
+    WriteArm(anims, palette, kRight, right, std::max(on_gun, GunAimed()) * kDropElbow);
 }
 
 }  // namespace sr

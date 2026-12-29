@@ -12,6 +12,8 @@
 
 #include "common/aim_spread.h"
 #include "common/fine_aim.h"
+#include "common/first_person.h"
+#include "common/gun_view.h"
 #include "kernel/kernel.h"
 #include "xdk/hle.h"
 
@@ -92,7 +94,7 @@ struct Vertex {
 };
 using Strip = std::vector<Vertex>;
 
-float Mix(const float (&pair)[2], float fine) { return std::lerp(pair[0], pair[1], fine); }
+float Blend(const float (&pair)[2], float fine) { return std::lerp(pair[0], pair[1], fine); }
 
 // a new piece starts by repeating a vertex on both sides, which draws nothing in between
 void StartPiece(Strip& strip, const Vertex& first) {
@@ -182,9 +184,10 @@ bool sr::DrawCrosshair(PPCContext& ctx) {
     uint32_t bitmap = uint32_t(ctx.r[3]);
     Style style = StyleOf(bitmap);
     if (style == kStyles || !FineAimGuns()) return false;
+    if (FirstPerson() && GunAimed() > 0) return true;  // the sights take over
     float step = GF(SYM_FrameTime) / kBlendSeconds;
     fine = std::clamp(fine + (FineAiming() ? step : -step), 0.0f, 1.0f);
-    float ring = Mix(kRingSettled, fine);
+    float ring = Blend(kRingSettled, fine);
 
     uint32_t player = R32(SYM_Player);
     uint32_t held = player ? R32(player + XDK_Human_HeldItem) : 0;
@@ -203,15 +206,15 @@ bool sr::DrawCrosshair(PPCContext& ctx) {
         // the game gives it the shotgun's, which never turns red
         uint32_t aimed = R32(player + kHumanTarget) ? 1 : 0;
         bitmap = R32(SYM_Reticules + (kRifle * 2 + aimed) * kReticuleStride + 4);
-        AddLines(strip, kRocketLines, Mix(kRocketLines.settled, fine));
+        AddLines(strip, kRocketLines, Blend(kRocketLines.settled, fine));
     } else if (style == kPistol) {
         AddRing(strip, kPistolRing, kPistolRing * ring, 0.0f);
         AddDot(strip);
     } else {
         float spread = SpreadShare(type, GF(gun + kGunSpread));
         const Lines& lines = style == kSmg ? kSmgLines : name == "sniper_rifle" ? kSniperLines : kRifleLines;
-        AddLines(strip, lines, Mix(lines.settled, fine) + spread * Mix(lines.open, fine));
-        float radius = kRing * std::lerp(ring, Mix(kRingOpen, fine), spread);
+        AddLines(strip, lines, Blend(lines.settled, fine) + spread * Blend(lines.open, fine));
+        float radius = kRing * std::lerp(ring, Blend(kRingOpen, fine), spread);
         if (style == kSmg) AddRing(strip, kRing, radius, kRingGap * spread);
     }
     Draw(ctx, bitmap, {float(ctx.f[1]), float(ctx.f[2])}, float(ctx.f[4]), strip);

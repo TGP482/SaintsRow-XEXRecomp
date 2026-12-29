@@ -21,6 +21,12 @@ float GunFiring();
 // 0 to 1 as a sprint brings the arms up
 float GunSprint();
 
+// 0 to 1 as fine aim brings the sights to the eye
+float GunAimed();
+
+// horizontal degrees at 4:3 fine aim zooms to with what is in hand
+float AimedFov(uint32_t player);
+
 bool BareHands();
 
 // where a sprint has the wrist of a hand with no gun off the eyes, thumb up and forward along the forearm

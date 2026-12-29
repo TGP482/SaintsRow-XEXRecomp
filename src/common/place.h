@@ -47,6 +47,17 @@ inline Place Inverse(const Place& p) {
     return out;
 }
 
+// radians, right, up and to the right
+inline Place TurnedBy(float yaw, float pitch, float roll) {
+    float cy = std::cos(yaw), sy = std::sin(yaw);
+    float cp = std::cos(pitch), sp = std::sin(pitch);
+    float cr = std::cos(roll), slant = std::sin(roll);
+    Place y{{}, {{cy, 0, -sy}, {0, 1, 0}, {sy, 0, cy}}};
+    Place p{{}, {{1, 0, 0}, {0, cp, -sp}, {0, sp, cp}}};
+    Place r{{}, {{cr, -slant, 0}, {slant, cr, 0}, {0, 0, 1}}};
+    return y * p * r;
+}
+
 inline Place Mix(const Place& a, const Place& b, float share) {
     if (share <= 0) return a;
     if (share >= 1) return b;

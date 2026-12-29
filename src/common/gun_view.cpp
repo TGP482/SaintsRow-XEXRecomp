@@ -199,17 +199,6 @@ bool Crouched(uint32_t player) { return R32(player + XDK_Human_PoseFlags) & uint
 
 float FrameSeconds() { return std::min(GF(SYM_FrameTime), kLongestFrame); }
 
-// radians, right, up and to the right
-Place TurnedBy(float yaw, float pitch, float roll) {
-    float cy = std::cos(yaw), sy = std::sin(yaw);
-    float cp = std::cos(pitch), sp = std::sin(pitch);
-    float cr = std::cos(roll), slant = std::sin(roll);
-    Place y{{}, {{cy, 0, -sy}, {0, 1, 0}, {sy, 0, cy}}};
-    Place p{{}, {{1, 0, 0}, {0, cp, -sp}, {0, sp, cp}}};
-    Place r{{}, {{cr, -slant, 0}, {slant, cr, 0}, {0, 0, 1}}};
-    return y * p * r;
-}
-
 // steps, one turn of the phase to a pair
 float g_speed = 0.0f;
 float g_phase = 0.0f;

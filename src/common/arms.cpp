@@ -17,8 +17,8 @@ constexpr uint32_t kBones = 0xC00;
 constexpr uint32_t kBoneSize = 0x30;
 constexpr uint32_t kBonePlace = 0x24;
 // a human's model
-constexpr uint32_t kAnimSet = 0;
-constexpr uint32_t kAnimGroup = 4;  // by the weapon in hand
+constexpr uint32_t kAnimGroup = 0;  // by the weapon in hand
+constexpr uint32_t kAnimSet = 4;    // its rig's
 constexpr uint32_t kPalette = 0xE20;
 // AnimSlots
 constexpr uint32_t kSlotSize = 0x30;
@@ -112,7 +112,7 @@ Place FromQuaternion(uint32_t at) {
 Hold ReadHold(PPCContext& ctx, uint32_t model, uint32_t anims, uint32_t state) {
     static const uint32_t out = mem::AllocSystem(16);
     Hold hold;
-    uint32_t slot = uint32_t(CallGuest(ctx, SYM_AnimSet_Slot, {R32(model + kAnimGroup), R32(model + kAnimSet), state}));
+    uint32_t slot = uint32_t(CallGuest(ctx, SYM_AnimSet_Slot, {R32(model + kAnimSet), R32(model + kAnimGroup), state}));
     if (slot >= kSlots) return hold;
     uint32_t handle = R32(SYM_AnimSlots + slot * kSlotSize + kSlotAnim);
     uint32_t anim = uint32_t(CallGuest(ctx, SYM_Anim_Find, {handle}));

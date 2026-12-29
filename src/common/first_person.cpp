@@ -1,7 +1,8 @@
 // FIRST PERSON: the game's cameras still run and turn as they do, only their spot moves to the player's eyes. The
-// body is drawn twice. Once in its place, for its shadow and reflections, and once held to the eyes without its head,
-// its arms and gun as arms.cpp and gun_view.cpp hold them. Those are always drawn at the game's own field of view.
-// How fast it moves, jumps and tires is the game's own
+// body is drawn twice. Once in its place, for its shadow and reflections, and once without its head. On foot that one
+// is held to the eyes, its arms and gun as arms.cpp and gun_view.cpp hold them, always at the game's own field of
+// view. Off the feet it stays in its place and head_view.cpp has the view. How fast it moves, jumps and tires is the
+// game's own
 #include "common/first_person.h"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include "common/aspect.h"
 #include "common/body_shadow.h"
 #include "common/gun_view.h"
+#include "common/head_view.h"
 #include "common/keys.h"
 #include "common/mouse.h"
 #include "common/place.h"
@@ -82,17 +84,16 @@ constexpr uint32_t kDrawnPlace = 8;  // of what an entry draws
 
 constexpr float kEyes[] = {1.6f, 1.05f};  // over the feet, standing then crouched
 constexpr float kCrouchSeconds = 0.25f;
-constexpr float kEyesUp = 0.2f;  // off the neck
-constexpr float kEyesAhead = 0.107f;
 constexpr float kSteepest = 1.4835f;  // 85 degrees
 constexpr float kClimbSeconds = 0.15f;
+constexpr float kElsewhere = 0.3f;  // seconds
 constexpr float kClimbEyes = 0.15f;  // off the neck
 constexpr float kClimbShare = 0.6f;  // of how far the climb moves the head
 
 bool g_on = false;
 
 // the frame's draws of the player, which may run on a job thread
-enum class Pass { kWhole, kUnseen, kArms };
+enum class Pass { kWhole, kUnseen, kArms, kHeadless };
 thread_local Pass g_pass = Pass::kWhole;
 
 // off the eyes, where the gun is held and where the game's pose has it
@@ -101,13 +102,17 @@ Place g_game_gun;
 bool g_gun_moved = false;  // the two differ
 thread_local bool g_at_gun = false;  // the game asks for its muzzle or a shell's way out
 
-// on foot and in control, seen by a camera the player turns
+// seen by a camera the player turns, or was a moment ago as that goes between him and his car
 bool Wanted() {
     uint32_t player = R32(SYM_Player);
     if (!SYM_FollowCamera_Update) return false;  // the demo
     if (!sr::Get().first_person || !player || sr::CustomizeShown() || R8(SYM_CutsceneOn)) return false;
-    if (R32(player + XDK_Human_Vehicle) || R32(player + XDK_Human_Ragdoll)) return false;
-    return R32(player + kState) <= kFalling && R32(SYM_Camera + kFollows) == R32(player + kHandle);
+    static float elsewhere = 0.0f;
+    uint32_t follows = R32(SYM_Camera + kFollows);
+    uint32_t vehicle = R32(player + XDK_Human_Vehicle);
+    bool on_him = follows == R32(player + kHandle) || (vehicle && follows == vehicle);
+    elsewhere = on_him ? 0.0f : elsewhere + GF(SYM_FrameTime);
+    return on_him || (g_on && elsewhere < kElsewhere);
 }
 
 float EyeHeight(uint32_t player) {
@@ -144,10 +149,6 @@ void FaceView(uint32_t player) {
     WriteVec(player + kRows + 24, {faces.x, 0, faces.z});
 }
 
-uint32_t Anims(PPCContext& ctx, uint32_t human) {
-    return uint32_t(CallGuest(ctx, SYM_Anims_Find, {R32(R32(human + kModel) + kAnims)}));
-}
-
 Vec BoneAt(uint32_t anims, uint32_t bone) { return ReadVec(anims + kBones + bone * kBoneSize + kBonePlace); }
 
 Place Eyes() { return ReadPlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows); }
@@ -155,7 +156,7 @@ Place Eyes() { return ReadPlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows); 
 // off the body's middle, where the camera is
 Place EyesOnBody(uint32_t anims) {
     Place p;
-    p.at = BoneAt(anims, kNeck) + Vec{0, kEyesUp, kEyesAhead};
+    p.at = BoneAt(anims, kNeck) + kEyesOffNeck;
     return p;
 }
 
@@ -182,6 +183,9 @@ void HideHead(PPCContext& ctx, uint32_t human) {
     }
 }
 
+// the pass draws what only the player's own eyes see
+bool OwnView() { return g_pass == Pass::kArms || g_pass == Pass::kHeadless; }
+
 // an entry just queued by the pass, 0 when the game left it out
 void MarkEntry(uint32_t entry) {
     if (!entry) return;
@@ -189,10 +193,8 @@ void MarkEntry(uint32_t entry) {
         W8(entry + kInView, 0);
         sr::AddUnseen(entry);
     }
-    if (g_pass == Pass::kArms) {
-        W8(entry + kReflected, 0);
-        sr::AddHeld(entry);
-    }
+    if (OwnView()) W8(entry + kReflected, 0);
+    if (g_pass == Pass::kArms) sr::AddHeld(entry);
 }
 
 // how much wider than the game's 60 degrees at 4:3 the frame sees
@@ -225,6 +227,15 @@ void PutOnScreen(uint32_t at, uint32_t rows) {
 
 namespace sr {
 
+uint32_t Anims(PPCContext& ctx, uint32_t human) {
+    return uint32_t(CallGuest(ctx, SYM_Anims_Find, {R32(R32(human + kModel) + kAnims)}));
+}
+
+Place BonePlace(uint32_t anims, uint32_t bone) {
+    uint32_t at = anims + kBones + bone * kBoneSize;
+    return ReadPlace(at + kBonePlace, at);
+}
+
 bool FirstPerson() {
     uint32_t type = R32(SYM_Camera);
     bool turned = type == kFollowCamera || type == kShoulderCamera;
@@ -243,7 +254,7 @@ void UpdateFirstPerson() {
 
 bool PlaceFirstPerson(PPCContext& ctx, uint32_t camera, uint32_t player) {
     g_on = Wanted();
-    if (!g_on) return false;
+    if (!g_on || !OnFeet(player)) return false;
     Vec sway = SwayEyes(player);
     Vec eyes = ReadVec(player + kPosition) + ReadVec(SYM_Camera + kTargetRight) * sway.x;
     eyes.y += EyeHeight(player) + sway.y;
@@ -314,12 +325,13 @@ PPC_FUNC(GUEST(FollowCamera_Update)) {
     g_on = Wanted();
     GUEST_ORIG(FollowCamera_Update)(ctx, base);
     uint32_t player = R32(SYM_Player);
-    if (g_on && sr::PlaceFirstPerson(ctx, SYM_Camera + kTarget, player)) FaceView(player);
+    if (sr::ByHead()) sr::HoldCamera();
+    else if (g_on && sr::PlaceFirstPerson(ctx, SYM_Camera + kTarget, player)) FaceView(player);
 }
 
-// the spine bends to what the player aims at, the view turns the whole body already
+// the spine bends to what the player aims at, on foot the view turns the whole body already
 PPC_FUNC(GUEST(Human_Aim)) {
-    if (sr::FirstPerson() && uint32_t(ctx.r[3]) == R32(SYM_Player)) {
+    if (sr::FirstPerson() && !sr::ByHead() && uint32_t(ctx.r[3]) == R32(SYM_Player)) {
         ctx.f[1] = 0;
         ctx.f[2] = 0;
     }
@@ -340,11 +352,15 @@ PPC_FUNC(GUEST(Human_Render)) {
     uint32_t palette_at = R32(human + kModel) + kPalette;
     uint32_t palette = R32(palette_at);
     Place own = ReadPlace(human + kPosition, human + kRows);
-    Place body = Eyes() * Inverse(EyesOnBody(Anims(ctx, human)));
     W32(palette_at, 0);
-    WritePlace(human + kPosition, human + kRows, body);
-    MoveGun(ctx, base, human, body);
-    g_pass = Pass::kArms;
+    g_gun_moved = false;
+    g_pass = Pass::kHeadless;
+    if (!sr::ByHead()) {
+        Place body = Eyes() * Inverse(EyesOnBody(Anims(ctx, human)));
+        WritePlace(human + kPosition, human + kRows, body);
+        MoveGun(ctx, base, human, body);
+        g_pass = Pass::kArms;
+    }
     ctx.r[3] = human;
     GUEST_ORIG(Human_Render)(ctx, base);
 
@@ -358,27 +374,25 @@ PPC_FUNC(GUEST(Human_Render)) {
 PPC_FUNC(GUEST(Human_RenderBody)) {
     uint32_t human = uint32_t(ctx.r[4]);
     uint32_t flags_at = uint32_t(ctx.r[5]);
-    if (g_pass == Pass::kArms) W32(flags_at, R32(flags_at) | kNoShadow);
+    if (OwnView()) W32(flags_at, R32(flags_at) | kNoShadow);
     GUEST_ORIG(Human_RenderBody)(ctx, base);
     if (g_pass == Pass::kWhole) return;
     uint64_t entry = ctx.r[3];
     MarkEntry(uint32_t(entry));
-    if (g_pass == Pass::kArms) {
-        HideHead(ctx, human);
-        MoveArms(ctx, human);
-    }
+    if (OwnView()) HideHead(ctx, human);
+    if (g_pass == Pass::kArms) MoveArms(ctx, human);
     ctx.r[3] = entry;
 }
 
 // hats, glasses and jewellery, most of it on the head
 PPC_FUNC(GUEST(Human_RenderWorn)) {
-    if (g_pass != Pass::kArms) GUEST_ORIG(Human_RenderWorn)(ctx, base);
+    if (!OwnView()) GUEST_ORIG(Human_RenderWorn)(ctx, base);
 }
 
 // f1 its shadow distance, r3 the mesh, r4 its place, r5 its rows, r6 what to queue it with
 PPC_FUNC(GUEST(Mesh_Render)) {
     uint32_t flags_at = uint32_t(ctx.r[6]);
-    if (g_pass == Pass::kArms) W32(flags_at, R32(flags_at) | kNoShadow);
+    if (OwnView()) W32(flags_at, R32(flags_at) | kNoShadow);
     GUEST_ORIG(Mesh_Render)(ctx, base);
     MarkEntry(uint32_t(ctx.r[3]));
 }
@@ -386,7 +400,7 @@ PPC_FUNC(GUEST(Mesh_Render)) {
 // a narrow view still shows the arms and gun at the sides
 PPC_FUNC(GUEST(Drawn_InView)) {
     GUEST_ORIG(Drawn_InView)(ctx, base);
-    if (g_pass == Pass::kArms) ctx.r[3] = 1;
+    if (OwnView()) ctx.r[3] = 1;
 }
 
 // r3 the place of what is about to draw. The arms and gun keep the game's field of view

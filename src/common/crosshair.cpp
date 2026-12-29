@@ -14,6 +14,7 @@
 #include "common/fine_aim.h"
 #include "common/first_person.h"
 #include "common/gun_view.h"
+#include "common/head_view.h"
 #include "kernel/kernel.h"
 #include "xdk/hle.h"
 
@@ -184,7 +185,7 @@ bool sr::DrawCrosshair(PPCContext& ctx) {
     uint32_t bitmap = uint32_t(ctx.r[3]);
     Style style = StyleOf(bitmap);
     if (style == kStyles || !FineAimGuns()) return false;
-    if (FirstPerson() && GunAimed() > 0.3f) return true;  // the sights take over
+    if (FirstPerson() && !ByHead() && GunAimed() > 0.3f) return true;  // the sights take over
     float step = GF(SYM_FrameTime) / kBlendSeconds;
     fine = std::clamp(fine + (FineAiming() ? step : -step), 0.0f, 1.0f);
     float ring = Blend(kRingSettled, fine);

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <random>
 
+#include "common/head_view.h"
 #include "common/mouse.h"
 #include "common/settings.h"
 #include "xdk/hle.h"
@@ -95,7 +96,8 @@ void Turn(float (&a)[3], float (&b)[3], float radians) {
 
 }  // namespace
 
-void SprintShakeCamera(PPCContext&, uint8_t*) {
+void SprintShakeCamera(PPCContext& ctx, uint8_t*) {
+    sr::PlaceHeadView(ctx);
     Shake& s = g_shake;
     uint32_t now = R32(SYM_GameMs);
     int32_t ms = std::clamp(int32_t(now - s.last_ms), 0, kLongestFrameMs);

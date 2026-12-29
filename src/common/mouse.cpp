@@ -18,6 +18,7 @@
 #include "app/app.h"
 #include "common/fine_aim.h"
 #include "common/first_person.h"
+#include "common/head_view.h"
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/pad_look.h"
@@ -374,6 +375,7 @@ PPC_FUNC(GUEST(Camera_Yaw)) {
     if (StickShown()) {
         g_gyro = {};
         GUEST_ORIG(Camera_Yaw)(ctx, base);
+        if (sr::ByHead()) sr::TurnHead(0);
         return;
     }
     double yaw = TakeYaw() + g_gyro.yaw;
@@ -381,6 +383,7 @@ PPC_FUNC(GUEST(Camera_Yaw)) {
     if (yaw != 0 || pitched) MarkLook(ctx, uint32_t(ctx.r[4]));
     GUEST_ORIG(Camera_Yaw)(ctx, base);
     ctx.f[1] += yaw;
+    if (sr::ByHead()) sr::TurnHead(yaw);
     if (yaw != 0 && sr::Zoomed()) TurnZoomedHeading(yaw);
 }
 
@@ -388,15 +391,19 @@ PPC_FUNC(GUEST(Camera_Yaw)) {
 PPC_FUNC(GUEST(Camera_Pitch)) {
     uint32_t at = SYM_Camera + XDK_Camera_Pitch;
     double turn = StickShown() ? 0.0 : TakePitch() + g_gyro.pitch;
-    float pitch = g_gyro.recenter ? 0.0f : GF(at) + float(turn);
+    bool level = g_gyro.recenter;
+    float pitch = level ? 0.0f : GF(at) + float(turn);
     g_gyro = {};
     uint32_t raw;
     std::memcpy(&raw, &pitch, 4);
     kernel::W32(at, raw);
     bool first_person = sr::FirstPerson();
+    bool by_head = sr::ByHead();
+    if (by_head) kernel::W32(SYM_LookTimer, ~0u);  // or the game would level the pitch in a car
     if (first_person) sr::SwapPitchLimits();
     GUEST_ORIG(Camera_Pitch)(ctx, base);
     if (first_person) sr::SwapPitchLimits();
+    if (by_head) sr::NodHead(level);
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Radial_Update));

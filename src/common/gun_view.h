@@ -15,6 +15,9 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest);
 // how much of the gun is held up at the view, 0 leaves it to the game's pose
 float GunHeld();
 
+// the same, but a reload keeps the right hand on the grip
+float GunGripped();
+
 // 0 carried, 1 in the firing pose
 float GunFiring();
 
@@ -23,6 +26,9 @@ float GunSprint();
 
 // 0 to 1 as fine aim brings the sights to the eye
 float GunAimed();
+
+// brings a hand onto the gun, along the gun's right, up and forward
+Vec HandShift(bool right);
 
 // horizontal degrees at 4:3 fine aim zooms to with what is in hand
 float AimedFov(uint32_t player);

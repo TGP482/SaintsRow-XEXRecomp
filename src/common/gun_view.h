@@ -1,0 +1,24 @@
+// FIRST PERSON: where the eyes and the gun in hand are held, and how they sway
+#pragma once
+#include <cstdint>
+
+#include "common/place.h"
+
+namespace sr {
+
+// each camera update: how far to the right and up steps and landings push the eyes
+Vec SwayEyes(uint32_t player);
+
+// each frame drawn: from where the game's pose has the gun and its grip, off the eyes, to where the gun goes
+Place HoldGun(uint32_t player, const Place& gun, Vec grip);
+
+// how much of the gun is held up at the view, 0 leaves it to the game's pose
+float GunHeld();
+
+// 0 carried, 1 in the firing pose
+float GunFiring();
+
+// a shot leaves the gun in hand
+void KickGun();
+
+}  // namespace sr

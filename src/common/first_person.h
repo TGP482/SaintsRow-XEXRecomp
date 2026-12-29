@@ -2,15 +2,13 @@
 #pragma once
 #include <cstdint>
 
-struct PPCContext;
-
 namespace sr {
 
 // the last camera update looked through the player's eyes
 bool FirstPerson();
 
-// game thread, each frame the player's controls run: takes the bind and keeps the gun up
-void UpdateFirstPerson(PPCContext& ctx);
+// each frame the player's controls run: takes the bind
+void UpdateFirstPerson();
 
 // the shoulder camera's spot in first person, false leaves it to the caller
 bool PlaceFirstPerson(uint32_t camera, uint32_t player);

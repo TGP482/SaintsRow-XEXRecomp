@@ -12,6 +12,7 @@
 
 #include "common/aspect.h"
 #include "common/first_person.h"
+#include "common/gun_view.h"
 #include "common/mouse.h"
 #include "common/settings.h"
 #include "kernel/memory.h"
@@ -245,7 +246,9 @@ void FineAimStep(PPCContext& ctx, uint8_t*) {
 }
 
 void FineAimShot(PPCContext& ctx, uint8_t*) {
-    if (uint32_t(ctx.r[22]) != R32(SYM_Player) || !sr::FineAiming()) return;
+    if (uint32_t(ctx.r[22]) != R32(SYM_Player)) return;
+    sr::KickGun();
+    if (!sr::FineAiming()) return;
     ctx.f[1] = kKick;
     CallGuest(ctx, SYM_Camera_Shake, {0, kKickMs, kKickScaleMs});
 }

@@ -328,7 +328,7 @@ PPC_FUNC(GUEST(PlayerControls_Update)) {
     g_in_vehicle.store(vehicle, std::memory_order_relaxed);
     sr::UpdateWeaponKeys(ctx, StickShown());
     sr::UpdateFineAim(ctx);
-    sr::UpdateFirstPerson(ctx);
+    sr::UpdateFirstPerson();
 }
 
 namespace {

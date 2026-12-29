@@ -231,6 +231,13 @@ Human_RenderWorn                     = 0x82231808  # (model, outfit, place, rows
 Mesh_Render                          = 0x82195860  # (f1 shadow distance, mesh, place, rows, params, 0) queues a rigid mesh, its entry or 0
 Human_Aim                            = 0x82467708  # (human, f1 pitch, f2 yaw, f3 0) bends its spine to what it aims at
 Anims_Find                           = 0x826F0BC0  # (handle) the anim player
+AnimSet_Slot                         = 0x82226DA8  # (weapon group, set, state) its animation's slot in AnimSlots, -1 for none
+Anim_Find                            = 0x826F8658  # (handle) the anim, 0 for none
+Anim_BoneTurn                        = 0x826F9A00  # (anim, quaternion out, bone, time) its key then
+Anim_BoneMove                        = 0x826F9B28  # (anim, vector out, bone, time) off where the bone rests
+Weapon_Place                         = 0x82473208  # (human, place out, rows out) where the gun in its hand is
+Weapon_Muzzle                        = 0x82473F70  # (human, place out, rows out) the end of its barrel, false without one
+Weapon_ThrowShell                    = 0x824769D0  # (human) throws a spent shell out of its gun
 # NEXT WEAPON and PREVIOUS WEAPON (src/common/weapon_keys.cpp)
 Radial_Fill                          = 0x8229CD70  # fills RadialSlots from Player's inventory, RadialSlotLocked by RadialVehicle
 Radial_Close                         = 0x8229DD58  # the radial's close (vtable 0x8205FC48): equips RadialFood, else RadialSlot's item
@@ -305,6 +312,7 @@ TriggerSlot_Construct                = 0x824E8010  # (slot) the 32 triggers of o
 # DRAW DISTANCE on shadows (src/game/shadow_distance.cpp)
 Shadow_CityDistance                  = 0x82154530  # Frame_Build each frame: R_city_shadow_dist from the time of day
 Shadow_LightJobs                     = 0x82192490  # the render thread queues each light's shadow casters as jobs
+ShadowVolume_Setup                   = 0x82234A88  # (caster, volume, light) false without one, volume +0x24 is u8 closed at both ends
 # sun shadow cascades past 1x DRAW DISTANCE (src/game/shadow_cascades.cpp)
 ShadowMap_Fit                        = 0x8219D9A8  # fits the sun camera and map matrix to the shadow casters in view
 ShadowMap_Draw                       = 0x8219DCF0  # draws the shadow casters into the sun map and resolves it
@@ -417,7 +425,7 @@ Bitmaps = 0x82816484  # the bitmap names: +0x50 bucket count, +0x54 buckets (826
 MovieMode = 0x8370DA78  # u32, 0 film, 1 menu background loop (821FC118), 2 boot logos, 3 attract mode
 PadInvert = 0x829B83F2  # u8, the controls options: 0x40 invert rotation, 0x20 invert y
 Camera = 0x827D9778  # the follow camera every input mode turns, on foot and in vehicles
-PhoneRinging = 0x8307ECB2  # u8, the player's phone rings; interact only answers it, and not with the gun raised (824B9360)
+AnimSlots = 0x82B8DBD8  # 0x30 apart, +0x10 the anim's handle
 ShoulderCameraOn = 0x8370D01E  # u8, FINE AIM's camera is up: no jump or run, a strafing walk, the weapons' Fine_Aim spread
 ShoulderPitchUp = 0x82089C68  # float radians, constants only ShoulderCamera_Update reads
 ShoulderPitchDown = 0x82089C6C

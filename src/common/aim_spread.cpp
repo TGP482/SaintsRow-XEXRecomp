@@ -1,5 +1,6 @@
-// Spread with FINE AIM on, the player's guns on foot spread as in Saints Row 2. Moving, crouching and aiming all count
-// at once, where the game picks one, and on the move a rifle's spread grows faster and settles slower
+// Spread with FINE AIM on or in first person, the player's guns on foot spread as in Saints Row 2. Moving, crouching
+// and aiming all count at once, where the game picks one, and on the move a rifle's spread grows faster and settles
+// slower
 #include "common/aim_spread.h"
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 #include <string>
 
 #include "common/fine_aim.h"
-#include "common/settings.h"
 #include "kernel/kernel.h"
 #include "xdk/hle.h"
 
@@ -80,7 +80,7 @@ PPC_FUNC(GUEST(Weapon_Spread)) {
     uint32_t human = uint32_t(ctx.r[7]);
     uint32_t type = uint32_t(ctx.r[8]);
     GUEST_ORIG(Weapon_Spread)(ctx, base);
-    if (!sr::Get().fine_aim || !human || human != R32(SYM_Player) || R32(human + XDK_Human_Vehicle)) return;
+    if (!sr::FineAimGuns() || !human || human != R32(SYM_Player) || R32(human + XDK_Human_Vehicle)) return;
     uint32_t pose = R32(human + XDK_Human_PoseFlags);
     if ((pose & kNeverMisses) || (R8(human + kScopeFlags) & kScoped)) return;
 

@@ -2,6 +2,8 @@
 #pragma once
 #include <cstdint>
 
+struct PPCContext;
+
 namespace sr {
 
 // the last camera update looked through the player's eyes
@@ -11,7 +13,7 @@ bool FirstPerson();
 void UpdateFirstPerson();
 
 // the shoulder camera's spot in first person, false leaves it to the caller
-bool PlaceFirstPerson(uint32_t camera, uint32_t player);
+bool PlaceFirstPerson(PPCContext& ctx, uint32_t camera, uint32_t player);
 
 // before the follow camera's yaw: keeps it from turning on its own to trail the player
 void StopTrailing();

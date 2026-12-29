@@ -133,6 +133,7 @@ enum RowId {
     kResolution,
     kRenderResolution,
     kFov,
+    kFirstPersonFov,
     kVsync,
     kHdrOutput,
     kMaxFps,
@@ -203,6 +204,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kResolution, "RESOLUTION"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
     {Kind::Value, kFov, "FIELD OF VIEW"},
+    {Kind::Value, kFirstPersonFov, "FIRST PERSON FOV"},
     {Kind::Value, kVsync, "VERTICAL SYNC"},
     {Kind::Value, kHdrOutput, "HDR OUTPUT"},
     {Kind::Value, kMaxFps, "MAX FRAME RATE"},
@@ -619,8 +621,9 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
         case kRenderResolution:
             StepRenderResolution(s, step, text);
             break;
-        case kFov: {
-            uint32_t& fov = Get().fov;
+        case kFov:
+        case kFirstPersonFov: {
+            uint32_t& fov = id == kFov ? Get().fov : Get().first_person_fov;
             if (step) fov = uint32_t(StepRange(int(fov), 45, 140, 1, step));
             std::snprintf(text, sizeof(text), fov == 75 ? "%u (DEFAULT)" : "%u", fov);
             break;
@@ -904,6 +907,7 @@ void RestoreDefaults(int page) {
     s.height = def.height;
     s.render_percent = def.render_percent;
     Get().fov = Settings{}.fov;
+    Get().first_person_fov = Settings{}.first_person_fov;
     s.vsync = def.vsync;
     Get().hdr_output = Settings{}.hdr_output;
     Get().colour_blind = Settings{}.colour_blind;

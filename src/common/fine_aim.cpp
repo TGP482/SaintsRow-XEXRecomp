@@ -164,6 +164,8 @@ namespace sr {
 
 bool FineAiming() { return R8(SYM_ShoulderCameraOn) != 0; }
 
+bool FineAimGuns() { return Get().fine_aim || FirstPerson(); }
+
 void UpdateFineAim(PPCContext& ctx) {
     uint32_t player = R32(SYM_Player);
     if (!player || int32_t(R32(SYM_PauseDepth)) > 0) return;
@@ -198,7 +200,7 @@ PPC_FUNC(GUEST(ShoulderCamera_Place)) {
     uint32_t human = uint32_t(ctx.r[4]);
     uint32_t flags_at = SYM_Camera + XDK_Camera_ShoulderFlags;
     uint8_t flags = R8(flags_at);
-    if (sr::PlaceFirstPerson(camera, human)) {
+    if (sr::PlaceFirstPerson(ctx, camera, human)) {
         if (flags & kOffPivot) WF(SYM_Camera + XDK_Camera_FovTarget, kFov);
         return;
     }

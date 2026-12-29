@@ -229,6 +229,8 @@ Human_Render                         = 0x824659E0  # (human) Frame_Build queues 
 Human_RenderBody                     = 0x82195330  # (mesh, human, params) queues a skinned mesh of its body, its entry or 0
 Human_RenderWorn                     = 0x82231808  # (model, outfit, place, rows, params) queues the hats, glasses and such on its bones
 Mesh_Render                          = 0x82195860  # (f1 shadow distance, mesh, place, rows, params, 0) queues a rigid mesh, its entry or 0
+Drawn_InView                         = 0x822343C8  # (queued object, view planes) true when its box is in view
+World_Push                           = 0x82631950  # (place, rows, scale, 0) the world matrix of the next draw, times the view state's +0x1430
 Human_Aim                            = 0x82467708  # (human, f1 pitch, f2 yaw, f3 0) bends its spine to what it aims at
 Anims_Find                           = 0x826F0BC0  # (handle) the anim player
 AnimSet_Slot                         = 0x82226DA8  # (weapon group, set, state) its animation's slot in AnimSlots, -1 for none
@@ -238,6 +240,7 @@ Anim_BoneMove                        = 0x826F9B28  # (anim, vector out, bone, ti
 Weapon_Place                         = 0x82473208  # (human, place out, rows out) where the gun in its hand is
 Weapon_Muzzle                        = 0x82473F70  # (human, place out, rows out) the end of its barrel, false without one
 Weapon_ThrowShell                    = 0x824769D0  # (human) throws a spent shell out of its gun
+Shell_Spawn                          = 0x821335A0  # (thrower's handle, gun type, place, rows, push) a spent shell flying off
 # NEXT WEAPON and PREVIOUS WEAPON (src/common/weapon_keys.cpp)
 Radial_Fill                          = 0x8229CD70  # fills RadialSlots from Player's inventory, RadialSlotLocked by RadialVehicle
 Radial_Close                         = 0x8229DD58  # the radial's close (vtable 0x8205FC48): equips RadialFood, else RadialSlot's item
@@ -313,6 +316,9 @@ TriggerSlot_Construct                = 0x824E8010  # (slot) the 32 triggers of o
 Shadow_CityDistance                  = 0x82154530  # Frame_Build each frame: R_city_shadow_dist from the time of day
 Shadow_LightJobs                     = 0x82192490  # the render thread queues each light's shadow casters as jobs
 ShadowVolume_Setup                   = 0x82234A88  # (caster, volume, light) false without one, volume +0x24 is u8 closed at both ends
+ShadowVolume_Draw                    = 0x82234DE8  # (caster, its ShadowVolumes entry, light)
+ShadowVolume_States                  = 0x8219E888  # the render states every volume draws with
+Render_SetState                      = 0x8219F258  # (state, value) on the calling thread's device, if it changes
 # sun shadow cascades past 1x DRAW DISTANCE (src/game/shadow_cascades.cpp)
 ShadowMap_Fit                        = 0x8219D9A8  # fits the sun camera and map matrix to the shadow casters in view
 ShadowMap_Draw                       = 0x8219DCF0  # draws the shadow casters into the sun map and resolves it
@@ -526,6 +532,7 @@ ShadowFrustumDistances = 0x827D9238  # s32 x4 metres, 82127B00 cuts the view at 
 ShadowJobInstances = 0x827D6CB8  # u32, Num_insts_per_shadow_job, 2: casters per light shadow job
 ShadowCasters = 0x838BFEC8  # 36 byte entries: +0 object (world box min +0x3C, max +0x48), +8 bit 0 skips it, +20 bit 0 casts
 ShadowCasterCount = 0x8370D768  # s32
+ShadowVolumes = 0x82AD5898  # 8 bytes a light, 16 of them a caster: u16 indices, u16 closed, pointer
 SunLightDir = 0x83733358  # float x, y, z, the first light's position, the direction ShadowMap_Fit normalizes
 SunCamera = 0x838F7BB0  # 4x4 float, the sun map's view projection ShadowMap_Fit writes
 SunDepthBias = 0x82B23AF4  # float x2, the slope and constant bias ShadowMap_Fit writes for ShadowMap_Draw
@@ -631,6 +638,14 @@ call = "MotionBlurFrame"
 [[hook]]  # Frame_Build, the render thread idle (src/game/shadow_filtering.cpp)
 at = 0x82188CD0
 call = "ShadowsOff"
+
+[[hook]]  # Frame_Build, the same place, before it queues the frame's draws (src/common/body_shadow.cpp)
+at = 0x82188CD4
+call = "FirstPersonFrame"
+
+[[hook]]  # 82191900 before it draws a light's volumes, r28 its index and r25 the light (src/common/body_shadow.cpp)
+at = 0x82191A48
+call = "OwnShadows"
 
 [[hook]]  # 82458A50, an explosion hitting a human, once 824497F0 knocked r31 into a ragdoll (src/game/motion_blur.cpp)
 at = 0x82458D00

@@ -41,6 +41,7 @@ void LoadSettings(const void* table) {
     Settings& s = Get();
     s.monitor = t["monitor"].value_or(s.monitor);
     s.fov = std::clamp(t["fov"].value_or(s.fov), 45u, 140u);
+    s.first_person_fov = std::clamp(t["first_person_fov"].value_or(s.first_person_fov), 45u, 140u);
     s.skip_intros = t["skip_intros"].value_or(s.skip_intros);
     s.tutorials = t["tutorials"].value_or(s.tutorials);
     s.achievement_notification = t["achievement_notification"].value_or(s.achievement_notification);
@@ -105,6 +106,7 @@ void SaveSettings(void* table) {
     const Settings& s = Get();
     t.insert_or_assign("monitor", s.monitor);
     t.insert_or_assign("fov", int64_t(s.fov));
+    t.insert_or_assign("first_person_fov", int64_t(s.first_person_fov));
     t.insert_or_assign("skip_intros", s.skip_intros);
     t.insert_or_assign("tutorials", s.tutorials);
     t.insert_or_assign("achievement_notification", s.achievement_notification);

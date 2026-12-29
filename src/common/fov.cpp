@@ -8,6 +8,7 @@
 
 #include "common/aspect.h"
 #include "common/fine_aim.h"
+#include "common/first_person.h"
 #include "common/mouse.h"
 #include "common/settings.h"
 #include "xdk/hle.h"
@@ -26,7 +27,8 @@ PPC_FUNC(GUEST(Camera_DrawnFov)) {
     GUEST_ORIG(Camera_DrawnFov)(ctx, base);
     double scale = std::max(1.0, double(sr::DisplayAspect() / sr::GameAspect()));
     if (!kernel::R8(SYM_CutsceneOn)) {  // Camera_DrawnFov leaves the angle unwidened in cutscenes
-        double user = std::tan(sr::Get().fov * kHalfRadians) / std::tan(kStockFov * kHalfRadians);
+        uint32_t fov = sr::FirstPerson() ? sr::Get().first_person_fov : sr::Get().fov;
+        double user = std::tan(fov * kHalfRadians) / std::tan(kStockFov * kHalfRadians);
         if (sr::Zoomed()) user = std::min(user, 1.0);
         scale *= user;
     }

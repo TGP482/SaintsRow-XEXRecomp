@@ -12,7 +12,6 @@
 
 #include "common/aim_spread.h"
 #include "common/fine_aim.h"
-#include "common/settings.h"
 #include "kernel/kernel.h"
 #include "xdk/hle.h"
 
@@ -182,7 +181,7 @@ bool sr::DrawCrosshair(PPCContext& ctx) {
     static float fine = 0.0f;  // 0 to 1 as fine aim comes in
     uint32_t bitmap = uint32_t(ctx.r[3]);
     Style style = StyleOf(bitmap);
-    if (style == kStyles || !Get().fine_aim) return false;
+    if (style == kStyles || !FineAimGuns()) return false;
     float step = GF(SYM_FrameTime) / kBlendSeconds;
     fine = std::clamp(fine + (FineAiming() ? step : -step), 0.0f, 1.0f);
     float ring = Mix(kRingSettled, fine);

@@ -18,6 +18,14 @@ float GunHeld();
 // 0 carried, 1 in the firing pose
 float GunFiring();
 
+// 0 to 1 as a sprint brings the arms up
+float GunSprint();
+
+bool BareHands();
+
+// where a sprint has the wrist of a hand with no gun off the eyes, thumb up and forward along the forearm
+Place RunningHand(bool right);
+
 // a shot leaves the gun in hand
 void KickGun();
 

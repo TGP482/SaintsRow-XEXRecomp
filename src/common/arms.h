@@ -8,9 +8,8 @@ struct PPCContext;
 
 namespace sr {
 
-// writes the arms' bones of the model's palette. gun is where the game's pose has it and held where it goes, off the
-// body's middle. steady is how much of the grip is the standing one, firing how far that is to the firing one
-void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& gun, const Place& held, float steady,
-              float firing);
+// writes the arms' bones of the model's palette. The eyes are off the body's middle, and off them gun is where the
+// game's pose has it and held where it goes
+void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun, const Place& held);
 
 }  // namespace sr

@@ -38,6 +38,7 @@ struct Settings {
     bool achievement_notification = true;  // the popup when an achievement unlocks
     std::string monitor;  // its device name, \\.\DISPLAY2; empty the primary
     uint32_t fov = 75;  // horizontal degrees at 16:9, 45 to 140; 75 is the game's on foot
+    uint32_t first_person_fov = 75;  // the same in first person, its arms and gun stay at 75
     float mouse_sensitivity_x = 1.0f;
     float mouse_sensitivity_y = 1.0f;
     float aim_sensitivity_x = 1.0f;  // in place of the two above while zoomed in to aim

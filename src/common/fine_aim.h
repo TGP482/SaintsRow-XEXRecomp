@@ -15,4 +15,7 @@ void LiftAim();
 // the shoulder camera is up; any thread
 bool FineAiming();
 
+// Saints Row 2's spread and crosshairs, with FINE AIM on and always in first person
+bool FineAimGuns();
+
 }  // namespace sr

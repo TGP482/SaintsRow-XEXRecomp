@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "common/gun_view.h"
+
 using namespace kernel;
 
 namespace sr {
@@ -44,6 +46,10 @@ constexpr uint32_t kRigBones = 64;
 constexpr uint32_t kArmBones = 12;
 constexpr uint32_t kElbow = 2;
 constexpr uint32_t kWrist = 5;
+constexpr uint32_t kIndex = 6;
+constexpr uint32_t kFingers = 7;  // the other three move as one
+constexpr uint32_t kThumb = 8;
+constexpr uint32_t kTips = 3;  // from a digit to its outer half
 constexpr uint32_t kLeft[kArmBones] = {16, 19, 21, 23, 45, 25, 27, 28, 30, 35, 36, 37};
 constexpr uint32_t kRight[kArmBones] = {18, 20, 22, 24, 46, 26, 31, 32, 34, 38, 39, 40};
 
@@ -52,6 +58,13 @@ constexpr float kOnGun = 0.18f;
 constexpr float kOffGun = 0.3f;
 constexpr float kBarrel = 0.7f;
 constexpr float kDropElbow = 0.6f;  // radians at most, keeps elbows under the view with a long gun
+
+// a fist: radians the fingers turn at the knuckles and in all past the middle, then the thumb's halves by how far
+// they go along the hand, into the palm and to the thumb's side
+constexpr float kKnuckles = 1.1f;
+constexpr float kCurled = 2.1f;
+constexpr Vec kThumbIn = {0.98f, 0.09f, 0.19f};
+constexpr Vec kThumbOver = {0.62f, 0.19f, -0.76f};
 
 // a standing animation's arms, off the grip
 struct Hold {
@@ -137,6 +150,37 @@ void WriteArm(uint32_t anims, uint32_t palette, const uint32_t (&arm)[kArmBones]
     }
 }
 
+// takes a whole arm to where its hand is, thumb up and forward along the forearm
+void RunArm(Place (&bones)[kArmBones], const Place& hand, float share) {
+    const Place& wrist = bones[kWrist];
+    Vec along = Unit(wrist.at - bones[kElbow].at);
+    Vec side = Unit(Cross(wrist.row[2], along));  // forward on a hand is its thumb's side
+    Place now{wrist.at, {side, Cross(along, side), along}};
+    Place move = Mix(now, hand, share) * Inverse(now);
+    for (Place& bone : bones) bone = move * bone;
+}
+
+// on the unposed mesh a hand's forward is its thumb's side
+void CloseHand(uint32_t anims, const uint32_t (&arm)[kArmBones], Place (&bones)[kArmBones], float share) {
+    Vec wrist = Rest(anims, arm[kWrist]);
+    auto rest = [&](uint32_t i) { return Rest(anims, arm[i]) - wrist; };
+    Vec along = rest(kFingers);
+    along = Unit({along.x, along.y, 0});
+    Vec palm = {along.x < 0 ? -along.y : along.y, -std::abs(along.x), 0};
+    auto curled = [&](float angle) { return Between(along, along * std::cos(angle) + palm * std::sin(angle)); };
+    auto close = [&](uint32_t digit, Place inner, Place outer) {
+        inner.at = rest(digit);
+        outer.at = inner.at + Turned(inner, rest(digit + kTips) - rest(digit));
+        bones[digit] = Mix(bones[digit], bones[kWrist] * inner, share);
+        bones[digit + kTips] = Mix(bones[digit + kTips], bones[kWrist] * outer, share);
+    };
+    for (uint32_t digit : {kIndex, kFingers}) close(digit, curled(kKnuckles), curled(kCurled));
+
+    Vec thumb = Unit(rest(kThumb + kTips) - rest(kThumb));
+    auto turned = [&](Vec to) { return Between(thumb, Unit(along * to.x + palm * to.y + Vec{0, 0, to.z})); };
+    close(kThumb, turned(kThumbIn), turned(kThumbOver));
+}
+
 float OnGun(const Place& gun, Vec wrist) {
     Vec off = Unturned(gun, wrist - gun.at);
     off.z -= std::clamp(off.z, 0.0f, kBarrel);
@@ -145,8 +189,8 @@ float OnGun(const Place& gun, Vec wrist) {
 
 }  // namespace
 
-void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& gun, const Place& held, float steady,
-              float firing) {
+void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun,
+              const Place& held) {
     static uint32_t last_set = 0;
     static uint32_t last_group = 0;
     static Hold carry, fire;
@@ -156,21 +200,30 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& gun,
         carry = ReadHold(ctx, model, anims, kStand);
         fire = ReadHold(ctx, model, anims, kStandReady);
     }
-    if (!carry.known || !fire.known) steady = 0;
+    float steady = carry.known && fire.known ? GunHeld() : 0.0f;
 
-    Place move = held * Inverse(gun);
+    Place move = eyes * held * Inverse(eyes * gun);
     Place grip = move * Bone(anims, kGrip);
     auto posed = [&](uint32_t bone, float share) {
         Place standing = grip * Mix(carry.bones[bone], fire.bones[bone], share);
         return Mix(move * Bone(anims, bone), standing, steady);
     };
     // a gun carried in one hand is fired in one too
-    float on_gun = OnGun(held, posed(kLeft[kWrist], 0).at);
+    float on_gun = BareHands() ? 0.0f : OnGun(eyes * held, posed(kLeft[kWrist], 0).at);
+    // two hands sprint with the firing hold as well, the carry leaves the left one well under the gun
+    float firing = std::max(GunFiring(), GunSprint() * on_gun);
     Place left[kArmBones], right[kArmBones];
     for (uint32_t i = 0; i < kArmBones; i++) {
-        left[i] = Mix(Bone(anims, kLeft[i]), posed(kLeft[i], firing), on_gun);
+        left[i] = Bone(anims, kLeft[i]);
         right[i] = posed(kRight[i], firing);
     }
+    RunArm(left, eyes * RunningHand(false), GunSprint());
+    CloseHand(anims, kLeft, left, GunSprint());
+    if (BareHands()) {
+        RunArm(right, eyes * RunningHand(true), GunSprint());
+        CloseHand(anims, kRight, right, GunSprint());
+    }
+    for (uint32_t i = 0; i < kArmBones; i++) left[i] = Mix(left[i], posed(kLeft[i], firing), on_gun);
     uint32_t palette = R32(model + kPalette);
     WriteArm(anims, palette, kLeft, left, on_gun * kDropElbow);
     WriteArm(anims, palette, kRight, right, on_gun * kDropElbow);

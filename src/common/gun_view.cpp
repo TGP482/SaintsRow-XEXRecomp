@@ -50,17 +50,18 @@ constexpr Place kLongCarry = {{0.13f, -0.22f, 0.38f},
                               {{0.59f, 0.63f, 0.5f}, {-0.54f, 0.77f, -0.34f}, {-0.6f, -0.07f, 0.8f}}};
 constexpr Place kLongFire = {{0.12f, -0.2f, 0.38f},
                               {{0.96f, 0.27f, 0.01f}, {-0.27f, 0.96f, -0.01f}, {-0.01f, 0, 1}}};
-constexpr Place kShortCarry = {{0.2f, -0.22f, 0.46f},
+constexpr Place kShortCarry = {{0.2f, -0.15f, 0.48f},
                               {{0.9f, -0.41f, -0.17f}, {0.01f, 0.41f, -0.91f}, {0.44f, 0.82f, 0.37f}}};
+constexpr Vec kSmgCarry = {0.2f, -0.22f, 0.46f};  // held lower, they are taller
 constexpr Place kShortFire = {{0.15f, -0.12f, 0.42f},
                               {{-0.04f, 1, 0.05f}, {-1, -0.04f, -0.02f}, {-0.01f, -0.05f, 1}}};
 // a sprint swings between two of these, a step to each. A fist goes by its wrist, thumb up and along the forearm
 struct Swing {
     Place back, front;
 };
-constexpr Swing kFist = {{{0.25f, -0.29f, 0.4f},
+constexpr Swing kFist = {{{0.31f, -0.29f, 0.42f},
                           {{0.99f, 0.1f, 0.13f}, {-0.09f, 0.99f, -0.07f}, {-0.14f, 0.06f, 0.99f}}},
-                         {{0.14f, -0.07f, 0.52f},
+                         {{0.25f, -0.07f, 0.52f},
                           {{0.89f, 0.18f, 0.42f}, {0.18f, 0.71f, -0.68f}, {-0.42f, 0.68f, 0.6f}}}};
 constexpr Swing kLongRun = {{{0.18f, -0.27f, 0.38f},
                              {{0.8f, 0.32f, 0.5f}, {-0.25f, 0.95f, -0.21f}, {-0.54f, 0.05f, 0.84f}}},
@@ -455,12 +456,12 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     last_type = type;
 
     bool reloading = int32_t(R32(item + kGunReload)) >= 0;
-    // the game raises the gun before the first shot
+    // the game raises the gun before the first shot, and for fine aim, which goes from and to the carry
     bool raised = R32(player + XDK_Human_PoseFlags) & kRaised;
-    if (Firing(player) || (raised && !was_raised)) g_since_shot = 0.0f;
+    if (Firing(player) || (raised && !was_raised && !FineAiming())) g_since_shot = 0.0f;
     was_raised = raised;
     g_since_shot += seconds;
-    bool up = g_since_shot < kLinger || FineAiming();
+    bool up = g_since_shot < kLinger || (FineAiming() && sights.distance <= 0);
     bool busy = reloading || HandsBusy(player);
     g_held.Go(busy ? 0.0f : 1.0f, seconds, kHoldSeconds);
     g_aimed.Go(FineAiming() && sights.distance > 0 && !busy ? 1.0f : 0.0f, seconds, kAimSeconds);
@@ -468,7 +469,9 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     lowered.Go(0, seconds, kRaiseSeconds);
     Ease(g_kick, 0, kKickFade, seconds);
 
-    Place pose = Mix(small ? kShortCarry : kLongCarry, small ? kShortFire : kLongFire, GunFiring());
+    Place carry = small ? kShortCarry : kLongCarry;
+    if (kind == kSmg) carry.at = kSmgCarry;
+    Place pose = Mix(carry, small ? kShortFire : kLongFire, GunFiring());
     pose = Mix(pose, small ? SwungFist(g_fists + kTurn / 2) : SwungLongGun(g_phase + kTurn / 2), GunSprint());
     if (drawn) weight = {pose};
     weight.Follow(pose, seconds);

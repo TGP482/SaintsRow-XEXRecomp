@@ -57,7 +57,8 @@ constexpr uint32_t kRight[kArmBones] = {18, 20, 22, 24, 46, 26, 31, 32, 34, 38, 
 constexpr float kOnGun = 0.18f;
 constexpr float kOffGun = 0.3f;
 constexpr float kBarrel = 0.7f;
-constexpr float kDropElbow = 0.6f;  // radians at most, keeps elbows under a long gun and any gun at the eye
+constexpr Vec kFromBelow = {0, -0.08f, 0};  // off the shoulder, keeps a straight arm's upper half out of view
+constexpr float kDropElbow = 0.6f;  // radians at most, keeps elbows under the view with a long gun
 
 // a fist: radians the fingers turn at the knuckles and in all past the middle, then the thumb's halves by how far
 // they go along the hand, into the palm and to the thumb's side
@@ -124,22 +125,23 @@ Hold ReadHold(PPCContext& ctx, uint32_t model, uint32_t anims, uint32_t state) {
     return hold;
 }
 
-// drops the elbow about the wrist, turns the upper arm to the shoulder and writes the arm's skin
+// drops the elbow about the wrist or straightens the arm, turns the upper arm to the shoulder and writes the skin
 void WriteArm(uint32_t anims, uint32_t palette, const uint32_t (&arm)[kArmBones], Place (&bones)[kArmBones],
-              float drop) {
+              float drop, float straight) {
     Vec elbow = bones[kElbow].at;
     Vec wrist = bones[kWrist].at;
-    if (drop > 0) {
+    Vec shoulder = Bone(anims, arm[0]).at + kFromBelow * straight;
+    if (drop > 0 || straight > 0) {
         Vec way = Unit(elbow - wrist);
         float angle = std::min(drop, std::acos(std::clamp(-way.y, -1.0f, 1.0f)));
         Vec lower = way * std::cos(angle) + Unit(Vec{0, -1, 0} + way * way.y) * std::sin(angle);
-        Place bend = Between(way, lower);
+        Place bend = Between(way, Unit(Mix(lower, Unit(shoulder - wrist), straight)));
         bend.at = wrist - Turned(bend, wrist);
-        for (uint32_t i = kElbow; i < kWrist; i++) bones[i] = bend * bones[i];
+        for (uint32_t i = 0; i < kWrist; i++) bones[i] = bend * bones[i];
     }
-    Vec shoulder = Bone(anims, arm[0]).at;
-    Place turn = Between(Unit(bones[0].at - elbow), Unit(shoulder - bones[kElbow].at));
-    turn.at = bones[kElbow].at - Turned(turn, elbow);
+    elbow = bones[kElbow].at;
+    Place turn = Between(Unit(bones[0].at - elbow), Unit(shoulder - elbow));
+    turn.at = elbow - Turned(turn, elbow);
     for (uint32_t i = 0; i < kElbow; i++) bones[i] = turn * bones[i];
 
     for (uint32_t i = 0; i < kArmBones; i++) {
@@ -210,8 +212,8 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     };
     // a gun carried in one hand is fired in one too
     float on_gun = BareHands() ? 0.0f : OnGun(eyes * held, posed(kLeft[kWrist], 0).at);
-    // two hands sprint with the firing hold as well, the carry leaves the left one well under the gun
-    float firing = std::max(GunFiring(), GunSprint() * on_gun);
+    // aiming takes the firing hold and so do two hands in a sprint, the carry leaves the left one well under the gun
+    float firing = std::max({GunFiring(), GunAimed(), GunSprint() * on_gun});
     Place left[kArmBones], right[kArmBones];
     for (uint32_t i = 0; i < kArmBones; i++) {
         left[i] = Bone(anims, kLeft[i]);
@@ -225,8 +227,9 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     }
     for (uint32_t i = 0; i < kArmBones; i++) left[i] = Mix(left[i], posed(kLeft[i], firing), on_gun);
     uint32_t palette = R32(model + kPalette);
-    WriteArm(anims, palette, kLeft, left, on_gun * kDropElbow);
-    WriteArm(anims, palette, kRight, right, std::max(on_gun, GunAimed()) * kDropElbow);
+    WriteArm(anims, palette, kLeft, left, on_gun * kDropElbow, 0);
+    // one hand holds the gun out on a straight arm to aim
+    WriteArm(anims, palette, kRight, right, on_gun * kDropElbow, GunAimed() * (1 - on_gun));
 }
 
 }  // namespace sr

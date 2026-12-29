@@ -12,4 +12,8 @@ namespace sr {
 // game's pose has it and held where it goes
 void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun, const Place& held);
 
+// writes all of the palette of a body at own. Its hips, back and shoulders go upright under the neck, by share of the
+// way from the game's pose, and its hands stay on what the game's animation has them on. Returns the neck off own
+Vec PoseUpright(uint32_t palette, uint32_t anims, const Place& own, const Place& neck, float share);
+
 }  // namespace sr

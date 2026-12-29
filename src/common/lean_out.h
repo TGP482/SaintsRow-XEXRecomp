@@ -7,6 +7,17 @@ namespace sr {
 // sitting in a car, not on the way in, out or across
 bool Settled(uint32_t player);
 
+// the same, or closing the door behind him or getting out
+bool InsideCar(uint32_t player);
+
+// still on his way to a car, opening its door or pulling someone out, then past that
+bool OutsideCar(uint32_t player);
+bool GettingIn(uint32_t player);
+bool ShutsDoor(uint32_t player);
+
+// the game's animation has him, from the door until he sits or stands
+bool InTransit(uint32_t player);
+
 // the side his window is on, -1 left and 1 right
 float WindowSide(uint32_t player);
 

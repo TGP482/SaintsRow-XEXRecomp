@@ -37,6 +37,8 @@ constexpr uint32_t kState = 0x1FC;
 constexpr uint32_t kGait = 0x200;
 constexpr uint32_t kModel = 0x238;
 constexpr uint32_t kAlpha = 0x9B4;  // float, the camera fades it as it gets close
+constexpr uint32_t kFades = 0xD4;
+constexpr uint32_t kComesOrGoes = 0x180;  // kFades bits, it appears or disappears on its own
 constexpr uint32_t kLeftProp = 0x920;  // of its rig, what the left hand holds
 constexpr uint32_t kStickRight = 0x1144;
 constexpr uint32_t kStickAhead = 0x1148;
@@ -90,6 +92,8 @@ constexpr float kElsewhere = 0.3f;  // seconds
 constexpr float kClimbEyes = 0.15f;  // off the neck
 constexpr float kClimbShare = 0.6f;  // of how far the climb moves the head
 
+constexpr uint32_t kFading = 6;  // of CameraFades
+
 bool g_on = false;
 
 // the frame's draws of the player, which may run on a job thread
@@ -121,6 +125,15 @@ float EyeHeight(uint32_t player) {
     float step = GF(SYM_FrameTime) / kCrouchSeconds;
     crouch = std::clamp(crouch + (crouched ? step : -step), 0.0f, 1.0f);
     return std::lerp(kEyes[0], kEyes[1], crouch);
+}
+
+// anyone close to a third person camera goes invisible, which in first person is whoever he pulls out of a car
+bool FadedByCamera(uint32_t human) {
+    if (R32(human + kFades) & kComesOrGoes) return false;
+    for (uint32_t i = 0; i < kFading; i++) {
+        if (R32(SYM_CameraFades + i * 4) == human) return true;
+    }
+    return false;
 }
 
 // The body faces the view, so shots and punches go where it looks. A sprint runs the way the body faces, so there it
@@ -171,11 +184,17 @@ Vec ClimbingEyes(PPCContext& ctx, uint32_t player, Vec eyes) {
     return Mix(eyes, head, share * share * (3 - 2 * share) * kClimbShare);
 }
 
-// all of the head goes to one point in the neck, which leaves nothing of it to draw
+// the body as its own eyes see it: all of the head goes to one point in the neck, which leaves nothing of it to draw
 void HideHead(PPCContext& ctx, uint32_t human) {
     uint32_t palette = R32(R32(human + kModel) + kPalette);
     if (!palette) return;
-    Vec neck = BoneAt(Anims(ctx, human), kNeck);
+    uint32_t anims = Anims(ctx, human);
+    Vec neck = BoneAt(anims, kNeck);
+    const Upright& upright = UprightBody();
+    if (g_pass == Pass::kHeadless && upright.share > 0) {
+        Place own = ReadPlace(human + kPosition, human + kRows);
+        neck = PoseUpright(palette, anims, own, upright.neck, upright.share);
+    }
     for (uint32_t bone : kHeadBones) {
         uint32_t at = palette + bone * kBoneSize;
         for (uint32_t i = 0; i < kBonePlace; i += 4) W32(at + i, 0);
@@ -340,18 +359,24 @@ PPC_FUNC(GUEST(Human_Aim)) {
 
 PPC_FUNC(GUEST(Human_Render)) {
     uint32_t human = uint32_t(ctx.r[3]);
-    if (human != R32(SYM_Player) || !sr::FirstPerson()) {
+    bool own = human == R32(SYM_Player);
+    if (!sr::FirstPerson() || (!own && !FadedByCamera(human))) {
         GUEST_ORIG(Human_Render)(ctx, base);
         return;
     }
     uint32_t alpha = R32(human + kAlpha);
     WF(human + kAlpha, 1.0f);
+    if (!own) {
+        GUEST_ORIG(Human_Render)(ctx, base);
+        W32(human + kAlpha, alpha);
+        return;
+    }
     g_pass = Pass::kUnseen;
     GUEST_ORIG(Human_Render)(ctx, base);
 
     uint32_t palette_at = R32(human + kModel) + kPalette;
     uint32_t palette = R32(palette_at);
-    Place own = ReadPlace(human + kPosition, human + kRows);
+    Place place = ReadPlace(human + kPosition, human + kRows);
     W32(palette_at, 0);
     g_gun_moved = false;
     g_pass = Pass::kHeadless;
@@ -365,7 +390,7 @@ PPC_FUNC(GUEST(Human_Render)) {
     GUEST_ORIG(Human_Render)(ctx, base);
 
     g_pass = Pass::kWhole;
-    WritePlace(human + kPosition, human + kRows, own);
+    WritePlace(human + kPosition, human + kRows, place);
     W32(palette_at, palette);
     W32(human + kAlpha, alpha);
 }

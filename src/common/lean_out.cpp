@@ -21,6 +21,13 @@ constexpr uint32_t kBackLeft = 2;
 // kState, two of each kind
 constexpr uint32_t kRiding[] = {10, 13};
 constexpr uint32_t kDriving[] = {11, 14};
+constexpr uint32_t kGettingIn = 9;
+constexpr uint32_t kGettingOut = 12;
+constexpr uint32_t kEntryStep = 0x9FC;  // of kGettingIn
+constexpr uint32_t kAtDoor = 4;         // the first kEntryStep there
+constexpr uint32_t kThroughDoor = 6;    // the first kEntryStep past the door
+constexpr uint32_t kPullsOut[] = {7, 8};
+constexpr uint32_t kShutsDoor = 13;
 
 // anim states with the gun up: to the front first, then the other ways
 constexpr uint32_t kDriveReady = 0x67;
@@ -47,6 +54,27 @@ namespace sr {
 bool Settled(uint32_t player) {
     uint32_t state = R32(player + kState);
     return Drives(state) || Rides(state);
+}
+
+bool InsideCar(uint32_t player) {
+    return Settled(player) || ShutsDoor(player) || R32(player + kState) == kGettingOut;
+}
+
+bool OutsideCar(uint32_t player) {
+    uint32_t step = R32(player + kEntryStep);
+    bool outside = step < kThroughDoor || step == kPullsOut[0] || step == kPullsOut[1];
+    return R32(player + kState) == kGettingIn && outside;
+}
+
+bool GettingIn(uint32_t player) { return R32(player + kState) == kGettingIn && !OutsideCar(player); }
+
+bool ShutsDoor(uint32_t player) {
+    return R32(player + kState) == kGettingIn && R32(player + kEntryStep) >= kShutsDoor;
+}
+
+bool InTransit(uint32_t player) {
+    bool walks = R32(player + kState) == kGettingIn && R32(player + kEntryStep) < kAtDoor;
+    return R32(player + XDK_Human_Vehicle) && !Settled(player) && !walks;
 }
 
 float WindowSide(uint32_t player) {

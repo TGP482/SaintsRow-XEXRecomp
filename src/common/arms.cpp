@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 #include "common/gun_view.h"
 
@@ -42,6 +43,12 @@ constexpr Joint kJoints[] = {{11, 8},  {16, 11}, {19, 16}, {21, 19}, {23, 21}, {
                              {30, 25}, {35, 27}, {36, 28}, {37, 30}, {13, 8},  {18, 13}, {20, 18}, {22, 20}, {24, 22},
                              {46, 22}, {26, 24}, {31, 26}, {32, 26}, {34, 26}, {38, 31}, {39, 32}, {40, 34}, {33, 26}};
 constexpr uint32_t kRigBones = 64;
+constexpr uint32_t kPelvis = 1;
+constexpr uint32_t kNeck = 12;
+// what stays straight on an upright body: back, shoulders, neck, jewellery, hood and the back and sides of a coat
+constexpr uint32_t kTorso[] = {2, 5, 8, 11, 12, 13, 47, 48, 49, 54, 57, 59, 62};
+constexpr float kReach = 0.98f;  // of a straight arm
+constexpr float kHighestHand = -0.08f;  // metres over the neck of the view, so none crosses it
 // shoulder, halfway, elbow, halfway, sleeve, wrist, then the fingers
 constexpr uint32_t kArmBones = 12;
 constexpr uint32_t kElbow = 2;
@@ -157,6 +164,29 @@ void WriteArm(uint32_t anims, uint32_t palette, const uint32_t (&arm)[kArmBones]
     }
 }
 
+// brings an arm to another shoulder, the hand stays where it is as far as it reaches
+void ReachArm(Place (&bones)[kArmBones], Vec shoulder, float highest) {
+    Vec elbow = bones[kElbow].at;
+    Vec wrist = bones[kWrist].at;
+    float upper = Length(elbow - bones[0].at);
+    float lower = Length(wrist - elbow);
+    Vec to = {wrist.x, std::min(wrist.y, highest), wrist.z};
+    Vec way = Unit(to - shoulder);
+    float far = std::clamp(Length(to - shoulder), std::abs(upper - lower) + 0.01f, (upper + lower) * kReach);
+    float along = (far * far + upper * upper - lower * lower) / (2 * far);
+    Vec bow = elbow - shoulder;
+    bow = Unit(bow - way * Dot(bow, way));
+    Vec new_elbow = shoulder + way * along + bow * std::sqrt(std::max(upper * upper - along * along, 0.0f));
+    Vec new_wrist = shoulder + way * far;
+    auto move = [&](uint32_t from, uint32_t to, Vec a, Vec b, Vec new_a, Vec new_b) {
+        Place turn = Between(Unit(b - a), Unit(new_b - new_a));
+        turn.at = new_a - Turned(turn, a);
+        for (uint32_t i = from; i < to; i++) bones[i] = turn * bones[i];
+    };
+    move(kElbow, kArmBones, elbow, wrist, new_elbow, new_wrist);
+    move(0, kElbow, Vec(bones[0].at), elbow, shoulder, new_elbow);
+}
+
 // takes a whole arm to where its hand is, thumb up and forward along the forearm
 void RunArm(Place (&bones)[kArmBones], const Place& hand, float share) {
     const Place& wrist = bones[kWrist];
@@ -253,6 +283,36 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     WriteArm(anims, palette, kLeft, left, on_gun * kDropElbow, 0);
     // one hand holds the gun out on a straight arm to aim
     WriteArm(anims, palette, kRight, right, on_gun * kDropElbow, GunAimed() * (1 - on_gun));
+}
+
+Vec PoseUpright(uint32_t palette, uint32_t anims, const Place& own, const Place& neck, float share) {
+    // everything off own
+    Vec hips = Bone(anims, kPelvis).at;
+    Vec to_rest = hips - Rest(anims, kPelvis);
+    Place body = Inverse(own) * neck;
+    float highest = body.at.y + kHighestHand;
+    body.at = body.at - Turned(body, Rest(anims, kNeck) + to_rest);
+    Place bones[kRigBones];
+    for (uint32_t i = 0; i < kRigBones; i++) {
+        Place bone = Bone(anims, i);
+        bones[i] = Mix(bone, body * bone, share);
+    }
+    for (uint32_t i : kTorso) {
+        bones[i] = Mix(Bone(anims, i), body * Place{Rest(anims, i) + to_rest}, share);
+    }
+    for (const auto& arm : {std::cref(kLeft), std::cref(kRight)}) {
+        Place reach[kArmBones];
+        for (uint32_t i = 0; i < kArmBones; i++) reach[i] = Bone(anims, arm.get()[i]);
+        Vec shoulder = body.at + Turned(body, Rest(anims, arm.get()[0]) + to_rest);
+        ReachArm(reach, Mix(reach[0].at, shoulder, share), highest);
+        for (uint32_t i = 0; i < kArmBones; i++) bones[arm.get()[i]] = reach[i];
+    }
+    for (uint32_t i = 0; i < kRigBones; i++) {
+        Place skin = bones[i];
+        skin.at = skin.at - Turned(skin, Rest(anims, i));
+        WritePlace(palette + i * kBoneSize + kBonePlace, palette + i * kBoneSize, skin);
+    }
+    return bones[kNeck].at;
 }
 
 }  // namespace sr

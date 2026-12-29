@@ -10,12 +10,14 @@
 #include "common/fine_aim.h"
 #include "common/first_person.h"
 #include "common/gun_view.h"
+#include "common/head_view.h"
 #include "common/mouse.h"
 #include "common/settings.h"
 #include "xdk/hle.h"
 
 namespace {
 
+constexpr double kMostInVehicle = 90.0;  // in first person, at speed too
 constexpr double kStockFov = 75.0;  // on foot, the mode's 60 at 4:3 widened to 16:9
 constexpr double kHalfRadians = std::numbers::pi / 360.0;
 
@@ -37,6 +39,10 @@ PPC_FUNC(GUEST(Camera_DrawnFov)) {
             share = std::clamp(zoomed / (sr::kNormalFov - sr::AimedFov(kernel::R32(SYM_Player))), 0.0, 1.0);
         }
         user = std::lerp(user, std::min(user, 1.0), share);
+        if (sr::FirstPerson()) {
+            double most = std::tan(kMostInVehicle * kHalfRadians) / std::tan(ctx.f[1] * kHalfRadians);
+            user = std::lerp(user, std::min(user, most), double(sr::InVehicle()));
+        }
         scale *= user;
     }
     if (scale == 1.0) return;

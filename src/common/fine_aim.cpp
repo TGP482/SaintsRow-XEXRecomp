@@ -37,6 +37,9 @@ constexpr uint32_t kFalling = 4;  // a kHumanState
 constexpr uint32_t kHumanAction = 0x2F4;  // the action it plays, -1 for none
 constexpr uint32_t kItemGun = 0x10;  // the held item's gun
 constexpr uint32_t kGunNextShot = 0x18;  // when it can fire again
+constexpr uint32_t kGunType = 8;
+constexpr uint32_t kTypeUse = 0x64;
+constexpr uint32_t kThrown = 2;  // a kTypeUse
 // actions from anim_actions.xtbl
 constexpr uint32_t kStandShoulderFire = 0x9D;
 constexpr uint32_t kWalkShoulderFire = 0x9E;
@@ -80,7 +83,15 @@ void WF(uint32_t addr, float value) { W32(addr, std::bit_cast<uint32_t>(value));
 
 bool GunReady(uint32_t player) { return R32(player + XDK_Human_FootActions) & kGunReady; }
 
-// with anything in hand or nothing, so changing weapons doesn't end it
+// a throwable in first person has no sights, the view would only zoom in
+bool NothingToAim(uint32_t player) {
+    uint32_t held = R32(player + XDK_Human_HeldItem);
+    uint32_t gun = held ? R32(held + kItemGun) : 0;
+    uint32_t type = gun ? R32(gun + kGunType) : 0;
+    return sr::FirstPerson() && type && R32(type + kTypeUse) == kThrown;
+}
+
+// with anything else in hand or nothing, so changing guns doesn't end it
 bool CanAim(uint32_t player) {
     uint32_t actions = R32(player + XDK_Human_FootActions);
     uint32_t state = R32(player + kHumanState);
@@ -88,7 +99,7 @@ bool CanAim(uint32_t player) {
     // the camera turns the player, which would keep it from ever reaching a car it walks to
     bool gun = GunReady(player) && (!state || state == kFalling);
     bool sprinting = R8(player + XDK_Human_SprintFlags) & kSprinting;
-    return (sr::Get().fine_aim || sr::FirstPerson()) && (gun || free) && !sprinting;
+    return (sr::Get().fine_aim || sr::FirstPerson()) && (gun || free) && !sprinting && !NothingToAim(player);
 }
 
 bool Pressed(PPCContext& ctx) { return CallGuest(ctx, SYM_Input_JustPressed, {kShoulderAction}) & 0xFF; }

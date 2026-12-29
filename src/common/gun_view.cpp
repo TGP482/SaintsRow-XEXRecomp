@@ -56,7 +56,6 @@ constexpr Place kLongFire = {{0.12f, -0.2f, 0.38f},
                               {{0.96f, 0.27f, 0.01f}, {-0.27f, 0.96f, -0.01f}, {-0.01f, 0, 1}}};
 constexpr Place kShortCarry = {{0.2f, -0.15f, 0.48f},
                               {{0.9f, -0.41f, -0.17f}, {0.01f, 0.41f, -0.91f}, {0.44f, 0.82f, 0.37f}}};
-constexpr Vec kSmgCarry = {0.2f, -0.22f, 0.46f};  // held lower, they are taller
 constexpr Place kShortFire = {{0.15f, -0.12f, 0.42f},
                               {{-0.04f, 1, 0.05f}, {-1, -0.04f, -0.02f}, {-0.01f, -0.05f, 1}}};
 // a sprint swings between two of these, a step to each. A fist goes by its wrist, thumb up and along the forearm
@@ -124,6 +123,7 @@ constexpr float kHoldSeconds = 0.35f;
 constexpr float kFireSeconds = 0.06f;  // to the firing pose
 constexpr float kCarrySeconds = 0.45f;  // and back
 constexpr float kLinger = 1.0f;        // seconds it stays up past a shot
+constexpr uint32_t kAwayMs = 200;
 constexpr float kRaiseSeconds = 0.4f;
 // the gun's weight: it trails its pose and swings past it a little
 constexpr float kStiffness = 26.0f;  // radians a second
@@ -528,6 +528,11 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     static bool was_raised = false;
     static Vec shift{};
     float seconds = std::max(FrameSeconds(), 0.0001f);
+    // it comes up again after a ride or a fall
+    static uint32_t last_ms = 0;
+    uint32_t now_ms = R32(SYM_TimerMs);
+    if (now_ms - last_ms > kAwayMs) last_type = 0;
+    last_ms = now_ms;
     uint32_t held = R32(player + XDK_Human_HeldItem);
     uint32_t item = held ? R32(held + kItemGun) : 0;
     g_bare = !item && (!held || !R32(held + kItemType));
@@ -586,7 +591,6 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     Ease(g_kick, 0, kKickFade, seconds);
 
     Place carry = small ? kShortCarry : kLongCarry;
-    if (kind == kSmg) carry.at = kSmgCarry;
     Place pose = Mix(carry, small ? kShortFire : kLongFire, GunFiring());
     pose = Mix(pose, small ? SwungFist(g_fists + kTurn / 2) : SwungLongGun(g_phase + kTurn / 2), GunSprint());
     if (drawn) weight = {pose};

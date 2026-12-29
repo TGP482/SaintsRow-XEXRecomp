@@ -23,6 +23,16 @@ void NodHead(bool level);
 // the follow camera's own spot and way, for what the game aims from
 void HoldCamera();
 
+// getting in and out of cars his own body is drawn upright under the view, the game's bends over into it
+struct Upright {
+    Place neck;
+    float share = 0.0f;  // of the way there from the game's pose
+};
+const Upright& UprightBody();
+
+// 0 to 1, how far the view has settled into a vehicle
+float InVehicle();
+
 // each frame, as the renderer gets its camera
 void PlaceHeadView(PPCContext& ctx);
 

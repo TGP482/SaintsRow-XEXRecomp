@@ -51,7 +51,12 @@ constexpr float kPistolRing = 14.0f;
 constexpr float kDotHalf = 6.0f;
 constexpr float kRingHalf = 2.5f;  // the line and its soft edge
 constexpr float kLineHalf = 2.0f;
-constexpr int kArcSteps = 12;
+constexpr int kArcSteps = 11;
+// the game's 2D batch holds 128 vertices, and any more land on the pad's button thresholds and kill the buttons
+constexpr int kBatchVertices = 128;
+constexpr int kLineVertices = 4 * 6 - 2;  // four lines, two repeats between each
+constexpr int kRingVertices = 4 * (2 * (kArcSteps + 1) + 2);
+static_assert(kLineVertices + kRingVertices <= kBatchVertices);
 
 // a crosshair's lines: where the art has them, and how far out to move them, normal then in fine aim
 struct Lines {

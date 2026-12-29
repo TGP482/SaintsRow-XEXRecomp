@@ -161,6 +161,7 @@ enum RowId {
     kMinimapSize,
     kSprintShake,
     kFineAim,
+    kFirstPerson,
     kPauseOnFocusLoss,
     kLanguage,
     kAudioOutput,
@@ -234,6 +235,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kMinimapSize, "MINIMAP SIZE"},
     {Kind::Value, kSprintShake, "SPRINT CAMERA SHAKE"},
     {Kind::Value, kFineAim, "FINE AIM"},
+    {Kind::Value, kFirstPerson, "FIRST PERSON"},
     {Kind::Value, kPauseOnFocusLoss, "PAUSE ON FOCUS LOSS"},
     {Kind::Value, kLanguage, "LANGUAGE"},
     {Kind::Value, kAudioOutput, "AUDIO OUTPUT"},
@@ -743,6 +745,10 @@ void StepRow(int id, int step, app::Settings& s, char (&text)[64]) {
             Flip(Get().fine_aim, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(Get().fine_aim));
             break;
+        case kFirstPerson:
+            Flip(Get().first_person, step);
+            std::snprintf(text, sizeof(text), "%s", Get().first_person ? "ON" : "OFF (DEFAULT)");
+            break;
         case kPauseOnFocusLoss:
             Flip(s.pause_on_focus_loss, step);
             std::snprintf(text, sizeof(text), "%s", OnOff(s.pause_on_focus_loss));
@@ -929,6 +935,7 @@ void RestoreDefaults(int page) {
     Get().minimap_size = Settings{}.minimap_size;
     Get().sprint_shake = Settings{}.sprint_shake;
     Get().fine_aim = Settings{}.fine_aim;
+    Get().first_person = Settings{}.first_person;
     s.pause_on_focus_loss = def.pause_on_focus_loss;
     s.language = def.language;
     s.audio_output = def.audio_output;

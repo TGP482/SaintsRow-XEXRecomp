@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "common/aspect.h"
+#include "common/first_person.h"
 #include "common/mouse.h"
 #include "common/settings.h"
 #include "kernel/memory.h"
@@ -182,7 +183,8 @@ void LiftAim() {
     else if (fov >= kNormalFov || Zoomed()) zoomed = false;
     constexpr float kHalf = std::numbers::pi_v<float> / 360.0f;
     float scale = zoomed ? std::tan(fov * kHalf) / std::tan(kNormalFov * kHalf) : 1.0f;
-    WF(SYM_AimLift, std::atan(std::tan(kAimLift) * scale));
+    // through the player's own eyes the crosshair is in the middle
+    WF(SYM_AimLift, FirstPerson() ? 0.0f : std::atan(std::tan(kAimLift) * scale));
 }
 
 }  // namespace sr
@@ -195,6 +197,10 @@ PPC_FUNC(GUEST(ShoulderCamera_Place)) {
     uint32_t human = uint32_t(ctx.r[4]);
     uint32_t flags_at = SYM_Camera + XDK_Camera_ShoulderFlags;
     uint8_t flags = R8(flags_at);
+    if (sr::PlaceFirstPerson(camera, human)) {
+        if (flags & kOffPivot) WF(SYM_Camera + XDK_Camera_FovTarget, kFov);
+        return;
+    }
     W8(flags_at, flags & ~kOffPivot);
     GUEST_ORIG(ShoulderCamera_Place)(ctx, base);
     W8(flags_at, flags);
@@ -231,7 +237,7 @@ void FineAimStep(PPCContext& ctx, uint8_t*) {
         stepped = float(ctx.f[1]);
         for (uint32_t i = 0; i < 3; i++) from[i] = std::exchange(to[i], GF(place + i * 4));
     }
-    if (!sr::FineAiming() || stepped <= 0) return;
+    if ((!sr::FineAiming() && !sr::FirstPerson()) || stepped <= 0) return;
     float moved = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
     if (moved > kLongestStep) return;
     float share = std::clamp(1.0f - (GF(SYM_HavokStep) - GF(SYM_HavokLeft)) / stepped, 0.0f, 1.0f);

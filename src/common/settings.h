@@ -13,6 +13,7 @@ struct Settings {
     uint32_t minimap_size = 0;  // 0 large as the game, 1 medium, 2 small, 3 very small
     bool sprint_shake = false;  // the camera bobs and sways while sprinting on foot
     bool fine_aim = true;  // the shoulder camera on its bind
+    bool first_person = false;  // the player's eyes as the camera on foot, its bind turns it on and off
     bool fps_counter = false;  // the frame rate at the top left
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia

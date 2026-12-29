@@ -17,6 +17,7 @@
 
 #include "app/app.h"
 #include "common/fine_aim.h"
+#include "common/first_person.h"
 #include "common/keys.h"
 #include "common/menu.h"
 #include "common/pad_look.h"
@@ -327,6 +328,7 @@ PPC_FUNC(GUEST(PlayerControls_Update)) {
     g_in_vehicle.store(vehicle, std::memory_order_relaxed);
     sr::UpdateWeaponKeys(ctx, StickShown());
     sr::UpdateFineAim(ctx);
+    sr::UpdateFirstPerson(ctx);
 }
 
 namespace {
@@ -367,6 +369,7 @@ void TurnZoomedHeading(double yaw) {
 // the frame's yaw turns on by the mouse's, the camera keeps it as its own; r4 the target's velocity
 PPC_FUNC(GUEST(Camera_Yaw)) {
     g_play.Note();
+    if (sr::FirstPerson()) sr::StopTrailing();
     g_gyro = sr::TakeGyroLook();
     if (StickShown()) {
         g_gyro = {};
@@ -390,7 +393,10 @@ PPC_FUNC(GUEST(Camera_Pitch)) {
     uint32_t raw;
     std::memcpy(&raw, &pitch, 4);
     kernel::W32(at, raw);
+    bool first_person = sr::FirstPerson();
+    if (first_person) sr::SwapPitchLimits();
     GUEST_ORIG(Camera_Pitch)(ctx, base);
+    if (first_person) sr::SwapPitchLimits();
 }
 
 PPC_EXTERN_FUNC(GUEST_ORIG(Radial_Update));

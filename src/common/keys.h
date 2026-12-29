@@ -18,7 +18,7 @@ enum Action : int {
     kLookLeft, kLookRight, kLookBehind, kHorn, kNitrous, kVehicleHomies, kVehicleCancelActivity, kPreviousStation,
     kNextStation, kVehicleMap, kVehiclePause, kNextWeapon, kPreviousWeapon, kWeaponSlot1, kWeaponSlot2, kWeaponSlot3,
     kWeaponSlot4, kWeaponSlot5, kWeaponSlot6, kWeaponSlot7, kWeaponSlot8, kItemUp, kItemRight, kItemDown, kItemLeft,
-    kToggleHud, kNoclip, kDebugConsole,
+    kToggleHud, kFirstPerson, kNoclip, kDebugConsole,
     kActionCount
 };
 constexpr int kFirstVehicleAction = kAccelerate;

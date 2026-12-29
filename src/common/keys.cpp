@@ -102,6 +102,7 @@ constexpr ActionInfo kActions[kActionCount] = {
     {"item_down", "ITEM / ACTION DOWN", VK_F7, 0, Target::Host, 0},
     {"item_left", "ITEM / ACTION LEFT", VK_F8, 0, Target::Host, 0},
     {"toggle_hud", "TOGGLE HUD", 0, 0, Target::Host, 0},
+    {"first_person", "FIRST PERSON", 'B', 0, Target::Host, 0},
     {"noclip", "NOCLIP KEY", VK_F1, 0, Target::Host, 0},
     {"debug_console", "DEBUG CONSOLE", 0, 0, Target::Host, 0},
 };

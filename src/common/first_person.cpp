@@ -35,6 +35,7 @@ constexpr uint32_t kState = 0x1FC;
 constexpr uint32_t kGait = 0x200;
 constexpr uint32_t kModel = 0x238;
 constexpr uint32_t kAlpha = 0x9B4;  // float, the camera fades it as it gets close
+constexpr uint32_t kLeftProp = 0x920;  // of its rig, what the left hand holds
 constexpr uint32_t kStickRight = 0x1144;
 constexpr uint32_t kStickAhead = 0x1148;
 // kState
@@ -51,6 +52,7 @@ constexpr uint32_t kBones = 0xC00;
 constexpr uint32_t kBoneSize = 0x30;
 constexpr uint32_t kBonePlace = 0x24;
 // the same on every human rig
+constexpr uint32_t kChest = 8;
 constexpr uint32_t kNeck = 12;
 constexpr uint32_t kGrip = 33;  // in the right hand
 constexpr uint32_t kHeadBones[] = {17, 43, 44, 49};  // head, both sides of the hair, hood
@@ -271,6 +273,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Mesh_Render));
 PPC_EXTERN_FUNC(GUEST_ORIG(Drawn_InView));
 PPC_EXTERN_FUNC(GUEST_ORIG(World_Push));
 PPC_EXTERN_FUNC(GUEST_ORIG(Shell_Spawn));
+PPC_EXTERN_FUNC(GUEST_ORIG(Anims_PropPlace));
 PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_Place));
 PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_Muzzle));
 PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_ThrowShell));
@@ -286,8 +289,11 @@ void MoveGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) 
     GUEST_ORIG(Weapon_Place)(ctx, base);
     Place to_eyes = Inverse(Eyes());
     Place gun = to_eyes * ReadPlace(place, place + 12);
-    Vec grip = body.at + Turned(body, BoneAt(Anims(ctx, human), kGrip));
-    g_gun = HoldGun(human, gun, to_eyes.at + Turned(to_eyes, grip));
+    uint32_t anims = Anims(ctx, human);
+    Vec grip = body.at + Turned(body, BoneAt(anims, kGrip));
+    uint32_t chest = anims + kBones + kChest * kBoneSize;
+    g_gun = HoldGun(human, gun, to_eyes.at + Turned(to_eyes, grip),
+                    to_eyes * body * ReadPlace(chest + kBonePlace, chest));
     g_gun_moved = GunHeld() > 0 || GunSprint() > 0 || Length(g_gun.at - gun.at) > 0.001f;
     g_game_gun = gun;
 }
@@ -414,6 +420,18 @@ PPC_FUNC(GUEST(Weapon_Place)) {
     uint32_t rows = uint32_t(ctx.r[5]);
     GUEST_ORIG(Weapon_Place)(ctx, base);
     if (g_at_gun || (g_pass == Pass::kArms && HasGun(human))) WritePlace(at, rows, Eyes() * g_gun);
+}
+
+// r4 a prop of the rig, r7 where it is, r8 its rows. A magazine goes with the left hand
+PPC_FUNC(GUEST(Anims_PropPlace)) {
+    uint32_t prop = uint32_t(ctx.r[4]);
+    uint32_t at = uint32_t(ctx.r[7]);
+    uint32_t rows = uint32_t(ctx.r[8]);
+    GUEST_ORIG(Anims_PropPlace)(ctx, base);
+    if (g_pass != Pass::kArms || !g_gun_moved || prop != R32(R32(SYM_Player) + kLeftProp)) return;
+    Place own = ReadPlace(at, rows);
+    Place moved = Eyes() * g_gun * Inverse(Eyes() * g_game_gun) * own;
+    WritePlace(at, rows, Mix(moved, own, GunHeld()));
 }
 
 // flashes, tracers and shells leave the gun the player sees

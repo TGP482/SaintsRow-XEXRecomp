@@ -9,8 +9,8 @@ namespace sr {
 // each camera update: how far to the right and up steps and landings push the eyes
 Vec SwayEyes(uint32_t player);
 
-// each frame drawn: from where the game's pose has the gun and its grip, off the eyes, to where the gun goes
-Place HoldGun(uint32_t player, const Place& gun, Vec grip);
+// each frame drawn: from where the game's pose has the gun, its grip and the chest, off the eyes, to where the gun goes
+Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest);
 
 // how much of the gun is held up at the view, 0 leaves it to the game's pose
 float GunHeld();

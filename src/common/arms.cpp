@@ -216,7 +216,8 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     float firing = std::max({GunFiring(), GunAimed(), GunSprint() * on_gun});
     Place left[kArmBones], right[kArmBones];
     for (uint32_t i = 0; i < kArmBones; i++) {
-        left[i] = Bone(anims, kLeft[i]);
+        // a hand busy with the gun goes along with it
+        left[i] = Mix(move * Bone(anims, kLeft[i]), Bone(anims, kLeft[i]), GunHeld());
         right[i] = posed(kRight[i], firing);
     }
     RunArm(left, eyes * RunningHand(false), GunSprint());

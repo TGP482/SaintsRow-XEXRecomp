@@ -35,6 +35,8 @@ constexpr uint32_t kLastFire = 0x9E;
 // going up and down, stops from a pose
 constexpr uint32_t kLegActions[][2] = {{0x20, 0x3F},   {0x74, 0x75},   {0x122, 0x127},
                                        {0x14C, 0x150}, {0x21F, 0x226}, {0x22F, 0x230}};
+constexpr uint32_t kFirstReload = 0xA4;
+constexpr uint32_t kLastReload = 0xA8;
 // the held item, its gun and that one's type
 constexpr uint32_t kItemType = 8;  // 0 for bare hands
 constexpr uint32_t kItemGun = 0x10;
@@ -85,7 +87,14 @@ constexpr float kStrides = 8.0f;  // until they repeat
 constexpr float kSprintSeconds = 0.3f;
 constexpr float kSprintOutSeconds = 0.5f;
 constexpr float kFistPace = 1.5f;  // swings to a pair of steps
-// brings the game's own poses up into view
+// a reload keeps the grip here, near the middle of the view, as if his chest was turned this far left.
+// Steps swing his real one
+constexpr Vec kShortReload = {0.06f, -0.13f, 0.5f};
+constexpr Vec kLongReload = {0.05f, -0.15f, 0.45f};
+constexpr float kReloadTurn = 32.0f;
+constexpr float kReloadSeconds = 0.5f;
+constexpr int32_t kReloadEnd = 250;  // ms before it is done that the gun starts back
+// brings the game's other poses up into view
 constexpr Vec kLongShift = {-0.09f, 0.14f, 0.37f};
 constexpr Vec kShortShift = {-0.12f, -0.08f, 0.2f};
 
@@ -335,6 +344,7 @@ void TrailView(Trail& t, float seconds) {
 
 Place g_sway;
 Share g_held;
+Share g_reload;
 Share g_aimed;
 bool g_bare = false;
 Share g_firing;
@@ -349,8 +359,14 @@ bool Firing(uint32_t player) {
 bool HandsBusy(uint32_t player) {
     uint32_t action = R32(player + kAction);
     if (int32_t(action) < 0 || Firing(player) || InAir(player)) return false;
+    if (action >= kFirstReload && action <= kLastReload) return false;  // has its own place
     return std::none_of(std::begin(kLegActions), std::end(kLegActions),
                         [&](const auto& legs) { return action >= legs[0] && action <= legs[1]; });
+}
+
+bool Reloading(uint32_t gun) {
+    int32_t done = int32_t(R32(gun + kGunReload));
+    return done >= 0 && done - int32_t(R32(SYM_TimerMs)) > kReloadEnd;
 }
 
 // how the gun moves about the eyes, on top of where it is held
@@ -454,13 +470,13 @@ Place RunningHand(bool right) {
     return g_sway * hand;
 }
 
-float GunHeld() { return g_held.at; }
+float GunHeld() { return g_held.at * (1 - g_reload.at); }
 
 float GunFiring() { return g_firing.at; }
 
 float GunSprint() { return g_sprint.at; }
 
-float GunAimed() { return g_aimed.at; }
+float GunAimed() { return g_aimed.at * (1 - g_reload.at); }
 
 float AimedFov(uint32_t player) {
     uint32_t held = R32(player + XDK_Human_HeldItem);
@@ -477,7 +493,7 @@ void KickGun() {
     g_since_shot = 0.0f;
 }
 
-Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
+Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     static uint32_t last_type = 0;
     static Share lowered;
     static Weight weight;
@@ -496,7 +512,8 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     bool shoots = R32(player + XDK_Human_FootActions) & kGuns;
     bool running = R32(player + kGait) == kSprint || InAir(player);
     lost = shoots || running ? 0.0f : lost + seconds;
-    bool usable = shoots || (lost < kLostSeconds && type && R32(type + kTypeUse) < 2);
+    bool reloading = type && Reloading(item);
+    bool usable = shoots || reloading || (lost < kLostSeconds && type && R32(type + kTypeUse) < 2);
     bool ready = type && usable && kind < std::size(kKicks);
     bool small = kind <= kSmg;
     Vec wanted = small ? kShortShift : kLongShift;
@@ -504,6 +521,11 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     g_sway = Sway(player, kind, seconds);
     Place own = gun;
     own.at = own.at + shift;
+    if (type == last_type) g_reload.Go(reloading ? 1.0f : 0.0f, seconds, kReloadSeconds);
+    else g_reload = {};
+    Place reload = TurnedBy(-kReloadTurn * kDegree, 0, 0) * Inverse(chest) * gun;
+    reload.at = (small ? kShortReload : kLongReload) - Turned(reload, Unturned(gun, grip - gun.at));
+    auto placed = [&] { return Mix(Mix(own, last, g_held.at), g_sway * reload, g_reload.at); };
     if (!ready) {
         g_aimed.Go(0, seconds, kAimSeconds);
         g_held.Go(0, seconds, kHoldSeconds);
@@ -511,7 +533,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
             g_held = {};
             last_type = 0;
         }
-        return Mix(own, last, GunHeld());
+        return placed();
     }
     bool drawn = type != last_type;
     if (drawn) {
@@ -521,16 +543,18 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     }
     last_type = type;
 
-    bool reloading = int32_t(R32(item + kGunReload)) >= 0;
     // the game raises the gun before the first shot, and for fine aim, which goes from and to the carry
     bool raised = R32(player + XDK_Human_PoseFlags) & kRaised;
     if (Firing(player) || (raised && !was_raised && !FineAiming())) g_since_shot = 0.0f;
     was_raised = raised;
     g_since_shot += seconds;
     bool up = g_since_shot < kLinger || (FineAiming() && sights.distance <= 0);
-    bool busy = reloading || HandsBusy(player);
+    bool busy = HandsBusy(player);
     g_held.Go(busy ? 0.0f : 1.0f, seconds, kHoldSeconds);
-    g_aimed.Go(FineAiming() && sights.distance > 0 && !busy ? 1.0f : 0.0f, seconds, kAimSeconds);
+    float aims = FineAiming() && sights.distance > 0 && !busy ? 1.0f : 0.0f;
+    // the aim waits behind a reload, so the gun goes straight there and back and not by the hip
+    if (!reloading) g_aimed.Go(aims, seconds, kAimSeconds);
+    else if (g_reload.at > 0.99f) g_aimed = {aims, 0};
     g_firing.Go(up ? 1.0f : 0.0f, seconds, up ? kFireSeconds : kCarrySeconds);
     lowered.Go(0, seconds, kRaiseSeconds);
     Ease(g_kick, 0, kKickFade, seconds);
@@ -547,14 +571,14 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     Place level = TurnedBy(0, tip * kDegree, 0) * Place{{}, {pose.row[0], pose.row[1], pose.row[2]}};
     level.at = pose.at - Turned(level, Unturned(gun, grip - gun.at));
     level.at = level.at + kLowered * down - Vec{0, 0, kKicks[kind][0] * g_kick};
-    if (GunAimed() > 0) {
+    if (g_aimed.at > 0) {
         const auto& [right, top] = small ? kSideways : kUpright;
         Place aimed = TurnedBy(0, tip * kAimKick * kDegree, 0) * AtEye(sights, right, top);
         aimed.at = aimed.at - Vec{0, 0, kKicks[kind][0] * g_kick};
-        level = Mix(level, aimed, GunAimed());
+        level = Mix(level, aimed, g_aimed.at);
     }
     last = g_sway * level;
-    return Mix(own, last, GunHeld());
+    return placed();
 }
 
 }  // namespace sr

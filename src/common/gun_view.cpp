@@ -31,6 +31,8 @@ constexpr uint32_t kGuns = 0x30;          // XDK_Human_FootActions bits
 constexpr uint32_t kRaised = 0x80000000;  // an XDK_Human_PoseFlags bit, up to shoot
 constexpr uint32_t kFirstFire = 0x7E;     // actions
 constexpr uint32_t kLastFire = 0x9E;
+// first and last of the ones that leave the hands alone: jumps and landings, stops and turns, stops from a pose
+constexpr uint32_t kLegActions[][2] = {{0x24, 0x33}, {0x14C, 0x150}, {0x22F, 0x230}};
 // the held item, its gun and that one's type
 constexpr uint32_t kItemType = 8;  // 0 for bare hands
 constexpr uint32_t kItemGun = 0x10;
@@ -65,6 +67,7 @@ constexpr Swing kLongRun = {{{0.18f, -0.27f, 0.38f},
                             {{0.13f, -0.23f, 0.4f},
                              {{0.76f, 0.34f, 0.56f}, {-0.19f, 0.93f, -0.31f}, {-0.63f, 0.13f, 0.77f}}}};
 constexpr float kSprintSeconds = 0.25f;
+constexpr float kSprintOutSeconds = 0.5f;
 constexpr float kFistPace = 1.5f;  // swings to a pair of steps
 // brings the game's own poses up into view
 constexpr Vec kLongShift = {-0.09f, 0.14f, 0.37f};
@@ -172,14 +175,14 @@ void Step(uint32_t player, float seconds) {
     float speed = std::hypot(feet.x - last.x, feet.z - last.z) / seconds;
     last = feet;
     if (speed > kFastest || InAir(player)) speed = 0;
-    Ease(g_speed, speed, 10.0f, seconds);
+    // the steps die away after a stop
+    Ease(g_speed, speed, speed < g_speed && !InAir(player) ? 5.0f : 10.0f, seconds);
     bool sprinting = R32(player + kGait) == kSprint && R32(player + kState) == kStanding;
-    Slide(g_sprint, sprinting ? 1.0f : 0.0f, seconds, kSprintSeconds);
+    Slide(g_sprint, sprinting ? 1.0f : 0.0f, seconds, sprinting ? kSprintSeconds : kSprintOutSeconds);
 
     // pairs of steps a second at full speed
-    float pairs = 1.31f * g_speed / kJog;
-    if (R32(player + kGait) == kSprint) pairs = 1.41f * g_speed / kSprintSpeed;
-    else if (Crouched(player)) pairs = 0.98f * g_speed / kCrouchWalk;
+    float pairs = Crouched(player) ? 0.98f * g_speed / kCrouchWalk : 1.31f * std::min(g_speed / kJog, 1.0f);
+    pairs = std::lerp(pairs, 1.41f * g_speed / kSprintSpeed, Smooth(g_sprint));
     g_phase = std::fmod(g_phase + kTurn * pairs * seconds, kTurn);
     g_fists = std::fmod(g_fists + kTurn * pairs * kFistPace * seconds, kTurn);
 }
@@ -254,6 +257,13 @@ float g_since_shot = kLinger;
 bool Firing(uint32_t player) {
     uint32_t action = R32(player + kAction);
     return (action >= kFirstFire && action <= kLastFire) || action == R32(player + kStandFire);
+}
+
+bool HandsBusy(uint32_t player) {
+    uint32_t action = R32(player + kAction);
+    if (int32_t(action) < 0 || Firing(player) || InAir(player)) return false;
+    return std::none_of(std::begin(kLegActions), std::end(kLegActions),
+                        [&](const auto& legs) { return action >= legs[0] && action <= legs[1]; });
 }
 
 // how the gun moves about the eyes, on top of where it is held
@@ -368,14 +378,13 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     last_type = type;
 
     bool reloading = int32_t(R32(item + kGunReload)) >= 0;
-    bool acting = int32_t(R32(player + kAction)) >= 0 && !Firing(player) && !InAir(player);
     // the game raises the gun before the first shot
     bool raised = R32(player + XDK_Human_PoseFlags) & kRaised;
     if (Firing(player) || (raised && !was_raised)) g_since_shot = 0.0f;
     was_raised = raised;
     g_since_shot += seconds;
     bool up = g_since_shot < kLinger || FineAiming();
-    bool busy = reloading || acting;
+    bool busy = reloading || HandsBusy(player);
     Slide(g_held, busy ? 0.0f : 1.0f, seconds, kHoldSeconds);
     Slide(g_aimed, FineAiming() && sights.distance > 0 && !busy ? 1.0f : 0.0f, seconds, kAimSeconds);
     Slide(g_firing, up ? 1.0f : 0.0f, seconds, up ? kFireSeconds : kCarrySeconds);

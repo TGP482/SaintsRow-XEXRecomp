@@ -31,8 +31,10 @@ constexpr uint32_t kGuns = 0x30;          // XDK_Human_FootActions bits
 constexpr uint32_t kRaised = 0x80000000;  // an XDK_Human_PoseFlags bit, up to shoot
 constexpr uint32_t kFirstFire = 0x7E;     // actions
 constexpr uint32_t kLastFire = 0x9E;
-// first and last of the ones that leave the hands alone: jumps and landings, stops and turns, stops from a pose
-constexpr uint32_t kLegActions[][2] = {{0x24, 0x33}, {0x14C, 0x150}, {0x22F, 0x230}};
+// first and last of the ones that leave the hands alone: jumps, falls and shuffles, crouching, turns, stops, the gun
+// going up and down, stops from a pose
+constexpr uint32_t kLegActions[][2] = {{0x20, 0x3F},   {0x74, 0x75},   {0x122, 0x127},
+                                       {0x14C, 0x150}, {0x21F, 0x226}, {0x22F, 0x230}};
 // the held item, its gun and that one's type
 constexpr uint32_t kItemType = 8;  // 0 for bare hands
 constexpr uint32_t kItemGun = 0x10;
@@ -110,19 +112,42 @@ constexpr float kMostStep = 0.4f;
 constexpr float kStepSeconds = 0.1f;
 
 constexpr float kHoldSeconds = 0.35f;
-constexpr float kFireSeconds = 0.12f;  // to the firing pose
+constexpr float kFireSeconds = 0.06f;  // to the firing pose
 constexpr float kCarrySeconds = 0.45f;  // and back
 constexpr float kLinger = 1.0f;        // seconds it stays up past a shot
 constexpr float kRaiseSeconds = 0.4f;
 // the gun's weight: it trails its pose and swings past it a little
 constexpr float kStiffness = 26.0f;  // radians a second
+constexpr float kFireStiffness = 65.0f;  // snaps up to shoot
 constexpr float kDamping = 0.6f;
 constexpr float kSpringStep = 0.004f;  // seconds
 constexpr Vec kLowered = {0, -0.25f, -0.05f};
 constexpr float kLoweredTip = -40.0f;  // degrees
-// metres the gun goes
-constexpr Vec kMoving = {0, -0.025f, 0};
-constexpr Vec kCrouching = {0.02f, -0.025f, -0.025f};
+// by class: metres the gun goes on the move and crouched, then the degrees it wanders
+struct Carriage {
+    Vec moving, crouched;
+    float idle;
+};
+constexpr Carriage kCarriages[] = {
+    {{0.025f, -0.025f, 0}, {0.03f, -0.025f, -0.02f}, 0.3f},
+    {{0, -0.025f, 0}, {0.02f, -0.005f, -0.025f}, 0.3f},
+    {{0, -0.025f, 0}, {0.02f, -0.025f, -0.025f}, 0.5f},
+    {{0, -0.043f, 0}, {0.02f, -0.005f, -0.003f}, 0.3f},
+    {{0, -0.025f, 0}, {0.02f, -0.025f, -0.025f}, 0.3f},
+};
+constexpr float kGunBob = 0.35f;  // degrees for an inch of the eyes' bob
+constexpr float kTouchdown = 0.035f;  // seconds without falling any further
+constexpr float kShortestFall = 0.05f;
+// a jump: the gun sinks going up, floats going down and swings to rest once he lands
+constexpr float kHeavy = 0.012f;    // metres for a metre a second
+constexpr float kMostHeavy = 6.0f;  // metres a second
+constexpr float kHeavyTilt = 35.0f;  // degrees a metre
+constexpr float kLiftStiffness = 13.0f;
+constexpr float kLiftDamping = 0.6f;
+constexpr float kLeaveSeconds = 0.2f;  // for the steps to stop, then to start again
+constexpr float kLandSeconds = 0.06f;
+constexpr float kAirSwing = 0.4f;     // of a sprint's arm swing in the air
+constexpr float kLostSeconds = 0.3f;  // the game takes the gun away for a moment around a jump
 constexpr float kKickFade = 12.0f;  // shares a second
 // down the sights
 constexpr float kAimSeconds = 0.25f;
@@ -173,6 +198,8 @@ float g_fists = 0.0f;  // the same for fists and short guns in a sprint
 float g_dip = 0.0f;  // metres a landing has the eyes down
 float g_step = 0.0f;  // metres they are behind the feet on a step
 Share g_sprint;
+bool g_airborne = false;  // off the ground, by the feet
+Share g_air;
 
 float SideBob(float phase, float size) { return std::sin(phase) * size; }
 float UpBob(float phase, float size) {
@@ -200,38 +227,72 @@ void Step(uint32_t player, float seconds) {
     Vec feet = ReadVec(player + kFeet);
     float speed = std::hypot(feet.x - last.x, feet.z - last.z) / seconds;
     last = feet;
-    if (speed > kFastest || InAir(player)) speed = 0;
-    // the steps die away after a stop
-    Ease(g_speed, speed, speed < g_speed && !InAir(player) ? 5.0f : 10.0f, seconds);
-    bool sprinting = R32(player + kGait) == kSprint && R32(player + kState) == kStanding;
+    if (speed > kFastest) speed = 0;
+    // the steps die away after a stop and hold still in the air
+    Ease(g_speed, speed, speed < g_speed ? 5.0f : 10.0f, seconds);
+    // a sprint keeps its pose through a jump
+    static bool sprinting = false;
+    bool running = R32(player + kState) == kStanding || InAir(player);
+    if (!g_airborne) sprinting = running && R32(player + kGait) == kSprint;
     g_sprint.Go(sprinting ? 1.0f : 0.0f, seconds, sprinting ? kSprintSeconds : kSprintOutSeconds);
 
     // pairs of steps a second at full speed
     float pairs = Crouched(player) ? 0.98f * g_speed / kCrouchWalk : 1.31f * std::min(g_speed / kJog, 1.0f);
     pairs = std::lerp(pairs, 1.41f * g_speed / kSprintSpeed, GunSprint());
-    g_phase = std::fmod(g_phase + kTurn * pairs * seconds, kTurn);
-    g_fists = std::fmod(g_fists + kTurn * pairs * kFistPace * seconds, kTurn * kStrides);
+    g_air.Go(g_airborne ? 1.0f : 0.0f, seconds, g_airborne ? kLeaveSeconds : kLandSeconds);
+    g_phase = std::fmod(g_phase + kTurn * pairs * (1 - g_air.at) * seconds, kTurn);
+    float swings = pairs * kFistPace * std::lerp(1.0f, kAirSwing, g_air.at);
+    g_fists = std::fmod(g_fists + kTurn * swings * seconds, kTurn * kStrides);
 }
 
-// down in 0.15 s and back in 0.3, further the longer the fall
+// down in 0.15 s and back in 0.3, further the longer the fall. It starts as the feet touch down, the game only calls it
+// landed a little later
 void Land(uint32_t player, float seconds) {
-    static bool airborne = false;
     static float top = 0.0f;
     static float depth = 0.0f;
     static float since = 1.0f;
+    static float lowest = 0.0f;
+    static float still = 0.0f;
+    static bool touched = false;
     float height = GF(player + kFeet + 4);
     bool in_air = InAir(player);
-    if (in_air) {
-        top = airborne ? std::max(top, height) : height;
-    } else if (airborne) {
+    if (!in_air) touched = false;
+    if (in_air && !touched) {
+        if (!g_airborne || height > top) top = lowest = height;
+        still = height < lowest - 0.001f ? 0.0f : still + seconds;
+        lowest = std::min(lowest, height);
+        touched = top - height > kShortestFall && still > kTouchdown;
+        in_air = !touched;
+    } else {
+        in_air = false;
+    }
+    if (!in_air && g_airborne) {
         float inches = (top - height) / kInch;
         depth = inches < 12 ? 0.0f : std::min((inches - 12) / 26 * 4 + 4, 24.0f) * kInch;
         since = 0.0f;
     }
-    airborne = in_air;
+    g_airborne = in_air;
     since += seconds;
     float share = since < 0.15f ? since / 0.15f : std::max(0.0f, 1 - (since - 0.15f) / 0.3f);
     g_dip = depth * share;
+}
+
+// metres a jump and the landing move the gun up
+float Lift(uint32_t player, float seconds) {
+    static float last = 0.0f, rise = 0.0f;
+    static float at = 0.0f, speed = 0.0f;
+    float height = GF(player + kFeet + 4);
+    float now = g_airborne ? std::clamp((height - last) / seconds, -kMostHeavy, kMostHeavy) : 0.0f;
+    last = height;
+    Ease(rise, now, 15.0f, seconds);
+    float to = -kHeavy * rise - 0.25f * g_dip;
+    int steps = int(std::ceil(seconds / kSpringStep));
+    float step = seconds / steps;
+    for (int i = 0; i < steps; i++) {
+        speed += ((to - at) * kLiftStiffness - speed * 2 * kLiftDamping) * kLiftStiffness * step;
+        at += speed * step;
+    }
+    return at;
 }
 
 // the eyes go up a step a little after the feet
@@ -293,7 +354,8 @@ bool HandsBusy(uint32_t player) {
 }
 
 // how the gun moves about the eyes, on top of where it is held
-Place Sway(uint32_t player, float seconds) {
+Place Sway(uint32_t player, uint32_t kind, float seconds) {
+    const Carriage& carriage = kCarriages[std::min<size_t>(kind, std::size(kCarriages) - 1)];
     static Trail trail;
     static float moving = 0.0f;
     static float crouch = 0.0f;
@@ -304,17 +366,18 @@ Place Sway(uint32_t player, float seconds) {
     Ease(crouch, crouched ? 1.0f : 0.0f, 6.0f, seconds);
     time = std::fmod(time + seconds, 20.0f * std::numbers::pi_v<float>);
 
-    float idle = std::lerp(0.3f, 0.24f, crouch);  // degrees
+    float idle = carriage.idle * std::lerp(1.0f, 0.8f, crouch);
     Bob bob = BobSize(crouched);
-    float side = bob.side / kInch * 0.16f;
-    float up = bob.up / kInch * 0.16f;
+    float side = bob.side / kInch * kGunBob;
+    float up = bob.up / kInch * kGunBob;
     float phase = g_phase + kTurn / 8;
     float yaw = trail.yaw + idle * std::sin(0.7f * time) + SideBob(phase, side);
-    float pitch = trail.pitch + idle * std::sin(time) + UpBob(phase, up);
+    float lift = Lift(player, seconds);
+    float pitch = trail.pitch + idle * std::sin(time) + UpBob(phase, up) + lift * kHeavyTilt;
     float roll = idle * std::sin(0.5f * time) + std::min(0.0f, SideBob(phase - 0.471f, 1.5f * side));
     float turns = std::lerp(1.0f, kAimSway, GunAimed()) * kDegree;
     Place p = TurnedBy(yaw * turns, pitch * turns, roll * turns);
-    p.at = kMoving * moving + kCrouching * crouch + Vec{trail.right, trail.up - 0.25f * g_dip, 0};
+    p.at = carriage.moving * moving + carriage.crouched * crouch + Vec{trail.right, trail.up + lift, 0};
     p.at = p.at * (1 - GunAimed());
     return p;
 }
@@ -351,14 +414,14 @@ struct Weight {
     Place at;
     Vec speed[3]{};
 
-    void Follow(const Place& pose, float seconds) {
+    void Follow(const Place& pose, float stiffness, float seconds) {
         int steps = int(std::ceil(seconds / kSpringStep));
         float step = seconds / steps;
         const Vec to[] = {pose.at, pose.row[1], pose.row[2]};
         Vec* parts[] = {&at.at, &at.row[1], &at.row[2]};
         for (int i = 0; i < steps; i++) {
             for (int k = 0; k < 3; k++) {
-                Vec pull = (to[k] - *parts[k]) * (kStiffness * kStiffness) - speed[k] * (2 * kDamping * kStiffness);
+                Vec pull = (to[k] - *parts[k]) * (stiffness * stiffness) - speed[k] * (2 * kDamping * stiffness);
                 speed[k] = speed[k] + pull * step;
                 *parts[k] = *parts[k] + speed[k] * step;
             }
@@ -374,8 +437,8 @@ struct Weight {
 Vec SwayEyes(uint32_t player) {
     float seconds = FrameSeconds();
     if (seconds > 0) {
-        Step(player, seconds);
         Land(player, seconds);
+        Step(player, seconds);
         TakeStep(player, seconds);
     }
     Bob bob = BobSize(Crouched(player));
@@ -429,13 +492,16 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     uint32_t type = item ? R32(item + kGunType) : 0;
     uint32_t kind = type ? R32(type + kTypeClass) : 0;
     // a sprint and a jump take the shooting bits away
+    static float lost = 0.0f;
+    bool shoots = R32(player + XDK_Human_FootActions) & kGuns;
     bool running = R32(player + kGait) == kSprint || InAir(player);
-    bool usable = (R32(player + XDK_Human_FootActions) & kGuns) || (running && type && R32(type + kTypeUse) < 2);
+    lost = shoots || running ? 0.0f : lost + seconds;
+    bool usable = shoots || (lost < kLostSeconds && type && R32(type + kTypeUse) < 2);
     bool ready = type && usable && kind < std::size(kKicks);
     bool small = kind <= kSmg;
     Vec wanted = small ? kShortShift : kLongShift;
     Ease(shift, ready ? wanted : Vec{}, 1 / kHoldSeconds, seconds);
-    g_sway = Sway(player, seconds);
+    g_sway = Sway(player, kind, seconds);
     Place own = gun;
     own.at = own.at + shift;
     if (!ready) {
@@ -474,7 +540,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip) {
     Place pose = Mix(carry, small ? kShortFire : kLongFire, GunFiring());
     pose = Mix(pose, small ? SwungFist(g_fists + kTurn / 2) : SwungLongGun(g_phase + kTurn / 2), GunSprint());
     if (drawn) weight = {pose};
-    weight.Follow(pose, seconds);
+    weight.Follow(pose, up ? kFireStiffness : kStiffness, seconds);
     pose = weight.at;
     float down = lowered.at;
     float tip = kLoweredTip * down + kKicks[kind][1] * g_kick;

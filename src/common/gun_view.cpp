@@ -47,6 +47,9 @@ constexpr uint32_t kGroundAttack = 0x7C;  // on somebody who lies there
 constexpr uint32_t kLastAttack = 0x7D;
 constexpr uint32_t kFirstThrow = 0xF2;
 constexpr uint32_t kLastThrow = 0xF7;
+constexpr uint32_t kFirstConsume = 0x12B;
+constexpr uint32_t kLastConsume = 0x13C;
+constexpr uint32_t kConsumed = 0x94C;  // what he eats, drinks or smokes, 0 once he threw it away
 // the held item, its gun and that one's type
 constexpr uint32_t kItemType = 8;  // 0 for bare hands
 constexpr uint32_t kItemGun = 0x10;
@@ -426,6 +429,66 @@ constexpr float kPassSeconds = 0.13f;
 constexpr float kPassUp = 0.02f;
 constexpr float kPassWorks[] = {3.05f, 4.4f};
 constexpr float kShutsBy = 0.2f;  // of the way over, a hand on it
+// on the body of a bottle, the three there are have the same one, then a carton, a cup, a bong, a pipe with a
+// thumb over its bowl to light it, and food
+constexpr Grasp kOnBottle = {
+    {{0.017f, -0.14f, -0.097f}, {{0.811f, 0.163f, 0.561f}, {0.584f, -0.178f, -0.792f}, {-0.029f, 0.97f, -0.239f}}},
+    {-0.08f, -0.01f, -0.08f, 0.05f, {0.46f, 0.78f, 0.42f}, {0.76f, 0.62f, 0.18f}}};
+constexpr Grasp kOnCarton = {
+    {{0.112f, -0.054f, -0.046f}, {{0.279f, 0.108f, 0.954f}, {0.96f, -0.051f, -0.275f}, {0.019f, 0.993f, -0.118f}}},
+    {-0.05f, 0.12f, 0.02f, 0.36f, {0.5f, 0.71f, 0.49f}, {0.88f, 0.46f, 0.16f}}};
+constexpr Grasp kOnCup = {
+    {{0.051f, 0, -0.096f}, {{0.818f, 0.305f, 0.488f}, {0.559f, -0.219f, -0.8f}, {-0.137f, 0.927f, -0.35f}}},
+    {-0.04f, 0.02f, -0.2f, -0.15f, {0.41f, 0.79f, 0.46f}, {0.34f, 0.79f, 0.52f}}};
+constexpr Grasp kOnBong = {
+    {{0.039f, 0.005f, -0.088f}, {{0.683f, 0.153f, 0.714f}, {0.727f, -0.054f, -0.684f}, {-0.066f, 0.987f, -0.148f}}},
+    {0.42f, 0.87f, 0.2f, 0.86f, {0.76f, 0.49f, 0.42f}, {0.75f, 0.51f, 0.42f}}};
+constexpr Grasp kOnPipe = {
+    {{0.055f, -0.003f, -0.097f}, {{0.838f, -0.148f, 0.525f}, {0.545f, 0.231f, -0.806f}, {-0.002f, 0.962f, 0.274f}}},
+    {1.36f, 2.24f, 0.99f, 1.43f, {0.89f, 0.4f, 0.24f}, {0.85f, 0.46f, 0.25f}}};
+constexpr Grasp kLightsPipe = {
+    {{-0.058f, -0.034f, 0.123f}, {{-0.38f, 0.626f, -0.681f}, {-0.362f, 0.577f, 0.732f}, {0.851f, 0.525f, 0.008f}}},
+    {1.25f, 2.75f, 0.95f, 2.3f, {0.78f, 0.3f, 0.55f}, {0.85f, 0.45f, 0.28f}}};
+constexpr Grasp kOnFood = {
+    {{0.045f, -0.008f, -0.048f}, {{0.155f, 0.204f, 0.967f}, {0.988f, -0.035f, -0.151f}, {0.003f, 0.978f, -0.207f}}},
+    {-0.05f, 0.04f, 0.03f, 0.16f, {0.62f, 0.75f, 0.24f}, {0.85f, 0.53f, 0.03f}}};
+constexpr Grasp kLeftOnFood = {
+    {{-0.171f, -0.067f, -0.071f}, {{0.083f, 0.381f, -0.921f}, {-0.881f, -0.404f, -0.246f}, {-0.466f, 0.831f, 0.303f}}},
+    {-0.1f, -0.07f, 0.03f, 0.18f, {0.59f, 0.8f, 0.1f}, {0.64f, 0.77f, -0.02f}}};
+// He eats, drinks and smokes as the game's own animation has him, off his face by this much so he sees it. There he
+// looks down at some of it, which tilts it up, and to the side, which turns it straight. By the last action of each
+struct Sip {
+    float up, turned;  // degrees
+};
+struct OffFace {
+    uint32_t last;
+    Vec turned;  // degrees up, to the side and over
+    Vec by;
+    Sip sip;  // more of that by the end of one, the animation swings a bottle right up and round
+    const Grasp* right = nullptr;
+    const Grasp* left = nullptr;
+};
+constexpr OffFace kOffFace[] = {
+    {0x12B, {0, 75, 0}, {-0.03f, -0.13f, 0.44f}, {-30, 50}, &kOnBottle},           // a bottle
+    {0x12C, {0, 20, 0}, {0, -0.13f, 0.26f}, {-12, 0}, &kOnBottle},                 // on the move
+    {0x12D, {0, 45, 0}, {-0.03f, -0.13f, 0.44f}, {0, 38}, &kOnCarton},             // a carton
+    {0x12E, {0, 0, 0}, {0, -0.13f, 0.34f}, {0, 0}, &kOnCarton},                    // on the move
+    {0x12F, {20, 30, 0}, {-0.02f, -0.05f, 0.38f}, {0, 0}},                         // a joint
+    {0x130, {20, 12, 0}, {-0.02f, -0.05f, 0.38f}, {0, 0}},                         // on the move
+    {0x131, {20, 30, 0}, {-0.02f, -0.05f, 0.38f}, {0, 0}},                         // a blunt
+    {0x132, {20, 12, 0}, {-0.02f, -0.05f, 0.38f}, {0, 0}},                         // on the move
+    {0x134, {72, 0, 0}, {-0.02f, -0.075f, -0.05f}, {0, 0}, &kOnBong},              // a bong
+    {0x136, {0, 0, 0}, {-0.01f, 0.027f, 0.14f}, {0, 0}, &kOnPipe, &kLightsPipe},   // a pipe
+    {0x138, {45, 0, 28}, {-0.03f, -0.05f, 0.2f}, {0, 0}, &kOnFood, &kLeftOnFood},  // food
+    {0x139, {45, 0, 0}, {-0.03f, -0.05f, 0.2f}, {0, 0}, &kOnFood, &kLeftOnFood},   // crouched
+    {0x13A, {0, 42, 0}, {-0.03f, -0.13f, 0.44f}, {-12, 15}, &kOnCup},              // a cup
+    {0x13C, {0, 0, 0}, {0, -0.13f, 0.34f}, {-8, 0}, &kOnCup},                      // on the move or crouched
+};
+constexpr float kSips = 0.6f;            // seconds into the animation
+constexpr float kSipSeconds = 1.4f;
+constexpr float kLetGoOfMeal = 0.15f;    // seconds
+constexpr float kMealTurns = 10.0f;      // a second, from one of those to the next
+constexpr float kPutAwaySeconds = 0.2f;  // for what he had in his hands
 constexpr float kLetGoSeconds = 0.4f;
 // what keeps an idle loose: the top and barrel trail the grip, and his hand is never quite still
 constexpr float kTopTrails = 0.55f;  // of the grip's stiffness
@@ -651,6 +714,7 @@ constexpr float kDamping = 0.6f;
 constexpr float kSpringStep = 0.004f;  // seconds
 constexpr Vec kLowered = {0, -0.25f, -0.05f};
 constexpr float kLoweredTip = -40.0f;  // degrees
+constexpr float kMeleeLowered = 2.0f;  // times both, a bat is long
 // by class: metres the gun goes on the move and crouched, then the degrees it wanders
 struct Carriage {
     Vec moving, crouched;
@@ -904,6 +968,10 @@ bool g_launcher = false;
 uint32_t g_melee_hands = 0;
 bool g_hand_hangs = false;
 bool g_hand_empty = false;
+bool g_puts_away = false;  // to eat, drink or smoke
+bool g_consumes = false;
+Meal g_meal;
+Share g_meal_held;
 float g_hand_open = 0.0f;  // 0 to 1 while an idle has it in the air
 Place g_flipped;           // off where his hand would have it
 LeftHand g_left_hand;
@@ -951,8 +1019,11 @@ bool Throws(uint32_t action) { return action >= kFirstThrow && action <= kLastTh
 
 bool Attacks(uint32_t action) { return (action >= kFirstAttack && action <= kLastAttack) || Throws(action); }
 
+bool Consumes(uint32_t action) { return action >= kFirstConsume && action <= kLastConsume; }
+
 bool HandsBusy(uint32_t player) {
     uint32_t action = R32(player + kAction);
+    if (Consumes(action)) return false;  // what he had goes away first
     bool fires = Firing(player) && !g_melee_hands;
     if (int32_t(action) < 0 || fires || InAir(player)) return false;
     if (action >= kFirstReload && action <= kLastReload) return false;  // has its own place
@@ -1282,6 +1353,12 @@ bool FreeHandHangs() { return g_hand_hangs; }
 
 bool HandEmpty() { return g_hand_empty; }
 
+bool PutsAway() { return g_puts_away; }
+
+bool Consumes() { return g_consumes; }
+
+const Meal& MealHands() { return g_meal; }
+
 float HandOpen() { return g_hand_open; }
 
 float PumpedBack() { return g_pumped; }
@@ -1360,6 +1437,16 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     uint32_t type = item ? R32(item + kGunType) : 0;
     if (!type && Throws(R32(player + kAction))) type = last_type;  // the last one he had is on its way
     uint32_t kind = type ? R32(type + kTypeClass) : 0;
+    static float consuming = 0.0f;  // seconds
+    bool consumes = Consumes(R32(player + kAction));
+    consuming = consumes ? consuming + seconds : 0.0f;
+    g_puts_away = consumes && type && consuming < kPutAwaySeconds;
+    g_consumes = consumes && !g_puts_away;
+    if (g_consumes) {
+        item = type = kind = 0;
+        g_bare = true;
+        g_sprint = {};
+    }
     bool melee = type && R32(type + kTypeUse) >= kThrows;
     const Place& melee_carry = MeleeCarry(kind);
     bool bat = kind == kBat;
@@ -1389,6 +1476,34 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     SettleKick(item, kind, seconds);
     Place own = gun;
     own.at = own.at + shift;
+    static Vec off_face{}, turned{}, sip{};
+    static Share faces;  // it eases out, he can be hit with a bottle at his mouth
+    if (g_consumes) {
+        uint32_t meal = R32(player + kAction);
+        auto off = std::find_if(std::begin(kOffFace), std::end(kOffFace),
+                                [&](const OffFace& face) { return meal <= face.last; });
+        // he can walk off or stop halfway
+        float rate = faces.at < 1 ? 1 / seconds : kMealTurns;
+        Ease(off_face, off->by, rate, seconds);
+        Ease(turned, off->turned, rate, seconds);
+        float sips = Eased((doing.into - kSips) / kSipSeconds);
+        Ease(sip, {off->sip.up * sips, off->sip.turned * sips, 0}, rate, seconds);
+        g_meal.right = off->right;
+        g_meal.left = off->left;
+        faces = {1, 0};
+    } else {
+        faces.Go(0, seconds, kHoldSeconds);
+    }
+    if (g_consumes && R32(player + kConsumed)) g_meal_held = {1, 0};
+    else g_meal_held.Go(0, seconds, kLetGoOfMeal);
+    g_meal.held = g_meal_held.at;
+    if (faces.at > 0) {
+        Vec by = turned * kDegree;
+        Vec more = sip * kDegree;
+        Place about_hand =
+            Place{grip} * TurnedBy(0, more.x, 0) * TurnedBy(-by.y - more.y, 0, by.z) * Place{grip * -1};
+        own = Mix(own, g_sway * Place{off_face} * TurnedBy(0, by.x, 0) * about_hand * gun, faces.at);
+    }
     if (type == last_type) WorkPump(reloading, doing.into);
     else g_reload = {};
     g_reload.Go(type == last_type && reloading && Loads() ? 1.0f : 0.0f, seconds, kReloadSeconds);
@@ -1461,7 +1576,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     if (!reloading) Aim(aims, seconds);
     else if (g_reload.at > 0.99f) Aim(aims, kAimSeconds);
     g_firing.Go(up ? 1.0f : 0.0f, seconds, up ? kFireSeconds : kCarrySeconds);
-    lowered.Go(0, seconds, kRaiseSeconds);
+    lowered.Go(consumes ? 1.0f : 0.0f, seconds, consumes ? kPutAwaySeconds : kRaiseSeconds);
 
     Place carry = kind == kSmg ? kSmgCarry : small ? kShortCarry : kLongCarry;
     Place pose = Mix(carry, small ? kShortFire : kLongFire, GunFiring());
@@ -1571,7 +1686,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     weight.Follow(pose, snaps || hits ? kFireStiffness : kStiffness, trails, seconds);
     g_turning = std::min(Length(weight.speed[1]) + Length(weight.speed[2]), kTurnsFast) / kTurnsFast * g_look.at;
     pose = weight.at;
-    float down = lowered.at;
+    float down = lowered.at * (melee ? kMeleeLowered : 1);
     float tip = kLoweredTip * down * kDegree;
     Place hold = TurnedBy(0, tip, 0);
     hold.at = pose.at + kLowered * down;

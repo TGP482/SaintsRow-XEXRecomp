@@ -274,6 +274,7 @@ Weapon_Muzzle                        = 0  # no first person in the demo
 Anims_PropPlace                      = 0  # no first person in the demo
 Weapon_Place                         = 0  # no first person in the demo
 Weapon_ThrowShell                    = 0  # no first person in the demo
+Consumable_ThrowEmpty                = 0  # no first person in the demo
 Component_Render                     = 0  # no first person in the demo
 Human_PickPose                       = 0  # no first person in the demo
 ShadowVolume_Setup                   = 0  # no first person in the demo

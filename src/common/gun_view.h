@@ -83,7 +83,21 @@ float GunReloads();
 uint32_t MeleeHands();
 bool FreeHandHangs();  // the other one isn't doing anything
 bool HandEmpty();      // what he had in it is thrown
+bool PutsAway();       // it goes down before he eats, drinks or smokes
+bool Consumes();       // and that is what his hands do now
 float HandOpen();      // 0 to 1 while an idle has that in the air
+
+// a hand on what he eats or drinks, its wrist off that
+struct Grasp {
+    Place wrist;
+    Fingers closed;
+};
+struct Meal {
+    const Grasp* right = nullptr;  // none for what the animation has him hold well
+    const Grasp* left = nullptr;
+    float held = 0.0f;  // 0 to 1
+};
+const Meal& MealHands();
 
 // 0 to 1 with the pump back, of the gun in hand
 float PumpedBack();

@@ -91,7 +91,12 @@ constexpr float kRegrip = 0.25f;   // radians his fingers open while the gun tur
 // palm, radians. Square to it the wrist would bend over
 constexpr float kElbowsOut = 0.15f;
 constexpr float kElbowsUp = 0.1f;
+constexpr float kShoulderAlong = 0.8f;  // of how far a meal is off his face, more would show it
+constexpr float kArmTurns = 0.7f;  // of how far a meal is turned
 constexpr float kSlant = 0.44f;
+// metres from the food, a left hand on it and one that isn't
+constexpr float kOnFood = 0.07f;
+constexpr float kOffFood = 0.2f;
 constexpr float kToHandle = 0.085f;  // metres from the wrist
 constexpr float kMostBent = 0.6f;  // a wrist in a reload or at a car door
 
@@ -367,6 +372,14 @@ void Curl(uint32_t anims, const uint32_t (&arm)[kArmBones], Place (&bones)[kArmB
     close(kThumb, turned(to.thumb), turned(to.thumb_tip));
 }
 
+// takes a hand to a thing and closes it on that
+void TakeHold(uint32_t anims, const uint32_t (&arm)[kArmBones], Place (&bones)[kArmBones], const Place& thing,
+              const Grasp& grasp, float share) {
+    Place turn = Mix(bones[kWrist], thing * grasp.wrist, share) * Inverse(bones[kWrist]);
+    for (uint32_t i = kWrist; i < kArmBones; i++) bones[i] = turn * bones[i];
+    Curl(anims, arm, bones, grasp.closed, share);
+}
+
 // three fingers let go that much, the thumb and index finger keep the gun
 Fingers Opened(Fingers grip, float by) {
     grip.knuckles -= by * 0.4f;
@@ -495,7 +508,7 @@ Place OffReady(PPCContext& ctx, uint32_t model, uint32_t anims) {
 }
 
 void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun,
-              const Place& held) {
+              const Place& held, const Place& prop) {
     const Holds& holds = StandingHolds(ctx, model, anims);
     const Hold& carry = holds.carry;
     const Hold& fire = holds.fire;
@@ -581,10 +594,21 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     }
     Fingers around = Opened(LeftFingers(), GunTurning() * kRegrip);
     Curl(anims, kLeft, left, around, on_gun * steady * std::lerp(1.0f, busy, GunWorked()));
+    const Meal& meal = MealHands();
+    if (meal.held > 0) {
+        if (meal.right) TakeHold(anims, kRight, right, move * prop, *meal.right, meal.held);
+        if (meal.left) {
+            // it comes to the food and leaves as the animation has it
+            float off = Length((move * prop * meal.left->wrist).at - left[kWrist].at);
+            float on = std::clamp((kOffFood - off) / (kOffFood - kOnFood), 0.0f, 1.0f);
+            TakeHold(anims, kLeft, left, move * prop, *meal.left, on * meal.held);
+        }
+    }
     // from under the view, or the game's bent elbows come up into it
     for (bool right_one : {false, true}) {
         float works = handled > 0 ? 1.0f : 0.0f;
         if (right_one) works = std::max(spins, GunLooked() * kOwnElbow);
+        if (Consumes()) works = 1;
         if (melee && (right_one || melee == 2)) works = steady;
         float from_below = std::max(GunSwung(), works);
         bool hangs = melee == 1 && !right_one && handled <= 0;
@@ -599,12 +623,21 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
             out = Unit({right_one || melee == 2 ? side : 0, -1, 0});
             if (right_one || melee == 2) SlantHand(bones, kSlant * steady);
         }
+        if (Consumes()) {
+            // his elbow goes where the animation has it, or the wrist folds
+            Vec wrist = Bone(anims, arm[kWrist]).at;
+            Vec from = Bone(anims, arm[0]).at;
+            Place turned = Mix(Place{}, Place{{}, {move.row[0], move.row[1], move.row[2]}}, kArmTurns);
+            shoulder = Mix(shoulder, bones[kWrist].at + Turned(turned, from - wrist), kShoulderAlong);
+            out = Unit(Turned(turned, Bone(anims, arm[kElbow]).at - from));
+        }
         Place reach[kArmBones];
         std::copy(std::begin(bones), std::end(bones), reach);
         Vec missed = ReachArm(reach, shoulder, bones[kWrist], 1, out);
         ReachArm(reach, shoulder - missed, bones[kWrist], 1, out);
-        if (melee || (!right_one && handled > 0)) SquareElbow(anims, arm, reach);
-        if (melee || !right_one) TwistForearm(reach, melee ? 1.0f : handled);
+        if (melee || Consumes() || (!right_one && handled > 0)) SquareElbow(anims, arm, reach);
+        if (melee || Consumes()) TwistForearm(reach, 1);
+        else if (!right_one) TwistForearm(reach, handled);
         for (uint32_t i = 0; i < kArmBones; i++) bones[i] = Mix(bones[i], reach[i], from_below);
     }
     float reloads = GunReloads();

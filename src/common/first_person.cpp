@@ -41,6 +41,8 @@ constexpr uint32_t kHandle = 0x44;
 constexpr uint32_t kState = 0x1FC;
 constexpr uint32_t kPlays = 0x2F8;  // the action's track, then its number from bit 8
 constexpr uint32_t kGait = 0x200;
+constexpr uint32_t kConsumed = 0x94C;   // the item he eats, drinks or smokes
+constexpr uint32_t kHandTaken = 0x918;  // u8, the gun in it isn't drawn
 constexpr uint32_t kModel = 0x238;
 constexpr uint32_t kAlpha = 0x9B4;  // float, the camera fades it as it gets close
 constexpr uint32_t kFades = 0xD4;
@@ -130,6 +132,7 @@ thread_local Pass g_pass = Pass::kWhole;
 Place g_gun;
 Place g_game_gun;
 Place g_grip;  // g_gun without its spin around a finger, his hands stay on that
+Place g_prop;  // what his right hand has, off his body
 bool g_gun_moved = false;  // the two differ
 HeldGun g_car_gun;         // the same from a seat, off his place. A fast car would leave one off the eyes behind
 thread_local bool g_at_gun = false;  // the game asks for its muzzle or a shell's way out
@@ -284,10 +287,18 @@ Place BonePlace(uint32_t anims, uint32_t bone) {
     return ReadPlace(at + kBonePlace, at);
 }
 
+// as a save loads he is taken apart and made again, the loader's thread does some of it
+bool HasAnims(uint32_t human) {
+    if (R32(SYM_LoadResult) != 1) return false;
+    uint32_t model = R32(human + kModel);
+    return model && int32_t(R32(model + kAnims)) >= 0;
+}
+
 bool FirstPerson() {
     uint32_t type = R32(SYM_Camera);
     bool turned = type == kFollowCamera || type == kShoulderCamera;
-    return g_on && turned && R32(SYM_Player) && !R8(SYM_CutsceneOn);
+    uint32_t player = R32(SYM_Player);
+    return g_on && turned && player && !R8(SYM_CutsceneOn) && HasAnims(player);
 }
 
 void UpdateFirstPerson() {
@@ -336,6 +347,7 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Anims_PropPlace));
 PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_Place));
 PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_Muzzle));
 PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_ThrowShell));
+PPC_EXTERN_FUNC(GUEST_ORIG(Consumable_ThrowEmpty));
 
 namespace {
 
@@ -392,6 +404,20 @@ sr::Action Doing(PPCContext& ctx, uint32_t human, uint32_t anims) {
     return doing;
 }
 
+// off its body, where the game's pose has what it holds
+Place RightProp(PPCContext& ctx, uint8_t* base, uint32_t human) {
+    static const uint32_t place = mem::AllocSystem(96);
+    WritePlace(place, place + 12, Place{});
+    ctx.r[3] = R32(R32(human + kModel) + kAnims);
+    ctx.r[4] = R32(human + kRightProp);
+    ctx.r[5] = place;
+    ctx.r[6] = place + 12;
+    ctx.r[7] = place + 48;
+    ctx.r[8] = place + 60;
+    GUEST_ORIG(Anims_PropPlace)(ctx, base);
+    return ReadPlace(place + 48, place + 60);
+}
+
 // the player stands at body, held to the eyes
 void MoveGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) {
     static const uint32_t place = mem::AllocSystem(48);
@@ -410,6 +436,7 @@ void MoveGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) 
     g_gun = g_grip * SpunGun();
     g_gun_moved = GunHeld() > 0 || GunSprint() > 0 || Length(g_gun.at - gun.at) > 0.001f;
     g_game_gun = gun;
+    if (MealHands().held > 0) g_prop = RightProp(ctx, base, human);
 }
 
 // 0 with no gun in hand
@@ -450,7 +477,7 @@ void MoveArms(PPCContext& ctx, uint32_t human) {
     uint32_t model = R32(human + kModel);
     if (!g_gun_moved || !R32(model + kPalette)) return;
     uint32_t anims = Anims(ctx, human);
-    PoseArms(ctx, model, anims, EyesOnBody(anims), g_game_gun, g_grip);
+    PoseArms(ctx, model, anims, EyesOnBody(anims), g_game_gun, g_grip, g_prop);
 }
 
 // the player's, held to the eyes
@@ -517,8 +544,14 @@ PPC_FUNC(GUEST(Human_Render)) {
         // it stays in hand until it is down
         W32(human + XDK_Human_PoseFlags, pose_flags | kGunRaised);
         W32(human + kFades, flags & ~kGunHidden);
-    } else if (!sr::ByHead() && sr::HandEmpty()) {
+    } else if (!sr::ByHead() && (sr::HandEmpty() || sr::Consumes())) {
         W32(human + kFades, flags | kGunHidden);
+    }
+    uint32_t consumed = R32(human + kConsumed);
+    uint8_t taken = R8(human + kHandTaken);
+    if (!sr::ByHead() && sr::PutsAway()) {
+        W32(human + kConsumed, 0);
+        W8(human + kHandTaken, 0);
     }
     ctx.r[3] = human;
     GUEST_ORIG(Human_Render)(ctx, base);
@@ -526,6 +559,8 @@ PPC_FUNC(GUEST(Human_Render)) {
     g_pass = Pass::kWhole;
     W32(human + XDK_Human_PoseFlags, pose_flags);
     W32(human + kFades, flags);
+    W32(human + kConsumed, consumed);
+    W8(human + kHandTaken, taken);
     WritePlace(human + kPosition, human + kRows, place);
     W32(palette_at, palette);
     W32(human + kAlpha, alpha);
@@ -601,7 +636,7 @@ PPC_FUNC(GUEST(Weapon_Place)) {
     if (g_at_gun || (OwnView() && HasGun(human))) WritePlace(at, rows, GunAt(human));
 }
 
-// r4 a prop of the rig, r7 where it is, r8 its rows. A magazine goes with the left hand
+// r4 a prop of the rig, r7 where it is, r8 its rows. A magazine goes with the left hand, food and drinks with the right
 PPC_FUNC(GUEST(Anims_PropPlace)) {
     uint32_t prop = uint32_t(ctx.r[4]);
     uint32_t at = uint32_t(ctx.r[7]);
@@ -616,7 +651,8 @@ PPC_FUNC(GUEST(Anims_PropPlace)) {
         WritePlace(at, rows, body * g_car_gun.to * Inverse(body * g_car_gun.from) * own);
         return;
     }
-    if (prop != R32(player + kLeftProp)) return;
+    bool eats = sr::Consumes() && prop == R32(player + kRightProp);
+    if (prop != R32(player + kLeftProp) && !eats) return;
     if (GunLeftHand().magazine) return WritePlace(at, rows, LevelEyes() * g_gun * GunLeftHand().magazine_at);
     Place moved = LevelEyes() * g_gun * Inverse(LevelEyes() * g_game_gun) * own;
     WritePlace(at, rows, Mix(moved, own, GunHeld() * (1 - std::max(GunWorked(), GunHandled()))));
@@ -636,6 +672,12 @@ PPC_FUNC(GUEST(Weapon_Muzzle)) {
 PPC_FUNC(GUEST(Weapon_ThrowShell)) {
     g_at_gun = HasGun(uint32_t(ctx.r[3]));
     GUEST_ORIG(Weapon_ThrowShell)(ctx, base);
+    g_at_gun = false;
+}
+
+PPC_FUNC(GUEST(Consumable_ThrowEmpty)) {
+    g_at_gun = HasGun(uint32_t(ctx.r[3])) && sr::Consumes();
+    GUEST_ORIG(Consumable_ThrowEmpty)(ctx, base);
     g_at_gun = false;
 }
 

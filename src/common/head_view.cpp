@@ -381,6 +381,11 @@ void PlaceHeadView(PPCContext& frame) {
         left = 0;
         return;
     }
+    if (g_shown && int32_t(R32(SYM_PauseDepth)) > 0) {
+        // the world stands still, and the view with it
+        WritePlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows, g_view);
+        return;
+    }
     PPCContext ctx = frame;  // the frame's own registers are in use
     float seconds = std::min(GF(SYM_FrameTime), kLongestFrame);
     Body kind = BodyOf(player);

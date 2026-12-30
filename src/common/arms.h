@@ -15,8 +15,9 @@ struct SteeringWheel;
 Place OffReady(PPCContext& ctx, uint32_t model, uint32_t anims);
 
 // writes the arms' bones of the model's palette. The eyes are off the body's middle, and off them gun is where the
-// game's pose has it and held where it goes
-void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun, const Place& held);
+// game's pose has it and held where it goes. The prop is what his right hand has in that pose, off the body too
+void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun, const Place& held,
+              const Place& prop);
 
 // a gun off its owner's place, where the game's pose has it and where it is held
 struct HeldGun {

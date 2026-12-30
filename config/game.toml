@@ -245,6 +245,7 @@ Anims_PropPlace                      = 0x826F61F0  # (anim player, prop, place, 
 Weapon_Place                         = 0x82473208  # (human, place out, rows out) where the gun in its hand is
 Weapon_Muzzle                        = 0x82473F70  # (human, place out, rows out) the end of its barrel, false without one
 Weapon_ThrowShell                    = 0x824769D0  # (human) throws a spent shell out of its gun
+Consumable_ThrowEmpty                = 0x8245CED0  # (human) throws away the bottle or wrapper he is done with
 Shell_Spawn                          = 0x821335A0  # (thrower's handle, gun type, place, rows, push) a spent shell flying off
 # NEXT WEAPON and PREVIOUS WEAPON (src/common/weapon_keys.cpp)
 Radial_Fill                          = 0x8229CD70  # fills RadialSlots from Player's inventory, RadialSlotLocked by RadialVehicle

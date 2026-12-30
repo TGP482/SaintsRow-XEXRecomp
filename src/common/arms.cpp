@@ -101,6 +101,8 @@ constexpr Vec kLeftAway = {-0.2f, -0.32f, -0.1f};  // where a left hand that wor
 // an open hand with the index finger straight for a gun to spin on, thumb up. The mesh has that finger bent, less than
 // 0 undoes it
 constexpr Fingers kPointing = {0.3f, 1.0f, -0.49f, -0.86f, {0.4f, 0.15f, 0.9f}, {0.35f, 0.05f, 0.94f}};
+// palm up for something to land in
+constexpr Fingers kOpen = {0.3f, 0.75f, 0.12f, 0.5f, {0.55f, 0.35f, 0.75f}, {0.6f, 0.2f, 0.75f}};
 constexpr Vec kThumbOut = {-0.5f, 0.9f, 1.2f};
 constexpr float kThroughHole = 0.066f;  // metres from its knuckle
 // around a rim, then metres from the wrist to its middle, along the hand and out of the palm. By how thick the rim is,
@@ -454,6 +456,24 @@ void TwistForearm(Place (&bones)[kArmBones], float share) {
     }
 }
 
+// an elbow bends one way only. This turns the upper arm and the elbow so it does, what is left of a hand's turn goes
+// along the forearm
+void SquareElbow(uint32_t anims, const uint32_t (&arm)[kArmBones], Place (&bones)[kArmBones]) {
+    Vec upper = Unit(bones[kElbow].at - bones[0].at);
+    Vec lower = Unit(bones[kWrist].at - bones[kElbow].at);
+    Vec hinge = Unit(Cross(upper, lower));
+    auto square = [&](uint32_t from, uint32_t to, Vec along) {
+        Vec rest = Unit(Rest(anims, arm[to]) - Rest(anims, arm[from]));
+        Vec across = Unit({rest.y, -rest.x, 0});  // the hinge on the unposed mesh
+        Place unposed{{}, {rest, across, Cross(rest, across)}};
+        return Place{{}, {along, hinge, Cross(along, hinge)}} * Inverse(unposed);
+    };
+    Place turned = square(0, kElbow, upper);
+    for (uint32_t i = 0; i < kElbow; i++) std::copy(turned.row, turned.row + 3, bones[i].row);
+    turned = square(kElbow, kWrist, lower);
+    std::copy(turned.row, turned.row + 3, bones[kElbow].row);
+}
+
 float OnGun(const Place& gun, Vec wrist) {
     Vec off = Unturned(gun, wrist - gun.at);
     off.z -= std::clamp(off.z, 0.0f, kBarrel);
@@ -494,7 +514,7 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     if (melee) on_gun = melee == 2 ? 1.0f : 0.0f;
     on_gun *= 1 - GunLetGo();
     // the firing hold has the left hand up against a long gun, the carry leaves it well under
-    float firing = std::max({GunFiring(), GunAimed(), on_gun});
+    float firing = std::max({GunFiring(), GunAimed(), melee == 2 ? 1.0f : on_gun});
     Place left[kArmBones], right[kArmBones];
     float busy = OnGun(eyes * gun, Bone(anims, kLeft[kWrist]).at);
     float handled = GunHandled() * (1 - on_gun);
@@ -503,7 +523,17 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     if (handled >= last_handled) {
         for (uint32_t i = 0; i < kArmBones; i++) working[i] = Inverse(eyes * gun) * Bone(anims, kLeft[i]);
     }
-    Place onto_it = GunLeftHand().wrist * Inverse(working[kWrist]);
+    Place left_wrist = GunLeftHand().wrist;
+    if (GunLeftHand().passes) {
+        Place hand[kArmBones];
+        for (uint32_t i = 0; i < kArmBones; i++) {
+            hand[i] = Inverse(eyes * held) * posed(kRight[i], firing);
+            hand[i].at = hand[i].at + HandShift(true);
+        }
+        SlantHand(hand, kSlant);
+        left_wrist = left_wrist * Mirrored(hand[kWrist]);
+    }
+    Place onto_it = left_wrist * Inverse(working[kWrist]);
     last_handled = handled;
     for (uint32_t i = 0; i < kArmBones; i++) {
         // a hand busy with the gun goes along with it
@@ -522,12 +552,14 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     RunArm(left, eyes * RunningHand(false), GunSprint());
     float fist = std::min(GunSprint() * kCloseFist, 1.0f);
     Curl(anims, kLeft, left, kFist, fist);
-    Curl(anims, kLeft, left, kSlideGrip, GunLeftHand().on_slide * handled);
+    Curl(anims, kLeft, left, melee ? kOpen : kSlideGrip, (melee ? 1.0f : GunLeftHand().on_slide) * handled);
+    Curl(anims, kLeft, left, melee == 2 ? LeftFingers() : RightFingers(), GunLeftHand().closed * handled);
     if (BareHands()) {
         RunArm(right, eyes * RunningHand(true), GunSprint());
         Curl(anims, kRight, right, kFist, fist);
     } else {
         Curl(anims, kRight, right, Opened(RightFingers(), GunTurning() * kRegrip), GunGripped());
+        Curl(anims, kRight, right, kOpen, HandOpen());
     }
     Vec grip_shift = Turned(eyes * held, HandShift(true)) * (GunGripped() * (1 - spins));
     for (Place& bone : right) bone.at = bone.at + grip_shift;
@@ -555,7 +587,8 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
         if (right_one) works = std::max(spins, GunLooked() * kOwnElbow);
         if (melee && (right_one || melee == 2)) works = steady;
         float from_below = std::max(GunSwung(), works);
-        if (from_below <= 0) continue;
+        bool hangs = melee == 1 && !right_one && handled <= 0;
+        if (from_below <= 0 || hangs) continue;
         const auto& arm = right_one ? kRight : kLeft;
         auto& bones = right_one ? right : left;
         float side = right_one ? 1.0f : -1.0f;
@@ -563,15 +596,15 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
         Vec out = Unit({side, -1.5f, 0});
         if (melee) {
             shoulder = shoulder + Vec{side * kElbowsOut, kElbowsUp, 0};
-            out = Unit({side, -1, 0});
-            SlantHand(bones, kSlant * steady);
+            out = Unit({right_one || melee == 2 ? side : 0, -1, 0});
+            if (right_one || melee == 2) SlantHand(bones, kSlant * steady);
         }
         Place reach[kArmBones];
         std::copy(std::begin(bones), std::end(bones), reach);
         Vec missed = ReachArm(reach, shoulder, bones[kWrist], 1, out);
         ReachArm(reach, shoulder - missed, bones[kWrist], 1, out);
-        if (melee) TwistForearm(reach, 1);
-        else if (!right_one) TwistForearm(reach, handled);
+        if (melee || (!right_one && handled > 0)) SquareElbow(anims, arm, reach);
+        if (melee || !right_one) TwistForearm(reach, melee ? 1.0f : handled);
         for (uint32_t i = 0; i < kArmBones; i++) bones[i] = Mix(bones[i], reach[i], from_below);
     }
     float reloads = GunReloads();

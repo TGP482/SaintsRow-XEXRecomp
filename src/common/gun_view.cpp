@@ -158,10 +158,17 @@ constexpr Place kPushed = {{0.09f, -0.12f, 0.46f},
                            {{0.54f, 0.77f, 0.33f}, {-0.65f, 0.63f, -0.42f}, {-0.54f, 0.01f, 0.84f}}};
 constexpr Place kSnapped = {{0.1f, -0.15f, 0.46f},
                             {{0.58f, 0.77f, 0.25f}, {-0.74f, 0.63f, -0.22f}, {-0.33f, -0.06f, 0.94f}}};
-constexpr Place kSide = {{0.11f, -0.16f, 0.43f},
-                         {{0.38f, 0.91f, 0.17f}, {-0.9f, 0.41f, -0.14f}, {-0.2f, -0.1f, 0.97f}}};
+constexpr Place kSide = {{0.11f, -0.14f, 0.45f},
+                         {{0.1f, 0.87f, -0.49f}, {-0.98f, 0, -0.2f}, {-0.17f, 0.5f, 0.85f}}};
 constexpr Place kMuzzle = {{0.12f, -0.17f, 0.4f},
                            {{0.79f, -0.05f, 0.61f}, {0.11f, 0.99f, -0.07f}, {-0.61f, 0.12f, 0.79f}}};
+// after the magazine he also turns the gun flat, holds it out by the slide and lets it roll over
+constexpr Place kFlat = {{0.11f, -0.13f, 0.47f},
+                         {{-0.32f, 0.85f, -0.43f}, {-0.94f, -0.33f, 0.05f}, {-0.1f, 0.42f, 0.9f}}};
+constexpr Place kHeldOut = {{0.09f, -0.14f, 0.5f},
+                            {{0.8f, 0.6f, 0.02f}, {-0.57f, 0.77f, -0.28f}, {-0.19f, 0.21f, 0.96f}}};
+constexpr Place kRolled = {{0.12f, -0.15f, 0.49f},
+                           {{0.1f, 0.94f, -0.32f}, {-0.99f, 0.11f, 0.02f}, {0.06f, 0.32f, 0.95f}}};
 struct Key {
     float at;  // seconds into it
     const Place* pose;  // none for how it is carried
@@ -176,7 +183,16 @@ constexpr Key kAfterSpin[] = {{3.7f, nullptr},     {4.65f, &kSlide},  {4.9f, &kS
 constexpr Key kMagCheck[] = {{0, nullptr},        {0.6f, &kMagHeld},   {0.92f, &kMagHeld}, {1.12f, &kMagTug},
                              {1.45f, &kMagAside}, {1.85f, &kMagAside, {5, -4, 11}, {0.012f, -0.012f, 0}},
                              {2.12f, &kMagHeld},  {2.32f, &kMagBump},  {2.85f, &kSlide},   {3.1f, &kSlide},
-                             {3.27f, &kPushed},   {3.35f, &kSnapped},  {3.6f, &kSlide},    {4.4f, nullptr}};
+                             {3.27f, &kPushed},   {3.35f, &kSnapped},  {3.6f, &kSlide},
+                             {3.88f, &kSlide, {3, -2, -4}, {0.01f, 0.005f, 0}},
+                             {4.25f, &kFlat},
+                             {4.62f, &kFlat, {4, 3, -6}, {0.005f, 0.01f, 0.01f}},
+                             {5.02f, &kHeldOut},
+                             {5.35f, &kHeldOut, {2, -3, 3}, {0.004f, -0.005f, 0}},
+                             {5.62f, &kHeldOut},
+                             {6, &kRolled},
+                             {6.22f, &kRolled, {4, -4, -4}, {0.004f, -0.005f, 0}},
+                             {6.95f, nullptr}};
 // the magazine off the grip: in it, pushed that far, just below, then up for a look at two sides. The game shows it
 // from 0.9 to 2.4 s
 constexpr Place kMagIn = {{0.002f, -0.01f, 0},
@@ -197,19 +213,55 @@ constexpr Key kMagHand[] = {{0, &kMagPushed},    {0.92f, &kMagPushed}, {1.2f, &k
 // his left wrist on a magazine he holds by its lower end
 constexpr Place kOnMagazine = {{-0.03f, -0.07f, -0.07f},
                                {{0.73f, -0.23f, -0.65f}, {-0.68f, -0.24f, -0.69f}, {0, 0.94f, -0.33f}}};
-// his left wrist off the rear sight: coming down on the slide, on it, pulled back and slipping off the end
+// his left wrist off the rear sight: coming down on the slide, on it and pulled back
 constexpr Place kOverSlide = {{-0.136f, 0.115f, 0.042f},
                               {{-0.794f, -0.608f, 0.031f}, {-0.608f, 0.791f, -0.059f}, {0.011f, -0.066f, -0.998f}}};
 constexpr Place kOnSlide = {{-0.086f, 0.02f, 0.032f},
                             {{-0.794f, -0.608f, 0.031f}, {-0.608f, 0.791f, -0.059f}, {0.011f, -0.066f, -0.998f}}};
 constexpr Place kPulled = {{-0.086f, 0.02f, -0.013f},
                            {{-0.794f, -0.608f, 0.031f}, {-0.608f, 0.791f, -0.059f}, {0.011f, -0.066f, -0.998f}}};
-constexpr Place kSlipped = {{-0.136f, 0.1f, -0.068f},
-                            {{-0.794f, -0.608f, 0.031f}, {-0.608f, 0.791f, -0.059f}, {0.011f, -0.066f, -0.998f}}};
-constexpr Key kPull[] = {{0, &kOverSlide, {0, 0, -14}}, {0.18f, &kOverSlide, {0, 0, -10}},
-                         {0.38f, &kOnSlide},            {0.45f, &kOnSlide},
-                         {0.62f, &kPulled},             {0.78f, &kSlipped, {-18, 0, -16}}};
-constexpr float kPulls[] = {4.45f, 2.65f};  // when that starts, after the spin and for the magazine
+// and with the gun held out, by the back of the slide, then on its side once that is on top
+constexpr Place kOnBack = {{-0.09f, 0.015f, -0.055f},
+                           {{-0.861f, -0.439f, 0.256f}, {-0.503f, 0.809f, -0.303f}, {-0.074f, -0.39f, -0.918f}}};
+constexpr Place kOnSide = {{0.005f, 0.084f, -0.09f},
+                           {{-0.988f, 0.152f, 0.006f}, {0.14f, 0.922f, -0.362f}, {-0.061f, -0.357f, -0.932f}}};
+// or the gun lies across his open palm, then he has it round the front of the slide
+constexpr Place kTurnsOver = {{-0.015f, 0.125f, 0.102f},
+                              {{-0.431f, 0.314f, -0.846f}, {0.31f, 0.932f, 0.188f}, {0.847f, -0.181f, -0.499f}}};
+constexpr Place kOnPalm = {{-0.01f, 0.075f, 0.1f},
+                           {{0.773f, 0.338f, -0.537f}, {-0.422f, 0.906f, -0.039f}, {0.473f, 0.257f, 0.843f}}};
+constexpr Place kRound = {{-0.103f, 0.052f, 0.1f},
+                          {{0.119f, 0.328f, -0.937f}, {-0.76f, 0.637f, 0.126f}, {0.639f, 0.697f, 0.325f}}};
+constexpr Place kOnFront = {{-0.125f, -0.04f, 0.15f},
+                            {{-0.22f, -0.965f, 0.142f}, {-0.952f, 0.244f, 0.183f}, {-0.211f, -0.095f, -0.973f}}};
+constexpr Key kSpinHand[] = {{4.45f, &kOverSlide, {0, 0, -14}}, {4.63f, &kOverSlide, {0, 0, -10}},
+                             {4.83f, &kOnSlide},                {4.9f, &kOnSlide},
+                             {5.07f, &kPulled},                 {5.16f, &kPulled},
+                             {5.36f, &kOnSlide, {0, 0, 4}, {0, 0.008f, 0.07f}},
+                             {5.58f, &kOnSlide, {0, 0, 10}, {0.02f, 0.03f, 0.08f}},
+                             {5.78f, &kTurnsOver},
+                             {6, &kOnPalm, {12, 16, 0}},
+                             {6.4f, &kOnPalm, {16, 16, -6}, {-0.01f, -0.005f, 0.01f}},
+                             {6.6f, &kRound},
+                             {6.82f, &kOnFront},
+                             {7.2f, &kOnFront, {3, 0, -3}, {0.005f, 0, -0.01f}},
+                             {7.5f, &kOnFront, {0, 0, -14}, {-0.06f, 0.03f, 0}}};
+constexpr Key kCheckHand[] = {{2.65f, &kOverSlide, {0, 0, -14}},
+                              {2.83f, &kOverSlide, {0, 0, -10}},
+                              {3.03f, &kOnSlide},
+                              {3.1f, &kOnSlide},
+                              {3.27f, &kPulled},
+                              {3.36f, &kPulled},
+                              {3.58f, &kOnSlide, {0, 0, 4}, {0, 0.008f, 0.07f}},
+                              {3.8f, &kOnSlide, {0, 0, -4}, {0.005f, 0.02f, 0.08f}},
+                              {4, &kOverSlide, {-25, 0, 10}, {0, 0, 0.06f}},
+                              {4.75f, &kOnBack, {0, 0, 70}, {-0.08f, 0.04f, 0}},
+                              {5.02f, &kOnBack},
+                              {5.35f, &kOnBack, {0, 0, 2}, {0, 0, 0.004f}},
+                              {5.62f, &kOnBack},
+                              {6, &kOnSide},
+                              {6.22f, &kOnSide, {}, {0.003f, 0.01f, -0.01f}},
+                              {6.6f, &kOnSide, {0, 0, -14}, {-0.04f, 0.14f, 0}}};
 constexpr float kToSlide = 2.4f;  // when his hand goes there from the magazine
 constexpr float kToSlideSeconds = 0.4f;
 constexpr float kRoundTheGun = 0.13f;  // metres to its left on the way there
@@ -261,6 +313,119 @@ struct LongIdle {
 };
 constexpr LongIdle kLongIdles[] = {{kLookOver}, {kRest, 0.35f, 4.35f}};
 constexpr LongIdle kLauncherIdle = {kShoulder, 1.0f, 3.6f};
+// a bat goes up over his head in both hands and down behind it, then he holds it low and cracks his neck. Or he knocks
+// it on his shoe twice and swings it out. In time with the game's own idles, like the rest of these
+constexpr Place kStretchLow = {{0.13f, -0.16f, 0.55f},
+                               {{-0.01f, 1, 0.1f}, {-0.93f, -0.04f, 0.36f}, {0.36f, -0.09f, 0.93f}}};
+constexpr Place kStretchRises = {{0.13f, 0.02f, 0.5f},
+                                 {{-0.13f, 0.95f, -0.3f}, {-0.96f, -0.05f, 0.27f}, {0.24f, 0.32f, 0.92f}}};
+constexpr Place kStretchOver = {{0.13f, 0.3f, 0.25f},
+                                {{-0.28f, 0.49f, -0.83f}, {-0.95f, -0.03f, 0.3f}, {0.12f, 0.87f, 0.48f}}};
+constexpr Place kStretchBehind = {{0.13f, 0.32f, 0},
+                                  {{-0.28f, 0.09f, -0.95f}, {-0.96f, -0.06f, 0.28f}, {-0.03f, 0.99f, 0.1f}}};
+constexpr Key kStretch[] = {{0, nullptr},
+                            {0.4f, &kStretchLow},
+                            {0.58f, &kStretchRises},
+                            {0.85f, &kStretchOver},
+                            {1.15f, &kStretchBehind},
+                            {1.38f, &kStretchBehind, {0, 5, 0}, {0, -0.05f, -0.05f}},
+                            {1.66f, &kStretchOver},
+                            {1.86f, &kStretchRises},
+                            {2.1f, &kStretchLow},
+                            {2.35f, &kStretchLow, {0, 5, -3}, {-0.01f, -0.02f, -0.02f}},
+                            {2.8f, &kStretchLow, {-3, 0, 5}, {-0.03f, 0.01f, -0.01f}},
+                            {3.2f, &kStretchLow, {4, 0, 4}, {0.03f, 0, 0.02f}},
+                            {4, nullptr}};
+constexpr Place kBatKnocks = {{0.16f, -0.17f, 0.55f},
+                              {{-0.51f, 0.85f, 0.15f}, {-0.55f, -0.45f, 0.7f}, {0.66f, 0.27f, 0.7f}}};
+constexpr Place kBatOut = {{0.32f, -0.05f, 0.46f},
+                           {{0.54f, -0.84f, 0}, {0.7f, 0.45f, 0.55f}, {-0.46f, -0.3f, 0.83f}}};
+constexpr Place kBatHangs = {{0.36f, -0.34f, 0.42f},
+                             {{0.57f, -0.79f, -0.22f}, {0.76f, 0.41f, 0.51f}, {-0.31f, -0.46f, 0.83f}}};
+constexpr Key kKnocks[] = {{0, nullptr},
+                           {0.6f, &kBatKnocks, {20, 6, 0}, {0.08f, 0.04f, 0}},
+                           {1.02f, &kBatKnocks},
+                           {1.1f, &kBatKnocks, {1, 0, 0}},
+                           {1.4f, &kBatKnocks, {18, 3, 0}, {0.06f, 0.02f, 0}},
+                           {1.74f, &kBatKnocks, {-4, 0, 0}},
+                           {1.9f, &kBatKnocks, {-4, 3, 0}},
+                           {2.45f, &kBatOut},
+                           {2.75f, &kBatHangs},
+                           {3.1f, &kBatHangs, {-4, 0, 0}, {-0.01f, 0.01f, 0}},
+                           {3.9f, nullptr}};
+constexpr LongIdle kBatIdles[] = {{kStretch, 0, 3.5f}, {kKnocks, 0, 3.3f}};
+constexpr float kBarrelHeld[] = {0.5f, 3.15f};
+constexpr float kBarrelMeets = 0.2f;  // seconds the bat takes to land in that hand
+// his left wrist off the bat with that hand near the thick end, as in the game's stretch
+constexpr Place kOnBarrel = {{0.01f, 0.33f, -0.09f},
+                             {{-0.95f, 0.12f, -0.29f}, {0.31f, 0.23f, -0.92f}, {-0.04f, -0.97f, -0.26f}}};
+// a stick he twirls, then slaps into his left palm
+constexpr Place kStickLifted = {{0.17f, -0.14f, 0.46f},
+                                {{0.89f, 0.45f, 0}, {-0.4f, 0.8f, 0.45f}, {0.2f, -0.4f, 0.89f}}};
+constexpr Place kStickSlap = {{0.18f, -0.14f, 0.48f},
+                              {{0.24f, 0.97f, 0}, {-0.81f, 0.2f, 0.55f}, {0.54f, -0.13f, 0.83f}}};
+constexpr Key kSlaps[] = {{0, nullptr},
+                          {1.05f, nullptr, {0, -4, 0}, {0, -0.03f, 0}},
+                          {1.45f, nullptr, {0, 6, -10}, {0.02f, 0.05f, 0}},
+                          {1.75f, nullptr, {6, 0, 28}, {0.06f, 0.05f, 0}},
+                          {2.1f, nullptr, {0, 0, -14}, {0.05f, 0.04f, 0}},
+                          {2.5f, nullptr, {0, -4, 4}, {0.01f, -0.03f, 0}},
+                          {3.2f, nullptr},
+                          {3.6f, &kStickLifted},
+                          {3.82f, &kStickSlap},
+                          {3.92f, &kStickSlap},
+                          {4.14f, &kStickLifted},
+                          {4.36f, &kStickSlap},
+                          {4.46f, &kStickSlap},
+                          {4.72f, &kStickLifted},
+                          {4.95f, &kStickSlap},
+                          {5.12f, &kStickSlap, {}, {0.025f, -0.006f, -0.017f}},
+                          {5.9f, nullptr}};
+constexpr float kTwirlsAt = 1.5f;
+constexpr float kTwirlSeconds = 0.75f;
+constexpr float kPalmWorks[] = {3.55f, 5.15f};
+constexpr float kPalmGives = 0.03f;  // of the stick's tilt, until it goes along
+// that hand's wrist off the grip as it lands
+constexpr Place kPalm = {{-0.061f, 0.33f, -0.043f},
+                         {{0.59f, 0.02f, -0.81f}, {-0.8f, -0.1f, -0.59f}, {-0.09f, 0.99f, -0.04f}}};
+// anything else, and a stick every other time, he flips into the air, then throws over to his left hand and back. In
+// time with the game's own idle. The left hand's keys are a right one's, mirrored
+constexpr Place kFlipHold = {{0.12f, -0.16f, 0.5f},
+                             {{0.9f, 0.07f, 0.43f}, {-0.3f, 0.81f, 0.51f}, {-0.31f, -0.59f, 0.75f}}};
+constexpr Key kJuggles[] = {{0, nullptr},
+                            {0.45f, &kFlipHold, {0, -6, 0}, {0, -0.06f, 0}},
+                            {0.62f, &kFlipHold, {0, 6, 0}, {0, 0.03f, 0}},
+                            {0.95f, &kFlipHold, {}, {0, -0.02f, 0}},
+                            {1.2f, &kFlipHold, {0, 4, 0}, {0, 0.02f, 0}},
+                            {1.36f, &kFlipHold, {0, -6, 0}, {0, -0.06f, 0}},
+                            {2.1f, nullptr},
+                            {2.95f, nullptr, {14, -6, 10}, {0.07f, -0.05f, -0.02f}},
+                            {3.2f, &kFlipHold, {-10, 0, -18}, {-0.01f, 0, 0}},
+                            {3.32f, &kFlipHold, {-6, 0, -10}, {0.01f, -0.01f, 0}},
+                            {3.45f, &kFlipHold, {4, 0, 0}, {0.05f, -0.01f, 0}},
+                            {3.56f, &kFlipHold, {}, {0.01f, 0, 0}},
+                            {3.7f, &kFlipHold, {4, 0, 4}, {0.03f, 0, 0}},
+                            {3.9f, &kFlipHold, {12, 0, 14}, {0.09f, 0.01f, 0}},
+                            {4.4f, &kFlipHold, {10, -2, 12}, {0.08f, -0.01f, 0}},
+                            {5.3f, nullptr}};
+constexpr Key kLeftJuggles[] = {{2.7f, &kFlipHold, {}, {0.04f, -0.04f, 0}},
+                                {3.1f, &kFlipHold, {-4, 0, -6}, {-0.02f, 0, 0}},
+                                {3.32f, &kFlipHold, {}, {0.02f, 0, 0}},
+                                {3.45f, &kFlipHold, {10, 0, 12}, {0.08f, 0, 0}},
+                                {3.56f, &kFlipHold, {-6, 0, -10}, {0.01f, 0, 0}},
+                                {3.7f, &kFlipHold, {}, {0.02f, 0, 0}},
+                                {3.9f, &kFlipHold, {12, 0, 10}, {0.09f, 0.01f, 0}},
+                                {4.4f, &kFlipHold, {10, 0, 8}, {0.08f, 0, 0}},
+                                {4.9f, &kFlipHold, {}, {0.04f, -0.08f, 0}}};
+constexpr float kFlipsAt = 0.62f;
+constexpr float kInAir = 0.62f;
+constexpr float kFlipsUp = 0.3f;
+constexpr float kHandOpens = 0.07f;  // seconds, and shuts again
+constexpr float kPassesAt[] = {3.2f, 3.56f};
+constexpr float kPassSeconds = 0.13f;
+constexpr float kPassUp = 0.02f;
+constexpr float kPassWorks[] = {3.05f, 4.4f};
+constexpr float kShutsBy = 0.2f;  // of the way over, a hand on it
 constexpr float kLetGoSeconds = 0.4f;
 // what keeps an idle loose: the top and barrel trail the grip, and his hand is never quite still
 constexpr float kTopTrails = 0.55f;  // of the grip's stiffness
@@ -268,8 +433,17 @@ constexpr float kBarrelTrails = 0.65f;
 constexpr float kRestless = 1.6f;       // degrees
 constexpr float kRestlessMove = 0.004f;  // metres
 constexpr float kTurnsFast = 2.0f;  // radians a second that open his fingers all the way
-// when his left hand has come up for them and when it goes, after the spin and for the magazine
-constexpr float kLeftWorks[][2] = {{4.65f, 5.23f}, {0.8f, 3.43f}};
+// when his left hand has come up for them and when it goes
+struct Works {
+    float come, go;
+};
+constexpr Works kSpinWorks[] = {{4.65f, 7.2f}};
+constexpr Works kCheckWorks[] = {{0.8f, 3.9f}, {4.95f, 6.25f}};
+// and when its fingers close on the slide and open
+constexpr Works kSpinGrips[] = {{4.83f, 5.16f}};
+constexpr Works kCheckGrips[] = {{3.03f, 3.36f}, {5.02f, 5.62f}};
+constexpr float kFingersClose = 0.23f;
+constexpr float kFingersOpen = 0.1f;
 constexpr float kLeftComes = 0.55f;  // seconds
 constexpr float kLeftGoes = 0.4f;
 // the trigger hole goes here to spin, that finger to the left, up and ahead
@@ -314,8 +488,8 @@ constexpr Place kStickAhead = {{0, -0.08f, 0.56f},
                                {{0.54f, -0.71f, 0.44f}, {-0.03f, 0.51f, 0.86f}, {-0.84f, -0.48f, 0.25f}}};
 constexpr Place kStickLeft = {{-0.24f, -0.14f, 0.47f},
                               {{0.32f, 0.81f, 0.49f}, {-0.95f, 0.26f, 0.19f}, {0.02f, -0.53f, 0.85f}}};
-constexpr Place kStickDown = {{-0.1f, -0.24f, 0.52f},
-                              {{0.12f, -0.99f, 0}, {-0.41f, -0.05f, 0.91f}, {-0.91f, -0.11f, -0.41f}}};
+constexpr Place kStickDown = {{-0.12f, -0.24f, 0.52f},
+                              {{0.7f, -0.64f, 0.32f}, {-0.3f, 0.15f, 0.94f}, {-0.65f, -0.75f, -0.09f}}};
 constexpr Place kBatRight = {{0.22f, -0.08f, 0.55f},
                              {{0.52f, -0.48f, 0.71f}, {0.68f, 0.73f, 0}, {-0.52f, 0.48f, 0.71f}}};
 constexpr Place kBatOver = {{0.12f, 0.02f, 0.53f},
@@ -414,6 +588,7 @@ constexpr uint32_t kShotgun = 3;
 constexpr uint32_t kLauncher = 4;
 constexpr uint32_t kThrown = 5;
 constexpr uint32_t kKnife = 6;
+constexpr uint32_t kStick = 7;
 constexpr uint32_t kBat = 9;
 constexpr uint32_t kSlowFire = 1000;  // ms, a sniper rifle
 // He pumps with the sound, which is one with the shot's or the reload's. These are the seconds after a shot with the
@@ -729,6 +904,8 @@ bool g_launcher = false;
 uint32_t g_melee_hands = 0;
 bool g_hand_hangs = false;
 bool g_hand_empty = false;
+float g_hand_open = 0.0f;  // 0 to 1 while an idle has it in the air
+Place g_flipped;           // off where his hand would have it
 LeftHand g_left_hand;
 Share g_melee;
 Share g_work;  // a new rocket
@@ -932,6 +1109,23 @@ std::span<const Key> SwingOf(uint32_t kind, uint32_t action) {
     return (kind == kBat ? kBatSwings : kStickSwings)[action - kFirstAttack];
 }
 
+// 0 to 1 while a hand is at it, on its way for that long before and after
+float Worked(std::span<const Works> times, float seconds, float comes, float goes) {
+    float most = 0.0f;
+    for (const auto& [come, go] : times) {
+        most = std::max(most, Eased((seconds - come) / comes + 1) * Eased((go - seconds) / goes + 1));
+    }
+    return most;
+}
+
+// up and round once about its middle, top towards him. By how much of its time in the air is gone
+Place Flipped(const Place& held, float gone, float share) {
+    Vec middle = (held * Place{g_sights.hole}).at;
+    Place moves = TurnedBy(0, std::remainder(kTurn * gone, kTurn) * share, 0);
+    moves.at = middle - Turned(moves, middle) + Vec{0, 4 * kFlipsUp * gone * (1 - gone) * share, 0};
+    return Inverse(held) * moves * held;
+}
+
 // where the gun is as it follows its pose
 struct Weight {
     Place at;
@@ -1052,6 +1246,7 @@ Place RunningHand(bool right) {
 float GunHeld() { return g_held.at * (1 - g_reload.at); }
 
 Place SpunGun() {
+    if (g_melee_hands) return g_flipped;
     Vec hole = g_sights.hole;
     float angle = std::remainder(g_spun, kTurn) * g_look.at;
     return Place{hole} * TurnedBy(0, angle, 0) * Place{hole * -1};
@@ -1067,7 +1262,7 @@ float GunLooked() { return g_look.at; }
 
 float GunTurning() { return g_turning; }
 
-float NeckCracks() { return g_launcher ? g_look.at : 0.0f; }
+float NeckCracks() { return g_launcher || g_melee_hands == 2 ? g_look.at : 0.0f; }
 
 const LeftHand& GunLeftHand() { return g_left_hand; }
 
@@ -1086,6 +1281,8 @@ uint32_t MeleeHands() { return g_melee_hands; }
 bool FreeHandHangs() { return g_hand_hangs; }
 
 bool HandEmpty() { return g_hand_empty; }
+
+float HandOpen() { return g_hand_open; }
 
 float PumpedBack() { return g_pumped; }
 
@@ -1155,6 +1352,8 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     if (away) last_type = 0;
     last_ms = now_ms;
     if (Paused() && !away) return shown;
+    g_hand_open = 0;
+    g_flipped = {};
     uint32_t held = R32(player + XDK_Human_HeldItem);
     uint32_t item = held ? R32(held + kItemGun) : 0;
     g_bare = !item && (!held || !R32(held + kItemType));
@@ -1169,6 +1368,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     g_hand_hangs = g_melee_hands == 1 && !HandsBusy(player);
     uint32_t action = R32(player + kAction);
     std::span<const Key> swing = melee ? SwingOf(kind, action) : std::span<const Key>{};
+    bool slaps = kind == kStick;
     if (melee) kind = bat ? kRifle : 0;  // as heavy as one, or a pistol
     // a sprint and a jump take the shooting bits away
     static float lost = 0.0f;
@@ -1274,27 +1474,39 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     // a bottle held low comes up as far, so the hand stays in view
     if (R32(type + kTypeUse) == kThrows) off.y += g_sights.right.y;
     static Action look;
-    bool looks = Idles(action) && !reloading && !up && !melee && doing.into >= 0;
+    bool looks = Idles(action) && !reloading && !up && doing.into >= 0;
     if (looks) {
         look = doing;
         look.other = action % 2;
     }
-    g_look.Go(looks ? 1.0f : 0.0f, seconds, Firing(player) ? kFireSeconds : kLookedSeconds);
+    g_look.Go(looks ? 1.0f : 0.0f, seconds, Firing(player) || hits ? kFireSeconds : kLookedSeconds);
     g_spin = g_spun = g_handled = g_let_go = 0;
     g_left_hand = {};
-    if (small) {
+    slaps = slaps && !look.other;
+    bool juggles = melee && !bat && !slaps;
+    if (melee && !bat) {
+        pose = Mix(pose, Keyed(slaps ? std::span<const Key>(kSlaps) : kJuggles, look.into, pose), g_look.at);
+        const auto& [come, go] = slaps ? kPalmWorks : kPassWorks;
+        g_handled = Eased((look.into - come) / kLeftComes + 1) * Eased((go - look.into) / kLeftGoes + 1);
+        g_handled *= g_look.at;
+        if (g_handled > 0) g_hand_hangs = false;
+    } else if (small) {
         bool spins = look.spun > 0 && g_sights.hole.z != 0;
         bool checks = look.spun <= 0;
-        std::span<const Key> keys = kAfterSpin;
-        if (checks) keys = kMagCheck;
+        std::span<const Key> keys = kAfterSpin, hand = kSpinHand;
+        std::span<const Works> works = kSpinWorks, grips = kSpinGrips;
+        if (checks) {
+            keys = kMagCheck;
+            hand = kCheckHand;
+            works = kCheckWorks;
+            grips = kCheckGrips;
+        }
         pose = Mix(pose, Keyed(keys, look.into, pose), g_look.at);
-        const auto& [come, go] = kLeftWorks[checks];
-        g_handled = Eased((look.into - come) / kLeftComes + 1) * Eased((go - look.into) / kLeftGoes + 1) * g_look.at;
+        g_handled = Worked(works, look.into, kLeftComes, kLeftGoes) * g_look.at;
         if (g_handled > 0) {
-            float pulls = look.into - kPulls[checks];
             Place on_top{{g_sights.rear.x - off.x, g_sights.rear.y - off.y, 0}};
-            g_left_hand.wrist = on_top * Keyed(kPull, pulls, pose);
-            g_left_hand.on_slide = Eased((pulls - 0.15f) / 0.23f) * (1 - Eased((pulls - 0.6f) / 0.1f));
+            g_left_hand.wrist = on_top * Keyed(hand, look.into, pose);
+            g_left_hand.on_slide = Worked(grips, look.into, kFingersClose, kFingersOpen);
             if (checks) {
                 g_left_hand.magazine = true;
                 g_left_hand.magazine_at = Place{off} * Keyed(kMagazine, look.into, pose);
@@ -1327,11 +1539,17 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
             pose.at.y += arm;
         }
     } else {
-        const LongIdle& idle = kind == kLauncher ? kLauncherIdle : look.other ? kLongIdles[1] : kLongIdles[0];
+        const LongIdle& idle = kind == kLauncher ? kLauncherIdle : (bat ? kBatIdles : kLongIdles)[look.other];
         pose = Mix(pose, Keyed(idle.keys, look.into, pose), g_look.at);
         if (idle.on > 0) {
             g_let_go = Eased((look.into - idle.off) / kLetGoSeconds);
             g_let_go *= Eased((idle.on - look.into) / kLetGoSeconds + 1) * g_look.at;
+        }
+        if (bat && !look.other) {
+            const auto& [come, go] = kBarrelHeld;
+            g_handled = Eased((look.into - come) / kLeftComes + 1) * Eased((go - look.into) / kLeftGoes + 1);
+            g_handled *= g_look.at;
+            g_left_hand.closed = 1;
         }
     }
     pose = Restless(pose, seconds);
@@ -1369,7 +1587,48 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
         level = Mix(level, aimed, g_aimed);
     }
     last = g_sway * level;
-    return placed();
+    if (g_melee_hands == 1 && g_handled > 0 && slaps) {
+        // his palm gives as the stick lands
+        float gives = std::clamp((kStickSlap.row[1].y - weight.at.row[1].y) / kPalmGives, 0.0f, 1.0f);
+        g_left_hand.wrist = Inverse(level) * Mix(kStickSlap, weight.at, gives) * kPalm;
+    }
+    const Place& drawn_at = placed();
+    float twirled = Eased((look.into - kTwirlsAt) / kTwirlSeconds);
+    if (melee && slaps && twirled < 1) {
+        // about his hand, which is off the model's middle
+        g_flipped = Place{off} * TurnedBy(0, 0, std::remainder(kTurn * twirled, kTurn) * g_look.at) * Place{off * -1};
+        g_hand_open = 2 * twirled * (1 - twirled) * g_look.at;
+    }
+    if (bat && !look.other && g_handled > 0) {
+        // that hand waits for the bat, and lets it go where it was
+        const auto& [come, go] = kBarrelHeld;
+        static Place barrel;
+        float met = Eased((look.into - come) / kBarrelMeets + 1);
+        if (look.into < go) barrel = Mix(kStretchLow * Place{off * -1}, drawn_at, met);
+        g_left_hand.wrist = Inverse(drawn_at) * barrel * kOnBarrel;
+    }
+    float flown = (look.into - kFlipsAt) / kInAir;
+    if (juggles && flown > 0 && flown < 1) {
+        g_hand_open = std::min({flown, 1 - flown, kHandOpens / kInAir}) * kInAir / kHandOpens * g_look.at;
+        g_flipped = Flipped(drawn_at, flown, g_look.at);
+    }
+    if (juggles && g_handled > 0) {
+        Place in_left = Inverse(weight.at) * Mirrored(Keyed(kLeftJuggles, look.into, kFlipHold));
+        const auto& [there, back] = kPassesAt;
+        float over = std::clamp((look.into - there) / kPassSeconds, 0.0f, 1.0f) -
+                     std::clamp((look.into - back) / kPassSeconds, 0.0f, 1.0f);  // 1 in his left hand
+        float rise = 4 * kPassUp * over * (1 - over);
+        Place thing = Mix(Place{}, in_left, over);
+        thing.at = thing.at + Unturned(weight.at, {0, rise, 0});
+        thing = Mix(Place{}, thing, g_look.at);
+        // off the grip, which is off the model's middle
+        g_flipped = Place{off} * thing * Place{off * -1};
+        g_hand_open = std::min(over / kShutsBy, 1.0f) * g_look.at;
+        g_left_hand.passes = true;
+        g_left_hand.wrist = Place{off} * in_left * Place{off * -1};
+        g_left_hand.closed = std::clamp((over - 1) / kShutsBy + 1, 0.0f, 1.0f);
+    }
+    return drawn_at;
 }
 
 void RaiseCarGun(uint32_t player, float seconds) {

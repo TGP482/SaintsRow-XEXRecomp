@@ -33,7 +33,8 @@ struct Sights {
     Vec left = {-0.013f, 0.025f, 0};
     Vec right = {-0.016f, 0, -0.006f};
     Fingers around = kUnderBarrel;  // the left hand
-    Vec hole{};                     // the trigger's, right ahead of that. 0 on a gun he doesn't spin
+    // the trigger's, right ahead of that. 0 on a gun he doesn't spin. Or the middle of a stick
+    Vec hole{};
     Pump pump{};
     Fingers grip = kOnGrip;  // the right hand
 };

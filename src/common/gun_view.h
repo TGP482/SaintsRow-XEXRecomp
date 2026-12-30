@@ -35,7 +35,8 @@ Place HoldCarGun(uint32_t player, const Place& gun, Vec grip, bool left);
 // how much of the gun is held up at the view, 0 leaves it to the game's pose
 float GunHeld();
 
-// each frame after HoldGun: the turn an idle gives the gun around his finger, then 0 to 1 as the hand goes there
+// each frame after HoldGun: the turn an idle gives the gun around his finger or in the air, then 0 to 1 as the hand
+// goes there
 Place SpunGun();
 float GunSpinning();
 
@@ -49,6 +50,8 @@ float GunHandled();
 struct LeftHand {
     Place wrist;
     float on_slide = 0.0f;  // 0 to 1 as it closes over the slide
+    bool passes = false;    // it holds a thing like the right one does, wrist is where that thing is
+    float closed = 0.0f;    // 0 to 1 around that
     bool magazine = false;  // he has it out for a look
     Place magazine_at;
 };
@@ -80,6 +83,7 @@ float GunReloads();
 uint32_t MeleeHands();
 bool FreeHandHangs();  // the other one isn't doing anything
 bool HandEmpty();      // what he had in it is thrown
+float HandOpen();      // 0 to 1 while an idle has that in the air
 
 // 0 to 1 with the pump back, of the gun in hand
 float PumpedBack();

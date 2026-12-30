@@ -170,7 +170,7 @@ constexpr float kAirSwing = 0.4f;     // of a sprint's arm swing in the air
 constexpr float kLostSeconds = 0.3f;  // the game takes the gun away for a moment around a jump
 constexpr float kKickFade = 12.0f;  // shares a second
 // down the sights
-constexpr float kAimSeconds = 0.25f;
+constexpr float kAimSeconds = 0.2f;  // the zoom's, in fine_aim.cpp
 constexpr float kAimLift = 0.2f;  // of a jump's sink and float at the hip
 // by class: degrees the gun wanders and how fast, the turn it follows at most (degrees a 60th of a second), inches it
 // slides against a degree of it, then its share of the steps
@@ -367,7 +367,8 @@ struct Trail {
 Place g_sway;
 Share g_held;
 Share g_reload;
-Share g_aimed;
+float g_aim_time = 0.0f;  // the way to the sights, 0 to 1
+float g_aimed = 0.0f;     // the same along the zoom's curve
 Sights g_sights;
 bool g_bare = false;
 Share g_firing;
@@ -377,6 +378,14 @@ float g_since_shot = kLinger;
 bool Firing(uint32_t player) {
     uint32_t action = R32(player + kAction);
     return (action >= kFirstFire && action <= kLastFire) || action == R32(player + kStandFire);
+}
+
+// eases in and out as the game's camera does (82111E00), so the sights get there with the zoom
+void Aim(float to, float seconds) {
+    float step = seconds / kAimSeconds;
+    g_aim_time += std::clamp(to - g_aim_time, -step, step);
+    float left = 1 - g_aim_time;
+    g_aimed = g_aim_time < 0.5f ? 2 * g_aim_time * g_aim_time : 1 - 2 * left * left;
 }
 
 bool HandsBusy(uint32_t player) {
@@ -514,7 +523,7 @@ float GunFiring() { return g_firing.at; }
 
 float GunSprint() { return g_sprint.at; }
 
-float GunAimed() { return g_aimed.at * (1 - g_reload.at); }
+float GunAimed() { return g_aimed * (1 - g_reload.at); }
 
 Vec HandShift(bool right) { return right ? g_sights.right : g_sights.left; }
 
@@ -571,7 +580,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     reload.at = (small ? kShortReload : kLongReload) - Turned(reload, Unturned(gun, grip - gun.at));
     auto placed = [&] { return Mix(Mix(own, last, g_held.at), g_sway * reload, g_reload.at); };
     if (!ready) {
-        g_aimed.Go(0, seconds, kAimSeconds);
+        Aim(0, seconds);
         g_held.Go(0, seconds, kHoldSeconds);
         if (!type || type != last_type) {
             g_held = {};
@@ -582,7 +591,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     bool drawn = type != last_type;
     if (drawn) {
         lowered = {1, 0};
-        g_aimed = {};
+        Aim(0, kAimSeconds);
         g_sights = SightsOf(ReadCString(R32(type), 32));
     }
     last_type = type;
@@ -597,8 +606,8 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     g_held.Go(busy ? 0.0f : 1.0f, seconds, kHoldSeconds);
     float aims = FineAiming() && g_sights.distance > 0 && !busy ? 1.0f : 0.0f;
     // the aim waits behind a reload, so the gun goes straight there and back and not by the hip
-    if (!reloading) g_aimed.Go(aims, seconds, kAimSeconds);
-    else if (g_reload.at > 0.99f) g_aimed = {aims, 0};
+    if (!reloading) Aim(aims, seconds);
+    else if (g_reload.at > 0.99f) Aim(aims, kAimSeconds);
     g_firing.Go(up ? 1.0f : 0.0f, seconds, up ? kFireSeconds : kCarrySeconds);
     lowered.Go(0, seconds, kRaiseSeconds);
     Ease(g_kick, 0, kKickFade, seconds);
@@ -614,11 +623,11 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     Place level = TurnedBy(0, tip * kDegree, 0) * Place{{}, {pose.row[0], pose.row[1], pose.row[2]}};
     level.at = pose.at - Turned(level, Unturned(gun, grip - gun.at));
     level.at = level.at + kLowered * down - Vec{0, 0, kKicks[kind][0] * g_kick};
-    if (g_aimed.at > 0) {
+    if (g_aimed > 0) {
         const auto& [right, top] = small ? kSideways : kUpright;
         Place aimed = TurnedBy(0, tip * kAimKick * kDegree, 0) * AtEye(g_sights, right, top);
         aimed.at = aimed.at - Vec{0, 0, kKicks[kind][0] * g_kick};
-        level = Mix(level, aimed, g_aimed.at);
+        level = Mix(level, aimed, g_aimed);
     }
     last = g_sway * level;
     return placed();

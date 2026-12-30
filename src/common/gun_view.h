@@ -79,6 +79,7 @@ float GunReloads();
 // how many hands are on what he swings or throws, 0 with a gun or nothing
 uint32_t MeleeHands();
 bool FreeHandHangs();  // the other one isn't doing anything
+bool HandEmpty();      // what he had in it is thrown
 
 // 0 to 1 with the pump back, of the gun in hand
 float PumpedBack();

@@ -43,7 +43,8 @@ constexpr uint32_t kLastMelee = 0xB1;
 constexpr uint32_t kFirstReload = 0xA4;
 constexpr uint32_t kLastReload = 0xA8;
 constexpr uint32_t kFirstAttack = 0x76;  // with what is in his hand
-constexpr uint32_t kLastAttack = 0x7C;
+constexpr uint32_t kGroundAttack = 0x7C;  // on somebody who lies there
+constexpr uint32_t kLastAttack = 0x7D;
 constexpr uint32_t kFirstThrow = 0xF2;
 constexpr uint32_t kLastThrow = 0xF7;
 // the held item, its gun and that one's type
@@ -304,6 +305,73 @@ constexpr Blow kButt[kBlows] = {
     {0.2f, {{-0.08f, -0.1f, 0.56f}, {{0.06f, 0.71f, 0.7f}, {0.34f, 0.65f, -0.68f}, {-0.94f, 0.28f, -0.2f}}}},
     {0.29f, {{-0.04f, -0.13f, 0.52f}, {{0.19f, 0.69f, 0.7f}, {0.19f, 0.68f, -0.71f}, {-0.96f, 0.27f, 0}}}},
 };
+// his swings with a melee weapon: drawn back, ahead as the game's lands and through
+constexpr Place kStickRight = {{0.3f, -0.04f, 0.42f},
+                               {{0.51f, -0.82f, 0.26f}, {0.83f, 0.55f, 0.11f}, {-0.23f, 0.16f, 0.96f}}};
+constexpr Place kStickOver = {{0.17f, 0.08f, 0.46f},
+                              {{0.91f, -0.12f, 0.4f}, {0.35f, 0.71f, -0.61f}, {-0.21f, 0.69f, 0.69f}}};
+constexpr Place kStickAhead = {{0, -0.08f, 0.56f},
+                               {{0.54f, -0.71f, 0.44f}, {-0.03f, 0.51f, 0.86f}, {-0.84f, -0.48f, 0.25f}}};
+constexpr Place kStickLeft = {{-0.24f, -0.14f, 0.47f},
+                              {{0.32f, 0.81f, 0.49f}, {-0.95f, 0.26f, 0.19f}, {0.02f, -0.53f, 0.85f}}};
+constexpr Place kStickDown = {{-0.1f, -0.24f, 0.52f},
+                              {{0.12f, -0.99f, 0}, {-0.41f, -0.05f, 0.91f}, {-0.91f, -0.11f, -0.41f}}};
+constexpr Place kBatRight = {{0.22f, -0.08f, 0.55f},
+                             {{0.52f, -0.48f, 0.71f}, {0.68f, 0.73f, 0}, {-0.52f, 0.48f, 0.71f}}};
+constexpr Place kBatOver = {{0.12f, 0.02f, 0.53f},
+                            {{0.77f, 0.18f, 0.6f}, {0.21f, 0.83f, -0.52f}, {-0.6f, 0.53f, 0.6f}}};
+constexpr Place kBatAhead = {{0.02f, -0.07f, 0.62f},
+                             {{0.71f, -0.49f, 0.51f}, {-0.2f, 0.55f, 0.81f}, {-0.68f, -0.68f, 0.3f}}};
+constexpr Place kBatLeft = {{-0.12f, -0.13f, 0.52f},
+                            {{0.57f, 0.5f, 0.65f}, {-0.82f, 0.41f, 0.41f}, {-0.06f, -0.76f, 0.65f}}};
+constexpr Place kBatDown = {{-0.1f, -0.15f, 0.5f},
+                            {{0.72f, -0.65f, 0.22f}, {-0.25f, 0.05f, 0.97f}, {-0.64f, -0.75f, -0.13f}}};
+constexpr Key kStickAcross[] = {{0, nullptr}, {0.05f, &kStickRight}, {0.12f, &kStickAhead},
+                                {0.21f, &kStickLeft}, {0.32f, &kStickLeft}};
+constexpr Key kStickOverhead[] = {{0, nullptr}, {0.17f, &kStickOver}, {0.27f, &kStickAhead},
+                                  {0.36f, &kStickDown}, {0.46f, &kStickDown}};
+constexpr Key kStickSlant[] = {{0, nullptr}, {0.2f, &kStickOver, {14, 0, 0}}, {0.31f, &kStickAhead},
+                               {0.41f, &kStickLeft, {}, {0.02f, -0.07f, 0}},
+                               {0.51f, &kStickLeft, {}, {0.02f, -0.07f, 0}}};
+constexpr Key kStickBackhand[] = {{0, nullptr}, {0.29f, &kStickLeft, {}, {0.04f, 0.06f, 0}}, {0.41f, &kStickAhead},
+                                  {0.5f, &kStickRight}, {0.6f, &kStickRight}};
+constexpr Key kStickGround[] = {{0, nullptr}, {0.3f, &kStickOver}, {0.42f, &kStickAhead, {}, {0.02f, -0.08f, 0}},
+                                {0.5f, &kStickDown}, {0.62f, &kStickDown}};
+constexpr Key kStab[] = {{0, nullptr}, {0.19f, &kStickOver}, {0.3f, &kStickAhead, {}, {0.02f, -0.08f, 0}},
+                         {0.38f, &kStickDown}, {0.5f, &kStickDown}};
+constexpr Key kBatAcross[] = {{0, nullptr}, {0.14f, &kBatRight}, {0.26f, &kBatAhead},
+                              {0.36f, &kBatLeft}, {0.46f, &kBatLeft}};
+constexpr Key kBatOverhead[] = {{0, nullptr}, {0.16f, &kBatOver}, {0.28f, &kBatAhead},
+                                {0.38f, &kBatDown}, {0.48f, &kBatDown}};
+constexpr Key kBatSlant[] = {{0, nullptr}, {0.18f, &kBatRight, {}, {0, 0.06f, 0}}, {0.3f, &kBatAhead},
+                             {0.4f, &kBatLeft, {}, {0, -0.04f, 0}}, {0.5f, &kBatLeft, {}, {0, -0.04f, 0}}};
+constexpr Key kBatGround[] = {{0, nullptr}, {0.24f, &kBatOver}, {0.36f, &kBatAhead, {}, {0, -0.06f, 0}},
+                              {0.46f, &kBatDown}, {0.58f, &kBatDown}};
+// by action from kFirstAttack on, the kicks leave his hands alone
+constexpr std::span<const Key> kStickSwings[] = {kStickAcross, kStickOverhead, kStickSlant,  kStickBackhand,
+                                                 kStickAcross, {},             kStickGround, {}};
+constexpr std::span<const Key> kBatSwings[] = {kBatAcross, kBatOverhead, kBatSlant,  kBatSlant,
+                                               kBatAcross, {},           kBatGround, {}};
+// a throw and an underhand toss, each lets go half a second in. His empty hand then waits under the view for the next
+constexpr Place kHandBack = {{0.27f, 0.05f, 0.38f},
+                             {{0.88f, -0.13f, 0.46f}, {0.32f, 0.87f, -0.38f}, {-0.35f, 0.48f, 0.8f}}};
+constexpr Place kHandOut = {{0.06f, 0, 0.55f},
+                            {{0.58f, -0.53f, 0.62f}, {-0.1f, 0.7f, 0.7f}, {-0.81f, -0.47f, 0.36f}}};
+constexpr Place kHandDown = {{-0.1f, -0.32f, 0.45f},
+                             {{0.64f, -0.64f, 0.43f}, {-0.3f, 0.3f, 0.9f}, {-0.71f, -0.71f, 0}}};
+constexpr Place kHandOff = {{-0.06f, -0.62f, 0.4f},
+                            {{0.84f, -0.29f, 0.46f}, {-0.32f, 0.42f, 0.85f}, {-0.44f, -0.86f, 0.26f}}};
+constexpr Place kHandLow = {{0.24f, -0.42f, 0.36f},
+                            {{0.97f, -0.05f, 0.25f}, {0.1f, 0.97f, -0.2f}, {-0.24f, 0.22f, 0.95f}}};
+constexpr Place kHandTossOut = {{0.12f, -0.08f, 0.55f},
+                                {{0.87f, -0.2f, 0.46f}, {0, 0.91f, 0.41f}, {-0.5f, -0.35f, 0.79f}}};
+constexpr Key kOverarm[] = {{0, nullptr},         {0.34f, &kHandBack}, {0.5f, &kHandOut},
+                            {0.62f, &kHandDown}, {0.76f, &kHandOff},  {9, &kHandOff}};
+constexpr Key kUnderarm[] = {{0, nullptr}, {0.3f, &kHandLow}, {0.5f, &kHandTossOut},
+                             {0.6f, &kHandTossOut, {0, 14, 0}, {0, 0.05f, 0}}, {0.85f, &kHandOff}, {9, &kHandOff}};
+constexpr float kLetsGo = 0.5f;
+constexpr float kArmGone = 0.85f;
+constexpr float kGameLetsGo[] = {0.43f, 0.5f, 0.27f, 0.4f, 0.4f, 0.47f};  // by action from kFirstThrow on
 constexpr float kBlowSeconds = 0.1f;  // into it, then back
 constexpr float kBackSeconds = 0.4f;
 constexpr float kWorkSeconds = 0.12f;
@@ -660,6 +728,7 @@ float g_turning = 0.0f;  // 0 to 1, how fast an idle turns the gun
 bool g_launcher = false;
 uint32_t g_melee_hands = 0;
 bool g_hand_hangs = false;
+bool g_hand_empty = false;
 LeftHand g_left_hand;
 Share g_melee;
 Share g_work;  // a new rocket
@@ -701,18 +770,19 @@ bool Melees(uint32_t action) { return action >= kFirstMelee && action <= kLastMe
 // the world stands still, and the gun with it
 bool Paused() { return int32_t(R32(SYM_PauseDepth)) > 0; }
 
+bool Throws(uint32_t action) { return action >= kFirstThrow && action <= kLastThrow; }
+
+bool Attacks(uint32_t action) { return (action >= kFirstAttack && action <= kLastAttack) || Throws(action); }
+
 bool HandsBusy(uint32_t player) {
     uint32_t action = R32(player + kAction);
     bool fires = Firing(player) && !g_melee_hands;
     if (int32_t(action) < 0 || fires || InAir(player)) return false;
     if (action >= kFirstReload && action <= kLastReload) return false;  // has its own place
     if (Idles(action) || Melees(action)) return false;  // so do these
+    if (g_melee_hands && Attacks(action)) return false;
     return std::none_of(std::begin(kLegActions), std::end(kLegActions),
                         [&](const auto& legs) { return action >= legs[0] && action <= legs[1]; });
-}
-
-bool Attacks(uint32_t action) {
-    return (action >= kFirstAttack && action <= kLastAttack) || (action >= kFirstThrow && action <= kLastThrow);
 }
 
 bool Reloading(uint32_t gun) {
@@ -852,6 +922,14 @@ const Place& MeleeCarry(uint32_t kind) {
     if (kind == kBat) return kBatCarry;
     if (kind == kKnife) return kKnifeCarry;
     return kind == kThrown ? kThrownCarry : kStickCarry;
+}
+
+std::span<const Key> SwingOf(uint32_t kind, uint32_t action) {
+    if (action == kFirstThrow) return kUnderarm;
+    if (Throws(action)) return kOverarm;
+    if (action < kFirstAttack || action > kLastAttack) return {};
+    if (kind == kKnife && action == kGroundAttack) return kStab;
+    return (kind == kBat ? kBatSwings : kStickSwings)[action - kFirstAttack];
 }
 
 // where the gun is as it follows its pose
@@ -1007,6 +1085,8 @@ uint32_t MeleeHands() { return g_melee_hands; }
 
 bool FreeHandHangs() { return g_hand_hangs; }
 
+bool HandEmpty() { return g_hand_empty; }
+
 float PumpedBack() { return g_pumped; }
 
 const Pump& GunPump() { return g_sights.pump; }
@@ -1079,13 +1159,16 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     uint32_t item = held ? R32(held + kItemGun) : 0;
     g_bare = !item && (!held || !R32(held + kItemType));
     uint32_t type = item ? R32(item + kGunType) : 0;
+    if (!type && Throws(R32(player + kAction))) type = last_type;  // the last one he had is on its way
     uint32_t kind = type ? R32(type + kTypeClass) : 0;
     bool melee = type && R32(type + kTypeUse) >= kThrows;
     const Place& melee_carry = MeleeCarry(kind);
     bool bat = kind == kBat;
     uint32_t hands = bat ? 2 : 1;
     g_melee_hands = melee ? hands : 0;
-    g_hand_hangs = g_melee_hands == 1 && (!HandsBusy(player) || Attacks(R32(player + kAction)));
+    g_hand_hangs = g_melee_hands == 1 && !HandsBusy(player);
+    uint32_t action = R32(player + kAction);
+    std::span<const Key> swing = melee ? SwingOf(kind, action) : std::span<const Key>{};
     if (melee) kind = bat ? kRifle : 0;  // as heavy as one, or a pistol
     // a sprint and a jump take the shooting bits away
     static float lost = 0.0f;
@@ -1093,8 +1176,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     if (melee) shoots = R32(player + kState) == kStanding;  // it goes away to climb or swim
     bool running = R32(player + kGait) == kSprint || InAir(player);
     lost = shoots || running ? 0.0f : lost + seconds;
-    bool reloading = type && Reloading(item);
-    uint32_t action = R32(player + kAction);
+    bool reloading = item && Reloading(item);
     bool melees = type && Melees(action);
     bool held_on = lost < kLostSeconds && type && (melee || R32(type + kTypeUse) < kThrows);
     bool usable = shoots || reloading || melees || held_on;
@@ -1118,7 +1200,22 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
 
     if (type != last_type) g_look = g_melee = {};
     const Blow(&blows)[kBlows] = small ? kWhip : kButt;
-    bool hits = melees && doing.into >= 0 && doing.into < blows[kBlows - 1].at;
+    float into = doing.into;
+    static float thrown = 0.0f;  // seconds into a throw
+    static std::span<const Key> arm;
+    if (melee && Throws(action) && into >= 0) {
+        into = thrown = into * kLetsGo / kGameLetsGo[action - kFirstThrow];
+        arm = swing;
+    } else if (melee && thrown >= kLetsGo && thrown < kArmGone) {
+        // he can walk off once it has left his hand, the arm goes through all the same
+        into = thrown += seconds;
+        swing = arm;
+    } else {
+        thrown = 0;
+    }
+    g_hand_empty = thrown >= kLetsGo;
+    float ends = !swing.empty() ? swing.back().at : melees ? blows[kBlows - 1].at : 0.0f;
+    bool hits = into >= 0 && into < ends;
     g_melee.Go(hits ? 1.0f : 0.0f, seconds, hits ? kBlowSeconds : kBackSeconds);
     // on the move he has another pose, which would twist it
     bool works = type && Firing(player) && kind == kLauncher && !R32(player + kGait);
@@ -1173,9 +1270,9 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     const Swing& both_hands = melee ? kBatRun : kLongRun;
     Place runs = small ? SwungFist(one_hand, g_fists + kTurn / 2) : SwungLong(both_hands, g_phase + kTurn / 2);
     pose = Mix(pose, runs, GunSprint());
-    // a bottle held low comes up as far, so the hand stays in view
-    if (R32(type + kTypeUse) == kThrows) pose.at = pose.at - pose.row[1] * g_sights.right.y;
     Vec off = Unturned(gun, grip - gun.at);
+    // a bottle held low comes up as far, so the hand stays in view
+    if (R32(type + kTypeUse) == kThrows) off.y += g_sights.right.y;
     static Action look;
     bool looks = Idles(action) && !reloading && !up && !melee && doing.into >= 0;
     if (looks) {
@@ -1239,7 +1336,16 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     }
     pose = Restless(pose, seconds);
     static Place blow;
-    if (hits) blow = Struck(blows, doing.into);
+    static Place from;  // where the last swing left it
+    static float last_into = 0.0f;
+    static uint32_t last_action = 0;
+    if (hits && !swing.empty() && (action != last_action || into < last_into)) {
+        from = weight.at;
+        g_melee = {1, 0};
+    }
+    last_into = into;
+    last_action = action;
+    if (hits) blow = swing.empty() ? Struck(blows, into) : Keyed(swing, into, from);
     pose = Mix(pose, blow, g_melee.at);
     if (drawn) weight = {pose};
     // the slide and the magazine need a steady gun

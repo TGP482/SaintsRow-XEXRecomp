@@ -517,6 +517,8 @@ PPC_FUNC(GUEST(Human_Render)) {
         // it stays in hand until it is down
         W32(human + XDK_Human_PoseFlags, pose_flags | kGunRaised);
         W32(human + kFades, flags & ~kGunHidden);
+    } else if (!sr::ByHead() && sr::HandEmpty()) {
+        W32(human + kFades, flags | kGunHidden);
     }
     ctx.r[3] = human;
     GUEST_ORIG(Human_Render)(ctx, base);

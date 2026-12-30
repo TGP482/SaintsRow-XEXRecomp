@@ -380,6 +380,7 @@ SchemeLists = 0
 SchemePageVehicle = 0
 CustomizeDistance = 0x82747D60
 CustomizeTurnLocked = 0x8273F200
+CustomizeView = 0  # no first person in the demo
 CutsceneCount = 0x82ABA040
 CutsceneOn = 0x83760D47
 Cutscenes = 0x82ABA044

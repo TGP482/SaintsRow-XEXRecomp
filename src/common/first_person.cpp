@@ -22,7 +22,6 @@
 #include "common/keys.h"
 #include "common/lean_out.h"
 #include "common/mesh_parts.h"
-#include "common/mouse.h"
 #include "common/place.h"
 #include "common/settings.h"
 #include "common/steering_wheel.h"
@@ -141,7 +140,7 @@ thread_local bool g_at_gun = false;  // the game asks for its muzzle or a shell'
 bool Wanted() {
     uint32_t player = R32(SYM_Player);
     if (!SYM_FollowCamera_Update) return false;  // the demo
-    if (!sr::Get().first_person || !player || sr::CustomizeShown() || R8(SYM_CutsceneOn)) return false;
+    if (!sr::Get().first_person || !player || R16(SYM_CustomizeView) || R8(SYM_CutsceneOn)) return false;
     static float elsewhere = 0.0f;
     uint32_t follows = R32(SYM_Camera + kFollows);
     uint32_t vehicle = R32(player + XDK_Human_Vehicle);
@@ -298,7 +297,8 @@ bool FirstPerson() {
     uint32_t type = R32(SYM_Camera);
     bool turned = type == kFollowCamera || type == kShoulderCamera;
     uint32_t player = R32(SYM_Player);
-    return g_on && turned && player && !R8(SYM_CutsceneOn) && HasAnims(player);
+    if (!g_on || !turned || !player || !HasAnims(player)) return false;
+    return !R16(SYM_CustomizeView) && !R8(SYM_CutsceneOn);  // g_on is stale while the follow camera isn't updated
 }
 
 void UpdateFirstPerson() {

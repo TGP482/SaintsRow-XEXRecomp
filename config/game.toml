@@ -454,6 +454,7 @@ AimAssistSteer = 0x827ACBD6  # u8, the Aim_assist_steer console toggle, set by d
 AimTuning = 0x827ACCB0  # 12 floats off aim_assist.xtbl: slow, steer x and y, the crosshair's lift, distance, fade, offsets, fades
 AimTargetHeight = 0x83B97F04  # float metres up a person the assist aims for, off the same table
 CustomizeDistance = 0x827D9390  # float, the customize view's distance, half to one and a half times the item's
+CustomizeView = 0x8370D01C  # u8 pair, a shop or the character creator has the camera, then it eases back (82108FD8)
 CustomizeTurnLocked = 0x827B05AA  # u8, set while a customize view's player may not turn (822882C0)
 Player = 0x8309ABEC  # the local player, 0 outside a game
 RadialSlot = 0x8370DE98  # s32, the radial's picked sector, 0 to 7 (8229DFB0)
@@ -952,6 +953,7 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x830866D4 = 0x82F6A5EC  # Objects
 0x8295A0F4 = 0x8297AA74  # CameraFades
 0x827DDBB8 = 0x827FDE08  # FrameCamera
+0x8370D01C = 0x835F1A58  # CustomizeView
 # the radial's globals the update laid out anew, only reached from a base address
 0x8370DE98 = 0x835F2880  # RadialSlot
 0x8370DED5 = 0x835F28BE  # RadialPauses

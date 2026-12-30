@@ -8,7 +8,6 @@
 #include <cmath>
 #include <iterator>
 #include <numbers>
-#include <utility>
 
 #include "common/aspect.h"
 #include "common/first_person.h"
@@ -71,8 +70,6 @@ constexpr float kAimTargetHeight = 0.9f;
 constexpr float kKick = 0.00015f;
 constexpr uint32_t kKickMs = 200;
 constexpr uint32_t kKickScaleMs = 1414;  // makes Camera_Shake's fading part 0.003
-
-constexpr float kLongestStep = 1.0f;  // metres, any further is a teleport
 
 // how much of its way back and to the side the walls leave the camera
 float g_back = 1.0f;
@@ -237,24 +234,6 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Cutscene_Play));
 PPC_FUNC(GUEST(Cutscene_Play)) {
     if (sr::FineAiming()) Toggle(ctx);
     GUEST_ORIG(Cutscene_Play)(ctx, base);
-}
-
-// Havok only moves the player every 1/60 s, which shook the view at higher frame rates
-void FineAimStep(PPCContext& ctx, uint8_t*) {
-    static float from[3], to[3];
-    static float stepped = 0.0f;
-    if (uint32_t(ctx.r[31]) != R32(SYM_Player)) return;
-    uint32_t place = uint32_t(ctx.r[30]);
-    CallGuest(ctx, SYM_Havok_FrameTime, {});
-    if (ctx.f[1] > 0) {
-        stepped = float(ctx.f[1]);
-        for (uint32_t i = 0; i < 3; i++) from[i] = std::exchange(to[i], GF(place + i * 4));
-    }
-    if ((!sr::FineAiming() && !sr::FirstPerson()) || stepped <= 0) return;
-    float moved = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-    if (moved > kLongestStep) return;
-    float share = std::clamp(1.0f - (GF(SYM_HavokStep) - GF(SYM_HavokLeft)) / stepped, 0.0f, 1.0f);
-    for (uint32_t i = 0; i < 3; i++) WF(place + i * 4, std::lerp(from[i], to[i], share));
 }
 
 void FineAimShot(PPCContext& ctx, uint8_t*) {

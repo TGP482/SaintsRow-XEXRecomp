@@ -1,4 +1,4 @@
-// in game cutscenes step the game in whole 30 fps ticks, every frame drawn between the last two
+// what the game moves in steps is drawn between the last two, and in game cutscenes step in whole 30 fps ticks
 #pragma once
 
 namespace sr {

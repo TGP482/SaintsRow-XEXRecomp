@@ -401,8 +401,8 @@ FogStrength = 0x82745714
 FrameCount = 0x837634A4
 FrameCamera = 0x8274C580
 FrameTime = 0x8273A3D8
-HavokStep = 0  # only FineAimStep's, not hooked in the demo
-HavokLeft = 0
+HavokStep = 0x8273F614  # (82230790)
+HavokLeft = 0x83761144
 FrameTimeMin = 0x8273A3EC
 FrameTimeRaw = 0x8273A3DC
 FrameTimeUnscaled = 0x8273A3E0
@@ -515,6 +515,7 @@ Human_ControlFlags = 0x10B4  # (82159138)
 Human_FootActions = 0x10BC  # (82156B3C)
 Human_PoseFlags = 0xD4  # (821031E8)
 Human_Crouched = 1  # its flags sit elsewhere in it
+Vehicle_HasParts = 0xC3B4  # (824DF028)
 Human_GunTimer = 0x758  # (823E3868)
 Human_SprintFlags = 0xD4C  # (82159138)
 Human_Ragdoll = 0x30C  # (82159138)
@@ -635,6 +636,15 @@ regs = ["f0", "f31", "r29"]
 [[hook]]  # 8254D5A8 queued the camera cell's baked objects, before it sends the last batch
 at = 0x8254D880
 call = "QueueFarObjects"
+
+[[hook]]  # 821DFC68, a game frame, before the camera update 820FB078
+at = 0x821E0454
+call = "DrawBetweenSteps"
+
+[[hook]]  # 820FB078 before it takes Havok's time for a car or a ragdoll; true takes the frame's as for the rest
+at = 0x820FB298
+call = "CameraEveryFrame"
+on_true = 0x820FB2AC
 
 [[hook]]  # 8242DF08 once r27 holds the whole animation ticks of f31 the frame time
 at = 0x8242DFB8

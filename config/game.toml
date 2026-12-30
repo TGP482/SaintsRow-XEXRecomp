@@ -560,6 +560,7 @@ Human_ControlFlags = 0x1170  # u32, 3 on foot, 5 in a vehicle (821680F0)
 Human_FootActions = 0x1178  # u32, what the player may do on foot this frame (82167690)
 Human_PoseFlags = 0xD8  # u32
 Human_Crouched = 0x20000000  # Human_PoseFlags bit
+Vehicle_HasParts = 0xC47C  # u8, 1 while its body and parts are set up (82566ED8)
 Human_GunTimer = 0x7C8  # the game time a raised gun comes down at (82456550)
 Human_SprintFlags = 0xE08  # u8, 4 while sprinting with stamina left (82484F68)
 Human_Ragdoll = 0x30C  # s32, 0 unless a ragdoll, 1 once knocked down (824497F0)
@@ -658,9 +659,14 @@ call = "OwnShadows"
 at = 0x82458D00
 call = "ExplosionKnockdown"
 
-[[hook]]  # 8243E518, once 8227B548 put the place of human r31's Havok body at r30 (src/common/fine_aim.cpp)
-at = 0x8243E5B4
-call = "FineAimStep"
+[[hook]]  # 821FFAF0, a game frame, before the camera update 82109608 (src/common/between_ticks.cpp)
+at = 0x822002D4
+call = "DrawBetweenSteps"
+
+[[hook]]  # 82109608 before it takes Havok's time for a car or a ragdoll; true takes the frame's as for the rest
+at = 0x82109828
+call = "CameraEveryFrame"
+on_true = 0x8210983C
 
 [[hook]]  # Weapon_Fire's loop over the shots due, r22 the human, a bullet weapon's shot leaving (src/common/fine_aim.cpp)
 at = 0x82471FB4

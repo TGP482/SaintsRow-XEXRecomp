@@ -4,7 +4,7 @@
 #include <bit>
 #include <cmath>
 
-#include "common/cutscene_ticks.h"
+#include "common/between_ticks.h"
 #include "xdk/hle.h"
 
 using namespace kernel;

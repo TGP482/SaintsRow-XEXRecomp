@@ -14,11 +14,14 @@
 #include "app/app.h"
 #include "common/arms.h"
 #include "common/aspect.h"
+#include "common/between_ticks.h"
 #include "common/body_shadow.h"
+#include "common/gun_pump.h"
 #include "common/gun_view.h"
 #include "common/head_view.h"
 #include "common/keys.h"
 #include "common/lean_out.h"
+#include "common/mesh_parts.h"
 #include "common/mouse.h"
 #include "common/place.h"
 #include "common/settings.h"
@@ -73,6 +76,11 @@ constexpr uint32_t kTrackTime = 0xC;
 constexpr uint32_t kTrackFlags = 0x10;
 constexpr uint32_t kTrackOn = 0x400;
 constexpr float kTrackTicks = 4800.0f;  // a second
+constexpr float kLongestStep = 0.1f;  // seconds an animation goes on in one
+constexpr uint32_t kTrackAnim = 4;
+constexpr float kSpinStep = 0.1f;  // seconds, how far apart an animation is looked at for a spin
+constexpr int kSpinSteps = 60;
+constexpr float kSpinLeast = 0.998f;  // cosine of half the least turn that counts
 // the same on every human rig
 constexpr uint32_t kChest = 8;
 constexpr uint32_t kNeck = 12;
@@ -101,7 +109,6 @@ constexpr uint32_t kStateToClip = 0x1430;  // of what RenderState returns, view 
 constexpr uint32_t kNoShadow = 1;  // a bit of the first word it is queued with
 constexpr uint32_t kInView = 0xC;  // u8s of its entry
 constexpr uint32_t kReflected = 0x18;
-constexpr uint32_t kDrawnPlace = 8;  // of what an entry draws
 
 constexpr float kEyes[] = {1.6f, 1.05f};  // over the feet, standing then crouched
 constexpr float kCrouchSeconds = 0.25f;
@@ -122,6 +129,7 @@ thread_local Pass g_pass = Pass::kWhole;
 // off the eyes, where the gun is held and where the game's pose has it
 Place g_gun;
 Place g_game_gun;
+Place g_grip;  // g_gun without its spin around a finger, his hands stay on that
 bool g_gun_moved = false;  // the two differ
 HeldGun g_car_gun;         // the same from a seat, off his place. A fast car would leave one off the eyes behind
 thread_local bool g_at_gun = false;  // the game asks for its muzzle or a shell's way out
@@ -183,8 +191,6 @@ void FaceView(uint32_t player) {
 }
 
 Vec BoneAt(uint32_t anims, uint32_t bone) { return ReadVec(anims + kBones + bone * kBoneSize + kBonePlace); }
-
-Place Eyes() { return ReadPlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows); }
 
 // off the body's middle, where the camera is
 Place EyesOnBody(uint32_t anims) {
@@ -248,7 +254,7 @@ float Widened() {
 
 // moves what leaves the gun to where the view shows that spot, as the gun is drawn at another field of view
 void PutOnScreen(uint32_t at, uint32_t rows) {
-    Place eyes = Eyes();
+    Place eyes = ReadPlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows);
     float closer = 1 / Widened();
     Vec spot = Unturned(eyes, ReadVec(at) - eyes.at);
     spot.z *= closer;
@@ -333,14 +339,57 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_ThrowShell));
 
 namespace {
 
-// seconds into his action, -1 for none. As he stops walking the game changes a melee for the standing one halfway
-// (82445540), which keeps its time
-float ActionTime(uint32_t human, uint32_t anims) {
+// from when until when an animation turns the gun in his hand
+void FindSpin(PPCContext& ctx, uint32_t handle, sr::Action& doing) {
+    static const uint32_t out = mem::AllocSystem(16);
+    static uint32_t last = 0;
+    static float spins = 0.0f, spun = 0.0f;
+    uint32_t anim = handle == last ? 0 : uint32_t(CallGuest(ctx, SYM_Anim_Find, {handle}));
+    if (anim) {
+        last = handle;
+        spins = spun = 0;
+        float first[4];
+        for (int step = 0; step < kSpinSteps; step++) {
+            CallGuest(ctx, SYM_Anim_BoneTurn, {anim, out, kGrip, uint32_t(step * kSpinStep * kTrackTicks)});
+            float same = 0;
+            for (int i = 0; i < 4; i++) {
+                float part = GF(out + i * 4);
+                if (!step) first[i] = part;
+                same += part * first[i];
+            }
+            if (std::abs(same) > kSpinLeast) continue;
+            if (!spun) spins = step * kSpinStep;
+            spun = step * kSpinStep;
+        }
+    }
+    if (handle != last) return;
+    doing.spins = spins;
+    doing.spun = spun;
+}
+
+// an animation's seconds move in the game's steps. They are drawn between the last two, like his body
+float DrawnTime(float time) {
+    static uint32_t last_step = 0;
+    static float before = 0.0f, after = 0.0f;
+    auto [step, share] = StepsDrawn();
+    if (step != last_step || time != after) {
+        bool goes_on = time >= after && time - after < kLongestStep;
+        before = goes_on ? after : time;
+        after = time;
+        last_step = step;
+    }
+    return std::lerp(before, after, share);
+}
+
+// As he stops walking the game changes a melee for the standing one halfway (82445540), which keeps its time
+sr::Action Doing(PPCContext& ctx, uint32_t human, uint32_t anims) {
     uint32_t plays = R32(human + kPlays);
     uint32_t track = plays & 0xFF;
     uint32_t at = anims + kTracks + track * kTrackSize;
-    if (track >= kMostTracks || R32(at) != plays >> 8 || !(R32(at + kTrackFlags) & kTrackOn)) return -1.0f;
-    return float(int32_t(R32(at + kTrackTime))) / kTrackTicks;
+    if (track >= kMostTracks || R32(at) != plays >> 8 || !(R32(at + kTrackFlags) & kTrackOn)) return {};
+    sr::Action doing{DrawnTime(float(int32_t(R32(at + kTrackTime))) / kTrackTicks)};
+    FindSpin(ctx, R32(at + kTrackAnim), doing);
+    return doing;
 }
 
 // the player stands at body, held to the eyes
@@ -350,14 +399,15 @@ void MoveGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) 
     ctx.r[4] = place;
     ctx.r[5] = place + 12;
     GUEST_ORIG(Weapon_Place)(ctx, base);
-    Place to_eyes = Inverse(Eyes());
+    Place to_eyes = Inverse(LevelEyes());
     Place gun = to_eyes * ReadPlace(place, place + 12);
     uint32_t anims = Anims(ctx, human);
     Vec grip = body.at + Turned(body, BoneAt(anims, kGrip));
     uint32_t chest = anims + kBones + kChest * kBoneSize;
-    g_gun = HoldGun(human, gun, to_eyes.at + Turned(to_eyes, grip),
-                    to_eyes * body * ReadPlace(chest + kBonePlace, chest),
-                    OffReady(ctx, R32(human + kModel), anims), ActionTime(human, anims));
+    g_grip = HoldGun(human, gun, to_eyes.at + Turned(to_eyes, grip),
+                     to_eyes * body * ReadPlace(chest + kBonePlace, chest),
+                     OffReady(ctx, R32(human + kModel), anims), Doing(ctx, human, anims));
+    g_gun = g_grip * SpunGun();
     g_gun_moved = GunHeld() > 0 || GunSprint() > 0 || Length(g_gun.at - gun.at) > 0.001f;
     g_game_gun = gun;
 }
@@ -379,13 +429,13 @@ void MoveCarGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& bod
     ctx.r[5] = place + 12;
     GUEST_ORIG(Weapon_Place)(ctx, base);
     Place gun = ReadPlace(place, place + 12);
-    Place to_eyes = Inverse(Eyes());
+    Place to_eyes = Inverse(LevelEyes());
     uint32_t anims = Anims(ctx, human);
     bool in_left = WindowSide(human) < 0;  // it is in the hand next to the window
     Vec grip = body.at + Turned(body, BoneAt(anims, in_left ? kLeftGrip : kGrip));
     Place held = HoldCarGun(human, to_eyes * gun, (to_eyes * Place{grip}).at, in_left);
     Place off_body = Inverse(body);
-    g_car_gun = {off_body * gun, off_body * Eyes() * held, in_left, std::min(CarGunUp() * 2, 1.0f)};
+    g_car_gun = {off_body * gun, off_body * LevelEyes() * held, in_left, std::min(CarGunUp() * 2, 1.0f)};
     g_gun_moved = true;
 }
 
@@ -400,14 +450,14 @@ void MoveArms(PPCContext& ctx, uint32_t human) {
     uint32_t model = R32(human + kModel);
     if (!g_gun_moved || !R32(model + kPalette)) return;
     uint32_t anims = Anims(ctx, human);
-    PoseArms(ctx, model, anims, EyesOnBody(anims), g_game_gun, g_gun);
+    PoseArms(ctx, model, anims, EyesOnBody(anims), g_game_gun, g_grip);
 }
 
 // the player's, held to the eyes
 bool HasGun(uint32_t human) { return human == R32(SYM_Player) && g_gun_moved && sr::FirstPerson(); }
 
 Place GunAt(uint32_t human) {
-    if (!sr::ByHead()) return Eyes() * g_gun;
+    if (!sr::ByHead()) return LevelEyes() * g_gun;
     return ReadPlace(human + kPosition, human + kRows) * g_car_gun.to;
 }
 
@@ -454,7 +504,7 @@ PPC_FUNC(GUEST(Human_Render)) {
     g_gun_moved = false;
     g_pass = Pass::kHeadless;
     if (!sr::ByHead()) {
-        Place body = Eyes() * Inverse(EyesOnBody(Anims(ctx, human)));
+        Place body = LevelEyes() * Inverse(EyesOnBody(Anims(ctx, human)));
         WritePlace(human + kPosition, human + kRows, body);
         MoveGun(ctx, base, human, body);
         g_pass = Pass::kArms;
@@ -507,6 +557,7 @@ PPC_FUNC(GUEST(Mesh_Render)) {
     GUEST_ORIG(Mesh_Render)(ctx, base);
     MarkEntry(uint32_t(ctx.r[3]));
     sr::QueuedMesh(mesh, place, uint32_t(ctx.r[3]));
+    if (OwnView()) sr::QueuedHeldMesh(mesh, uint32_t(ctx.r[3]));
 }
 
 // a narrow view still shows the arms and gun at the sides
@@ -517,7 +568,7 @@ PPC_FUNC(GUEST(Drawn_InView)) {
 
 // r3 the place of what is about to draw. The arms and gun keep the game's field of view
 PPC_FUNC(GUEST(World_Push)) {
-    if (!sr::IsHeld(uint32_t(ctx.r[3]) - kDrawnPlace)) {
+    if (!sr::IsHeld(sr::ObjectAt(uint32_t(ctx.r[3])))) {
         GUEST_ORIG(World_Push)(ctx, base);
         return;
     }
@@ -564,8 +615,9 @@ PPC_FUNC(GUEST(Anims_PropPlace)) {
         return;
     }
     if (prop != R32(player + kLeftProp)) return;
-    Place moved = Eyes() * g_gun * Inverse(Eyes() * g_game_gun) * own;
-    WritePlace(at, rows, Mix(moved, own, GunHeld() * (1 - GunWorked())));
+    if (GunLeftHand().magazine) return WritePlace(at, rows, LevelEyes() * g_gun * GunLeftHand().magazine_at);
+    Place moved = LevelEyes() * g_gun * Inverse(LevelEyes() * g_game_gun) * own;
+    WritePlace(at, rows, Mix(moved, own, GunHeld() * (1 - std::max(GunWorked(), GunHandled()))));
 }
 
 // flashes, tracers and shells leave the gun the player sees

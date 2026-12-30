@@ -98,6 +98,9 @@ constexpr float kLimpRate = 12.0f;    // how closely the view follows a tumbling
 constexpr float kNarrow = 0.8f;       // seconds until InVehicle is all in
 constexpr float kSettle = 0.5f;       // seconds from one kind of view to the next
 constexpr float kLongestFrame = 0.1f;
+// how much of a neck crack the view goes along with, his eyes stay on what is ahead of him
+constexpr float kCrackTurns = 0.3f;
+constexpr float kCrackTips = 0.5f;
 
 enum class Body { kOnFeet, kInSeat, kDown };
 
@@ -110,6 +113,7 @@ float g_faces = 0.0f;       // his body, off the seated view's straight ahead
 float g_in_vehicle = 0.0f;
 Place g_view;              // as last drawn
 bool g_shown = false;      // the frame before was in first person
+Place g_crack;             // his head, off where it was before he cracked his neck
 
 Body BodyOf(uint32_t player) {
     if (OnFeet(player)) return Body::kOnFeet;
@@ -301,6 +305,23 @@ void SettleHead(uint32_t player, Body kind, float speed, float seconds, bool cha
     last_pitch = g_pitch = Limit(g_pitch, last_pitch, -most.down, most.up, share);
 }
 
+// the eyes go round the neck with his head
+Place Crack(const Place& head, float share) {
+    static Place before;
+    if (share <= 0) {
+        before = head;
+        return {};
+    }
+    Place off = head * Inverse(before);
+    const auto& [right, up, ahead] = off.row;
+    float yaw = std::atan2(ahead.x, ahead.z);
+    float pitch = std::atan2(ahead.y, std::hypot(ahead.x, ahead.z));
+    float roll = std::atan2(-right.y, up.y);
+    Place turned = TurnedBy(yaw * kCrackTurns * share, pitch * kCrackTurns * share, roll * kCrackTips * share);
+    turned.at = Turned(turned, kEyesOffNeck) - kEyesOffNeck;
+    return turned;
+}
+
 // keeps the eyes of a body lying face down out of the ground
 Vec ClearEyes(PPCContext& ctx, Vec neck, Vec eyes) {
     static const uint32_t points = mem::AllocSystem(36);
@@ -318,6 +339,8 @@ bool OnFeet(uint32_t player) {
 }
 
 const Upright& UprightBody() { return g_upright; }
+
+Place LevelEyes() { return ReadPlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows) * Inverse(g_crack); }
 
 float InVehicle() { return Smooth(g_in_vehicle); }
 
@@ -354,6 +377,7 @@ void PlaceHeadView(PPCContext& frame) {
     if (!FirstPerson()) {
         g_shown = false;
         g_in_vehicle = 0;
+        g_crack = {};
         left = 0;
         return;
     }
@@ -388,6 +412,10 @@ void PlaceHeadView(PPCContext& frame) {
         } else {
             view.at = ClearEyes(ctx, neck.at, view.at);
         }
+        g_crack = {};
+    } else {
+        g_crack = Crack(BonePlace(Anims(ctx, player), kHead), changed ? 0.0f : NeckCracks());
+        view = view * g_crack;
     }
     bool in_vehicle = kind == Body::kInSeat && !OutsideCar(player);
     g_in_vehicle = std::clamp(g_in_vehicle + (in_vehicle ? seconds : -seconds) / kNarrow, 0.0f, 1.0f);
@@ -401,7 +429,8 @@ void PlaceHeadView(PPCContext& frame) {
         left = std::max(left - seconds / kSettle, 0.0f);
         view = view * Mix(Place{}, off, Smooth(left));
     }
-    if (kind != Body::kOnFeet || left > 0) WritePlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows, view);
+    bool moved = kind != Body::kOnFeet || left > 0 || NeckCracks() > 0;
+    if (moved) WritePlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows, view);
     g_view = view;
     g_shown = true;
 }

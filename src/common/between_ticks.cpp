@@ -534,6 +534,8 @@ void PutBack() {
 
 namespace sr {
 
+Steps StepsDrawn() { return {g_tick, g_stepped > 0 ? g_share : 1.0f}; }
+
 bool BetweenCutsceneTicks() {
     PutBack();
     auto now = Clock::now();

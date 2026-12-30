@@ -10,9 +10,17 @@ namespace sr {
 // each camera update: how far to the right and up steps and landings push the eyes
 Vec SwayEyes(uint32_t player);
 
+// what he does: seconds into it, -1 for nothing, and from when until when its animation spins the gun in his hand
+struct Action {
+    float into = -1.0f;
+    float spins = 0.0f, spun = 0.0f;
+    bool other = false;  // the second of the two idles a gun has
+};
+
 // each frame drawn: from where the game's pose has the gun, its grip and the chest, off the eyes, to where the gun
-// goes. off_ready is OffReady's, into how many seconds his action has played, -1 for none
-Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, const Place& off_ready, float into);
+// goes. off_ready is OffReady's
+Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, const Place& off_ready,
+              const Action& doing);
 
 // each frame in a seat, then 0 to 1 as his gun comes up to shoot from there
 void RaiseCarGun(uint32_t player, float seconds);
@@ -27,14 +35,50 @@ Place HoldCarGun(uint32_t player, const Place& gun, Vec grip, bool left);
 // how much of the gun is held up at the view, 0 leaves it to the game's pose
 float GunHeld();
 
+// each frame after HoldGun: the turn an idle gives the gun around his finger, then 0 to 1 as the hand goes there
+Place SpunGun();
+float GunSpinning();
+
+// where on the gun that is
+Vec TriggerHole();
+
+// 0 to 1 as an idle brings his left hand up to work on a short gun
+float GunHandled();
+
+// what it works with, on the gun
+struct LeftHand {
+    Place wrist;
+    float on_slide = 0.0f;  // 0 to 1 as it closes over the slide
+    bool magazine = false;  // he has it out for a look
+    Place magazine_at;
+};
+const LeftHand& GunLeftHand();
+
+// 0 to 1 as one takes it off a long gun
+float GunLetGo();
+
+// 0 to 1 in an idle, then how fast it turns the gun
+float GunLooked();
+float GunTurning();
+
+// 0 to 1 as he cracks his neck with a launcher on the shoulder
+float NeckCracks();
+
 // how far into a melee it is
 float GunSwung();
 
-// how much a shot has him work a pump or load a rocket, the left hand does that as the game has it
+// how much a shot has him load a rocket, the left hand does that as the game has it
 float GunWorked();
 
 // the same as GunHeld, but a reload keeps the right hand on the grip
 float GunGripped();
+
+// 0 to 1 in the pose of a reload
+float GunReloads();
+
+// 0 to 1 with the pump back, of the gun in hand
+float PumpedBack();
+const Pump& GunPump();
 
 // 0 carried, 1 in the firing pose
 float GunFiring();

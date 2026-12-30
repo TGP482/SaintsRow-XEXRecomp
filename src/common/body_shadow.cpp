@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <iterator>
 
+#include "common/mesh_parts.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -112,6 +113,7 @@ bool IsHeld(uint32_t object) { return g_held.Has(object); }
 void FirstPersonFrame(PPCContext&, uint8_t*) {
     g_unseen.count = 0;
     g_held.count = 0;
+    sr::g_gun_pump.object = 0;
 }
 
 // a light about to draw its volumes, r28 its index and r25 the light

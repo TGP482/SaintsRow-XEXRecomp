@@ -15,6 +15,14 @@ struct Fingers {
 };
 constexpr Fingers kUnderBarrel = {0.83f, 0.85f, 0.53f, 0.86f, {0.68f, 0.28f, 0.68f}, {0.63f, 0.02f, 0.78f}};
 
+// his left hand works it. The seconds are where the sound has it back and shut, after a shot and into a reload, 0 where
+// he doesn't
+struct Pump {
+    float far = 0.0f;  // metres it slides
+    float shot[2]{}, reload[2]{};
+    float from = 0.0f, to = 0.0f;  // along the model, the piece of it that slides. 0 where that is one with the gun
+};
+
 // off the model's middle, in metres. No distance is a gun that isn't raised to the eye
 struct Sights {
     Vec rear, front;
@@ -24,7 +32,8 @@ struct Sights {
     Vec left = {-0.013f, 0.025f, 0};
     Vec right = {-0.016f, 0, -0.006f};
     Fingers around = kUnderBarrel;  // the left hand
-    float pump = 0.0f;              // metres it slides back after a shot
+    Vec hole{};                     // the trigger's, right ahead of that. 0 on a gun he doesn't spin
+    Pump pump{};
 };
 
 // by the name in weapons.xtbl

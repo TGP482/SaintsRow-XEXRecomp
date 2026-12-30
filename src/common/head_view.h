@@ -35,6 +35,9 @@ const Upright& UprightBody();
 // 0 to 1, how far the view has settled into a vehicle
 float InVehicle();
 
+// where the frame looks from, without the turn a neck crack gives his head. His body and gun don't go with that
+Place LevelEyes();
+
 // each frame, as the renderer gets its camera
 void PlaceHeadView(PPCContext& ctx);
 

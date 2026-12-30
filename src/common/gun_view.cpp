@@ -8,8 +8,10 @@
 #include <iterator>
 #include <numbers>
 #include <random>
+#include <span>
 
 #include "common/fine_aim.h"
+#include "common/head_view.h"
 #include "kernel/kernel.h"
 
 using namespace kernel;
@@ -111,14 +113,158 @@ constexpr float kFistPace = 1.5f;  // swings to a pair of steps
 constexpr Vec kShortReload = {0.06f, -0.13f, 0.5f};
 constexpr Vec kLongReload = {0.05f, -0.15f, 0.45f};
 constexpr float kReloadTurn = 32.0f;
+// a shotgun goes this much of the way it does off his chest, about here
+constexpr Vec kLoadsAt = {0.18f, -0.22f, 0.11f};
+constexpr float kLoadMoves = 0.5f;
 constexpr float kReloadSeconds = 0.5f;
 constexpr int32_t kReloadEnd = 250;  // ms before it is done that the gun starts back
-// the game's idles swing the whole body. Here he turns the gun about its barrel to look at one side, then the other
-constexpr float kLookSeconds = 3.4f;
-constexpr Vec kLook = {-0.05f, 0.045f, 0.02f};  // metres it comes up for that
-constexpr float kLookRoll = 45.0f;  // degrees, two thirds of it shows
-constexpr float kLookTurn = 14.0f;
 constexpr float kLookedSeconds = 0.4f;  // back when he does something else
+// idles do what the game's have him do, the gun held calmer than there. A short one spins on his index finger, then he
+// pulls the slide and looks it over. Or he takes the magazine out, has a look and puts it back first
+constexpr Place kMagHeld = {{0.14f, 0, 0.46f},
+                            {{0.85f, -0.32f, 0.43f}, {0.44f, 0.87f, -0.22f}, {-0.3f, 0.38f, 0.88f}}};
+constexpr Place kMagTug = {{0.12f, -0.02f, 0.46f},
+                           {{0.78f, -0.43f, 0.46f}, {0.52f, 0.85f, -0.08f}, {-0.36f, 0.3f, 0.88f}}};
+constexpr Place kMagAside = {{0.2f, -0.05f, 0.47f},
+                             {{0.91f, -0.15f, 0.37f}, {0.29f, 0.89f, -0.34f}, {-0.28f, 0.42f, 0.86f}}};
+constexpr Place kMagBump = {{0.14f, 0.03f, 0.47f},
+                            {{0.86f, -0.28f, 0.42f}, {0.43f, 0.84f, -0.32f}, {-0.27f, 0.46f, 0.85f}}};
+constexpr Place kSlide = {{0.1f, -0.13f, 0.43f},
+                          {{0.56f, 0.77f, 0.29f}, {-0.69f, 0.63f, -0.35f}, {-0.45f, 0, 0.89f}}};
+constexpr Place kPushed = {{0.09f, -0.12f, 0.46f},
+                           {{0.54f, 0.77f, 0.33f}, {-0.65f, 0.63f, -0.42f}, {-0.54f, 0.01f, 0.84f}}};
+constexpr Place kSnapped = {{0.1f, -0.15f, 0.46f},
+                            {{0.58f, 0.77f, 0.25f}, {-0.74f, 0.63f, -0.22f}, {-0.33f, -0.06f, 0.94f}}};
+constexpr Place kSide = {{0.11f, -0.16f, 0.43f},
+                         {{0.38f, 0.91f, 0.17f}, {-0.9f, 0.41f, -0.14f}, {-0.2f, -0.1f, 0.97f}}};
+constexpr Place kMuzzle = {{0.12f, -0.17f, 0.4f},
+                           {{0.79f, -0.05f, 0.61f}, {0.11f, 0.99f, -0.07f}, {-0.61f, 0.12f, 0.79f}}};
+struct Key {
+    float at;  // seconds into it
+    const Place* pose;  // none for how it is carried
+    Vec tilt{};   // degrees off that to the right, up and rolled right
+    Vec shift{};  // metres
+};
+constexpr Key kAfterSpin[] = {{3.7f, nullptr},     {4.65f, &kSlide},  {4.9f, &kSlide},
+                              {5.07f, &kPushed},   {5.15f, &kSnapped}, {5.4f, &kSlide},
+                              {5.9f, &kSide},      {6.4f, &kSide, {5, 7, 14}, {0.01f, 0.015f, -0.02f}},
+                              {6.85f, &kMuzzle},   {7.25f, &kMuzzle, {-7, 6, -9}, {-0.01f, 0.012f, 0}},
+                              {7.85f, nullptr}};
+constexpr Key kMagCheck[] = {{0, nullptr},        {0.6f, &kMagHeld},   {0.92f, &kMagHeld}, {1.12f, &kMagTug},
+                             {1.45f, &kMagAside}, {1.85f, &kMagAside, {5, -4, 11}, {0.012f, -0.012f, 0}},
+                             {2.12f, &kMagHeld},  {2.32f, &kMagBump},  {2.85f, &kSlide},   {3.1f, &kSlide},
+                             {3.27f, &kPushed},   {3.35f, &kSnapped},  {3.6f, &kSlide},    {4.4f, nullptr}};
+// the magazine off the grip: in it, pushed that far, just below, then up for a look at two sides. The game shows it
+// from 0.9 to 2.4 s
+constexpr Place kMagIn = {{0.002f, -0.01f, 0},
+                          {{1, 0, 0}, {0, 0.98f, 0.19f}, {0, -0.19f, 0.98f}}};
+constexpr Place kMagPushed = {{0, -0.07f, -0.01f},
+                              {{1, 0, 0}, {0, 0.98f, 0.19f}, {0, -0.19f, 0.98f}}};
+constexpr Place kMagBelow = {{0, -0.15f, -0.03f},
+                             {{1, 0, 0}, {0, 0.98f, 0.19f}, {0, -0.19f, 0.98f}}};
+constexpr Place kMagSeen = {{-0.22f, -0.04f, 0.03f},
+                            {{0.98f, 0, 0.17f}, {-0.02f, 0.99f, 0.14f}, {-0.17f, -0.14f, 0.98f}}};
+constexpr Place kMagTurned = {{-0.22f, -0.03f, 0.03f},
+                              {{0.92f, -0.14f, -0.37f}, {0.18f, 0.98f, 0.08f}, {0.35f, -0.14f, 0.93f}}};
+constexpr Key kMagazine[] = {{0, &kMagIn},        {0.92f, &kMagIn},     {1.2f, &kMagBelow}, {1.5f, &kMagSeen},
+                             {1.8f, &kMagTurned}, {2.08f, &kMagBelow}, {2.33f, &kMagIn},  {3, &kMagIn}};
+// his hand pushes it from below
+constexpr Key kMagHand[] = {{0, &kMagPushed},    {0.92f, &kMagPushed}, {1.2f, &kMagBelow},  {1.5f, &kMagSeen},
+                            {1.8f, &kMagTurned}, {2.08f, &kMagBelow},  {2.3f, &kMagPushed}, {3, &kMagPushed}};
+// his left wrist on a magazine he holds by its lower end
+constexpr Place kOnMagazine = {{-0.03f, -0.07f, -0.07f},
+                               {{0.73f, -0.23f, -0.65f}, {-0.68f, -0.24f, -0.69f}, {0, 0.94f, -0.33f}}};
+// his left wrist off the rear sight: coming down on the slide, on it, pulled back and slipping off the end
+constexpr Place kOverSlide = {{-0.136f, 0.115f, 0.042f},
+                              {{-0.794f, -0.608f, 0.031f}, {-0.608f, 0.791f, -0.059f}, {0.011f, -0.066f, -0.998f}}};
+constexpr Place kOnSlide = {{-0.086f, 0.02f, 0.032f},
+                            {{-0.794f, -0.608f, 0.031f}, {-0.608f, 0.791f, -0.059f}, {0.011f, -0.066f, -0.998f}}};
+constexpr Place kPulled = {{-0.086f, 0.02f, -0.013f},
+                           {{-0.794f, -0.608f, 0.031f}, {-0.608f, 0.791f, -0.059f}, {0.011f, -0.066f, -0.998f}}};
+constexpr Place kSlipped = {{-0.136f, 0.1f, -0.068f},
+                            {{-0.794f, -0.608f, 0.031f}, {-0.608f, 0.791f, -0.059f}, {0.011f, -0.066f, -0.998f}}};
+constexpr Key kPull[] = {{0, &kOverSlide, {0, 0, -14}}, {0.18f, &kOverSlide, {0, 0, -10}},
+                         {0.38f, &kOnSlide},            {0.45f, &kOnSlide},
+                         {0.62f, &kPulled},             {0.78f, &kSlipped, {-18, 0, -16}}};
+constexpr float kPulls[] = {4.45f, 2.65f};  // when that starts, after the spin and for the magazine
+constexpr float kToSlide = 2.4f;  // when his hand goes there from the magazine
+constexpr float kToSlideSeconds = 0.4f;
+constexpr float kRoundTheGun = 0.13f;  // metres to its left on the way there
+// a long gun's top comes round for a look and rocks, then its other side. Or it rests muzzle up in his right hand and
+// a launcher on the shoulder, with the left hand off and out of view
+constexpr Place kTopSide = {{0.17f, -0.13f, 0.42f},
+                            {{0.38f, 0.92f, 0.11f}, {-0.52f, 0.31f, -0.8f}, {-0.76f, 0.25f, 0.6f}}};
+constexpr Place kTopRocked = {{0.17f, -0.14f, 0.42f},
+                              {{0.08f, 0.95f, -0.29f}, {-0.64f, -0.17f, -0.75f}, {-0.76f, 0.25f, 0.6f}}};
+constexpr Place kOtherSide = {{0.16f, -0.17f, 0.42f},
+                              {{0.92f, 0.18f, 0.35f}, {-0.15f, 0.98f, -0.11f}, {-0.36f, 0.05f, 0.93f}}};
+constexpr Place kMuzzleUp = {{0.24f, -0.15f, 0.42f},
+                             {{0.97f, -0.04f, -0.25f}, {-0.15f, 0.69f, -0.71f}, {0.2f, 0.72f, 0.66f}}};
+constexpr Place kOnShoulder = {{0.25f, -0.22f, 0.36f},
+                               {{0.98f, 0.16f, -0.06f}, {-0.15f, 0.98f, 0.13f}, {0.08f, -0.12f, 0.99f}}};
+constexpr Key kLookOver[] = {{1.1f, nullptr},
+                             {1.45f, nullptr, {2, -3, 2}, {0.004f, -0.014f, 0}},
+                             {2.4f, &kTopSide},
+                             {2.95f, &kTopSide, {4, 2, -9}, {0, 0.012f, -0.01f}},
+                             {3.4f, &kTopRocked},
+                             {3.8f, &kTopSide, {-3, -2, 6}},
+                             {4.2f, &kTopRocked, {2, 4, 8}, {0, 0.01f, 0}},
+                             {4.9f, &kOtherSide},
+                             {5.35f, &kOtherSide, {-5, 5, -8}, {-0.01f, 0.014f, -0.01f}},
+                             {6.15f, nullptr}};
+// swung up from a dip, it leans back, sinks, comes round for a look and drops back into his left hand
+constexpr Key kRest[] = {{0.15f, nullptr},
+                         {0.42f, nullptr, {0, -4, 0}, {0, -0.018f, 0}},
+                         {1.05f, &kMuzzleUp, {0, 5, 0}, {-0.01f, 0.02f, 0}},
+                         {1.65f, &kMuzzleUp, {1, -3, 2}, {-0.005f, -0.02f, 0}},
+                         {2.4f, &kMuzzleUp, {-17, -3, 16}, {-0.015f, 0.005f, 0.01f}},
+                         {3.0f, &kMuzzleUp, {-22, -5, 20}, {-0.015f, 0.012f, 0.01f}},
+                         {3.65f, &kMuzzleUp, {2, 1, 1}, {-0.01f, -0.01f, 0}},
+                         {4.0f, &kMuzzleUp, {0, 4, 1}, {-0.01f, 0.01f, 0}},
+                         {4.85f, nullptr}};
+// a tube has some weight to it as it lands, and he shrugs it into place
+constexpr Key kShoulder[] = {{0.45f, nullptr},
+                             {0.7f, nullptr, {0, -2, 0}, {0, -0.015f, 0}},
+                             {1.3f, &kOnShoulder, {0, 4, 0}, {-0.02f, 0.03f, 0}},
+                             {1.6f, &kOnShoulder, {1, -3, 2}, {-0.02f, -0.012f, 0}},
+                             {2.15f, &kOnShoulder, {-3, 1, -3}, {-0.03f, 0, 0.01f}},
+                             {2.5f, &kOnShoulder, {-1, 6, 3}, {-0.02f, 0.03f, 0}},
+                             {2.8f, &kOnShoulder, {2, -2, 1}, {-0.015f, -0.008f, 0}},
+                             {3.35f, &kOnShoulder, {-2, 1, -2}, {-0.02f, 0, 0}},
+                             {4.25f, nullptr}};
+struct LongIdle {
+    std::span<const Key> keys;
+    float off = 0.0f, on = 0.0f;  // seconds in that the left hand lets go and takes it again
+};
+constexpr LongIdle kLongIdles[] = {{kLookOver}, {kRest, 0.35f, 4.35f}};
+constexpr LongIdle kLauncherIdle = {kShoulder, 1.0f, 3.6f};
+constexpr float kLetGoSeconds = 0.4f;
+// what keeps an idle loose: the top and barrel trail the grip, and his hand is never quite still
+constexpr float kTopTrails = 0.55f;  // of the grip's stiffness
+constexpr float kBarrelTrails = 0.65f;
+constexpr float kRestless = 1.6f;       // degrees
+constexpr float kRestlessMove = 0.004f;  // metres
+constexpr float kTurnsFast = 2.0f;  // radians a second that open his fingers all the way
+// when his left hand has come up for them and when it goes, after the spin and for the magazine
+constexpr float kLeftWorks[][2] = {{4.65f, 5.23f}, {0.8f, 3.43f}};
+constexpr float kLeftComes = 0.55f;  // seconds
+constexpr float kLeftGoes = 0.4f;
+// the trigger hole goes here to spin, that finger to the left, up and ahead
+constexpr Place kSpinPose = {{0.1f, -0.08f, 0.45f},
+                             {{0.72f, -0.45f, -0.53f}, {0.2f, 0.87f, -0.46f}, {0.67f, 0.22f, 0.71f}}};
+constexpr float kSpinTurns = 3.0f;
+constexpr float kSpinRamp = 0.3f;
+constexpr float kSpinWaits = 0.25f;  // seconds
+constexpr float kOntoFinger = 0.5f;  // seconds, and back, the gun already turning
+constexpr float kSpinEarly = 0.35f;  // before the game's
+constexpr float kSpinLate = 0.3f;
+// his arm throws the gun round: down, up past the pose, then down again to catch it. Its hand goes round with the gun
+constexpr float kThrowSeconds = 0.4f;
+constexpr float kDip = 0.08f;  // metres
+constexpr float kThrow = 0.04f;
+constexpr float kThrowTip = 250.0f;  // degrees his hand tips for a metre of that
+constexpr float kSwirl = 0.025f;
+constexpr float kSwirlTurn = 8.0f;
 // In the game's melee his whole body spins, which seen from the eyes would spin the gun. Here it is one blow: back, out
 // a little before the game's lands (0.3 s) and through. Down with a short gun, across with a long one
 struct Blow {
@@ -141,7 +287,7 @@ constexpr float kBackSeconds = 0.4f;
 constexpr float kWorkSeconds = 0.12f;
 constexpr float kWorkedSeconds = 0.3f;
 constexpr float kWorkMoves = 0.4f;  // of the way it moves the gun, all of how it turns it
-constexpr float kAimWork = 0.4f;  // of both, down the sights
+constexpr float kAimPump = 0.4f;  // of what a pump moves it, down the sights
 // a launcher turns less and goes lower for its new rocket, or the back of the tube gets into the near plane
 constexpr float kLoadTurn = 0.6f;
 constexpr Vec kLoadShift = {0.02f, -0.03f, 0};
@@ -158,11 +304,10 @@ constexpr Kick kKicks[] = {
     {0.05f, 0.012f, 11, 2, 4, 26},
     {0.032f, 0.004f, 3, 1.5f, 2.5f, 42},
     {0.045f, 0.006f, 3.8f, 1.5f, 3, 36},
-    {0.04f, 0, 5, 0, 0, 0},  // no snap, it jumps back and fades
+    {0.035f, 0.01f, 7, 1.5f, 2.5f, 20},
     {0.08f, 0.015f, 7, 2, 3, 17},
 };
-constexpr Kick kSniperKick = {0.085f, 0.018f, 11, 2.5f, 4, 21};
-constexpr float kKickFade = 12.0f;  // shares a second
+constexpr Kick kSniperKick = {0.155f, 0.022f, 8.5f, 1.5f, 2, 13};
 constexpr float kPush = 1.5f;     // how much quicker it goes back than its muzzle climbs
 constexpr float kPunch = 1.92f;   // the speed that takes a spring just as far as kKicks says
 constexpr float kSettle = 0.55f;  // it dips past where it was once
@@ -175,10 +320,36 @@ constexpr float kAside = 1.3f;    // of a kKicks turn and roll
 constexpr float kStray = 0.7f;    // of the way the last shot turned that this one keeps, so a burst wanders
 constexpr uint32_t kSmg = 1;  // it and pistols are the short ones
 constexpr uint32_t kRifle = 2;
+constexpr uint32_t kShotgun = 3;
 constexpr uint32_t kLauncher = 4;
 constexpr uint32_t kSlowFire = 1000;  // ms, a sniper rifle
-// when the game has him pump a shotgun, seconds after the shot
-constexpr float kPumps[] = {0.36f, 0.64f};
+// He pumps with the sound, which is one with the shot's or the reload's. These are the seconds after a shot with the
+// pump shotgun, back at 1 s and shut at 1.15, others go by it
+constexpr float kPumpBack[] = {0.86f, 1};
+constexpr float kPumpShut[] = {1.05f, 1.15f};
+constexpr float kPumpCutOff = 0.08f;  // from one the next shot stops
+constexpr float kPumpTakes = 0.65f;   // before it is back he is done with a reload
+// what that does to the gun, off its grip
+constexpr Place kPumpGrab = {{-0.012f, 0.012f, -0.004f},
+                             {{0.99f, 0.139f, -0.027f}, {-0.14f, 0.988f, -0.067f}, {0.017f, 0.07f, 0.997f}}};
+constexpr Place kPumpPulled = {{-0.012f, 0.004f, -0.04f},
+                               {{0.978f, 0.206f, 0.039f}, {-0.198f, 0.969f, -0.15f}, {-0.069f, 0.139f, 0.988f}}};
+constexpr Place kPumpWaits = {{-0.012f, 0.008f, -0.03f},
+                              {{0.981f, 0.189f, 0.028f}, {-0.184f, 0.974f, -0.129f}, {-0.052f, 0.122f, 0.991f}}};
+constexpr Place kPumpSlammed = {{-0.004f, -0.008f, 0.024f},
+                                {{0.998f, 0.052f, -0.032f}, {-0.05f, 0.997f, 0.054f}, {0.035f, -0.052f, 0.998f}}};
+constexpr Place kPumpDone = {{0, 0.003f, -0.007f},
+                             {{1, 0, 0.009f}, {0, 1, -0.026f}, {-0.009f, 0.026f, 1}}};
+constexpr Key kPumpKeys[] = {{0.68f, nullptr}, {0.86f, &kPumpGrab},   {1, &kPumpPulled},
+                             {1.05f, &kPumpWaits}, {1.15f, &kPumpSlammed}, {1.26f, &kPumpDone}, {1.5f, nullptr}};
+// a carried gun comes up for it after a reload
+constexpr Vec kPumpLift = {-0.02f, 0.1f, 0.03f};
+constexpr float kPumpLiftSeconds = 0.35f;
+// a shell goes in before that and nudges it
+constexpr float kShells[] = {0.4f, 0.8f, 1.14f};
+constexpr float kShellSeconds = 0.25f;
+constexpr Vec kShellPush = {0, 0.008f, -0.006f};
+constexpr float kShellTip = 2.0f;  // degrees
 constexpr float kZooms[] = {55, 50, 46, 50, 50};  // degrees at 4:3 down the sights, of the game's 60
 constexpr float kOtherZoom = 50.0f;
 
@@ -254,7 +425,6 @@ constexpr float kAimTurn = 0.1f;  // degrees it turns ahead for a degree
 constexpr float kAimLowered = 0.3f;  // of kLoweredTip
 constexpr float kAimKick = 0.45f;  // of how far a shot tips the gun
 constexpr float kAimPush = 0.7f;  // and pushes it back
-constexpr float kAimJump = 0.3f;  // the same as kAimKick for a shotgun
 constexpr Vec kUpright[] = {{1, 0, 0}, {0, 1, 0}};  // its right and up
 constexpr Vec kSideways[] = {{0, 1, 0}, {-1, 0, 0}};
 
@@ -262,6 +432,17 @@ constexpr Vec kSideways[] = {{0, 1, 0}, {-1, 0, 0}};
 void Ease(float& a, float b, float rate, float seconds) { a += (b - a) * std::min(1.0f, rate * seconds); }
 
 void Ease(Vec& a, Vec b, float rate, float seconds) { a = Mix(a, b, std::min(1.0f, rate * seconds)); }
+
+// up to 1 and back
+float Bump(float share) {
+    float s = std::sin(std::clamp(share, 0.0f, 1.0f) * kTurn / 2);
+    return s * s;
+}
+
+float Eased(float share) {
+    share = std::clamp(share, 0.0f, 1.0f);
+    return share * share * (3 - 2 * share);
+}
 
 // swings past to and settles on it
 template <typename T>
@@ -416,7 +597,7 @@ struct ViewTurn {
 ViewTurn TurnView(float seconds) {
     static float last_yaw = 0.0f;
     static float last_pitch = 0.0f;
-    Vec ahead = ReadVec(SYM_FrameCamera + 0xC + 24);
+    Vec ahead = LevelEyes().row[2];
     float yaw = std::atan2(ahead.x, ahead.z);
     float pitch = std::asin(std::clamp(ahead.y, -1.0f, 1.0f));
     float scale = 1.0f / (kDegree * 60.0f * seconds);
@@ -446,9 +627,20 @@ Place g_sway;
 Share g_held;
 Share g_reload;
 Share g_look;  // an idle
+float g_spin = 0.0f;  // 0 to 1, his finger in the trigger hole for that
+float g_spun = 0.0f;  // radians
+float g_handled = 0.0f;
+float g_let_go = 0.0f;
+float g_turning = 0.0f;  // 0 to 1, how fast an idle turns the gun
+bool g_launcher = false;
+LeftHand g_left_hand;
 Share g_melee;
-Share g_work;  // a bolt, a new rocket
+Share g_work;  // a new rocket
 float g_pumped = 0.0f;  // 0 to 1 with the pump back
+Place g_pump_moves;     // the gun for that
+uint32_t g_shot_ms = 0;
+uint32_t g_pump_ms = 0;     // when what he pumps for began
+bool g_pump_loads = false;  // that is a reload
 float g_aim_time = 0.0f;  // the way to the sights, 0 to 1
 float g_aimed = 0.0f;     // the same along the zoom's curve
 Sights g_sights;
@@ -543,16 +735,66 @@ Place Swung(const Swing& swing, float phase) {
     return Mix(swing.back, swing.front, 0.5f + SideBob(phase, 0.5f));
 }
 
+void Turn(Place& p, const Place& by) {
+    for (Vec& row : p.row) row = Turned(by, row);
+}
+
+// where an idle has it, on a curve through all of them
+Place Keyed(std::span<const Key> keys, float seconds, const Place& carry) {
+    size_t to = 1;
+    while (to + 1 < keys.size() && seconds >= keys[to].at) to++;
+    auto pose = [&](size_t i) {
+        const Key& key = keys[i];
+        Place posed = key.pose ? *key.pose : carry;
+        Vec tilt = key.tilt * kDegree;
+        Turn(posed, TurnedBy(tilt.x, tilt.y, tilt.z));
+        posed.at = posed.at + key.shift;
+        return posed;
+    };
+    float step = keys[to].at - keys[to - 1].at;
+    float t = std::clamp((seconds - keys[to - 1].at) / step, 0.0f, 1.0f);
+    Place a = pose(to - 1), b = pose(to), in = a, out = b;
+    float into = 0.0f, past = 0.0f;  // of the way from one before to one after, none at the ends
+    if (to > 1) {
+        in = pose(to - 2);
+        into = step / (keys[to].at - keys[to - 2].at);
+    }
+    if (to + 1 < keys.size()) {
+        out = pose(to + 1);
+        past = step / (keys[to + 1].at - keys[to - 1].at);
+    }
+    auto curve = [&](Vec p, Vec q, Vec before, Vec after) {
+        Vec from = (q - before) * into, on = (after - p) * past;
+        return Mix(p, q, t * t * (3 - 2 * t)) + from * (t * (1 - t) * (1 - t)) - on * (t * t * (1 - t));
+    };
+    Place at;
+    at.at = curve(a.at, b.at, in.at, out.at);
+    at.row[2] = Unit(curve(a.row[2], b.row[2], in.row[2], out.row[2]));
+    at.row[0] = Unit(Cross(curve(a.row[1], b.row[1], in.row[1], out.row[1]), at.row[2]));
+    at.row[1] = Cross(at.row[2], at.row[0]);
+    return at;
+}
+
+// small moves of his hand, the sines never line up so no two idles are the same
+Place Restless(const Place& pose, float seconds) {
+    static float time = 0.0f;
+    if (g_look.at <= 0) return pose;
+    time += seconds;
+    float turn = kRestless * kDegree * g_look.at;
+    float yaw = std::sin(2.3f * time) + 0.5f * std::sin(3.7f * time);
+    float pitch = std::sin(1.9f * time + 1) + 0.5f * std::sin(4.3f * time);
+    float roll = std::sin(1.5f * time + 2) + 0.5f * std::sin(3.1f * time);
+    Place moved = pose;
+    Turn(moved, TurnedBy(yaw * turn, pitch * turn, 1.5f * roll * turn));
+    moved.at = moved.at + Vec{roll, yaw, pitch} * (kRestlessMove * g_look.at);
+    return moved;
+}
+
 // where a melee has it, up to its end and then there
 Place Swing(const Blow (&blows)[kBlows], float seconds) {
     const Blow* to = std::find_if(blows + 1, blows + kBlows - 1, [&](const Blow& b) { return seconds < b.at; });
     const Blow& from = to[-1];
-    float share = std::clamp((seconds - from.at) / (to->at - from.at), 0.0f, 1.0f);
-    return Mix(from.pose, to->pose, share * share * (3 - 2 * share));
-}
-
-void Turn(Place& p, const Place& by) {
-    for (Vec& row : p.row) row = Turned(by, row);
+    return Mix(from.pose, to->pose, Eased((seconds - from.at) / (to->at - from.at)));
 }
 
 // the right one
@@ -579,10 +821,11 @@ struct Weight {
     Place at;
     Vec speed[3]{};
 
-    void Follow(const Place& pose, float stiffness, float seconds) {
+    // trails is how much the turn stays behind, 0 to 1
+    void Follow(const Place& pose, float stiffness, float trails, float seconds) {
         Spring(at.at, speed[0], pose.at, stiffness, kDamping, seconds);
-        Spring(at.row[1], speed[1], pose.row[1], stiffness, kDamping, seconds);
-        Spring(at.row[2], speed[2], pose.row[2], stiffness, kDamping, seconds);
+        Spring(at.row[1], speed[1], pose.row[1], stiffness * std::lerp(1.0f, kTopTrails, trails), kDamping, seconds);
+        Spring(at.row[2], speed[2], pose.row[2], stiffness * std::lerp(1.0f, kBarrelTrails, trails), kDamping, seconds);
         at.row[2] = Unit(at.row[2]);
         at.row[0] = Unit(Cross(at.row[1], at.row[2]));
         at.row[1] = Cross(at.row[2], at.row[0]);
@@ -601,23 +844,63 @@ void SettleKick(uint32_t gun, uint32_t kind, float seconds) {
     g_settled_ms = R32(SYM_TimerMs);
     bool sniper = kind == kRifle && SlowFire(R32(gun + kGunType));
     if (kind < std::size(kKicks)) g_kick = sniper ? kSniperKick : kKicks[kind];
-    if (!g_kick.snap) {
-        Ease(g_push, 0, kKickFade, seconds);
-        g_climb = {g_push, 0, 0};
-        g_push_speed = 0;
-        g_climb_speed = {};
-        return;
-    }
     float snap = g_kick.snap * g_quick;
     Spring(g_push, g_push_speed, 0.0f, snap * kPush, kSettle, seconds);
     Spring(g_climb, g_climb_speed, Vec{}, snap, kSettle, seconds);
 }
 
-// where a bolt or a new rocket has the gun, about its grip
-Place Worked(const Place& off_ready, float share) {
-    Place worked = Mix(Place{}, off_ready, g_work.at * share);
+// where a new rocket has the launcher, about its grip
+Place Worked(const Place& off_ready) {
+    Place worked = Mix(Place{}, off_ready, g_work.at * kLoadTurn);
     worked.at = worked.at * kWorkMoves;
     return worked;
+}
+
+// quick to the end both ways, that is the clack
+void WorkPump(bool reloads, float into) {
+    static uint32_t last_shot = 0;
+    static bool reloaded = false;
+    static float cut_off = 0.0f;
+    static Place cut_off_moves;
+    uint32_t now = R32(SYM_TimerMs);
+    bool starts = reloads && !reloaded;
+    if (starts || g_shot_ms != last_shot) {
+        cut_off = g_pumped;
+        cut_off_moves = g_pump_moves;
+        g_pump_ms = starts ? now - uint32_t(std::max(into, 0.0f) * 1000) : g_shot_ms;
+        g_pump_loads = starts;
+    }
+    last_shot = g_shot_ms;
+    reloaded = reloads;
+    g_pumped = 0;
+    g_pump_moves = {};
+    const float(&heard)[2] = g_pump_loads ? g_sights.pump.reload : g_sights.pump.shot;
+    if (!heard[0]) return;
+    float since = (now - g_pump_ms) / 1000.0f;
+    float at = since - heard[0] + kPumpBack[1];
+    if (since > heard[1]) at = since - heard[1] + kPumpShut[1];
+    else if (since > heard[0]) at = std::lerp(kPumpBack[1], kPumpShut[1], (since - heard[0]) / (heard[1] - heard[0]));
+    auto done = [&](const float(&span)[2]) {
+        float share = std::clamp((at - span[0]) / (span[1] - span[0]), 0.0f, 1.0f);
+        return share * share;
+    };
+    float left = 1 - Eased(since / kPumpCutOff);
+    g_pumped = std::lerp(done(kPumpBack) - done(kPumpShut), cut_off, left);
+    g_pump_moves = Mix(Keyed(kPumpKeys, at, Place{}), cut_off_moves, left);
+    if (!g_pump_loads) return;
+    float lifted = Eased((at - kPumpKeys[0].at) / kPumpLiftSeconds + 1);
+    lifted *= Eased((std::end(kPumpKeys)[-1].at - at) / kPumpLiftSeconds) * (1 - g_firing.at);
+    g_pump_moves.at = g_pump_moves.at + kPumpLift * lifted;
+    float pushed = 0.0f;
+    for (float shell : kShells) pushed += Bump((since - shell) / kShellSeconds + 0.5f);
+    g_pump_moves = g_pump_moves * TurnedBy(0, pushed * kShellTip * kDegree, 0);
+    g_pump_moves.at = g_pump_moves.at + kShellPush * pushed;
+}
+
+// a gun with a pump is back in both hands for it
+bool Loads() {
+    float back = g_sights.pump.reload[0];
+    return !g_pump_loads || !back || (R32(SYM_TimerMs) - g_pump_ms) / 1000.0f < back - kPumpTakes;
 }
 
 // the same for the shots
@@ -652,11 +935,39 @@ Place RunningHand(bool right) {
 
 float GunHeld() { return g_held.at * (1 - g_reload.at); }
 
+Place SpunGun() {
+    Vec hole = g_sights.hole;
+    float angle = std::remainder(g_spun, kTurn) * g_look.at;
+    return Place{hole} * TurnedBy(0, angle, 0) * Place{hole * -1};
+}
+
+float GunSpinning() { return g_spin; }
+
+float GunHandled() { return g_handled; }
+
+float GunLetGo() { return g_let_go; }
+
+float GunLooked() { return g_look.at; }
+
+float GunTurning() { return g_turning; }
+
+float NeckCracks() { return g_launcher ? g_look.at : 0.0f; }
+
+const LeftHand& GunLeftHand() { return g_left_hand; }
+
+Vec TriggerHole() { return g_sights.hole; }
+
 float GunSwung() { return g_melee.at; }
 
 float GunWorked() { return g_work.at; }
 
 float GunGripped() { return g_held.at; }
+
+float GunReloads() { return g_reload.at; }
+
+float PumpedBack() { return g_pumped; }
+
+const Pump& GunPump() { return g_sights.pump; }
 
 float GunFiring() { return g_firing.at; }
 
@@ -665,7 +976,7 @@ float GunSprint() { return g_sprint.at; }
 float GunAimed() { return g_aimed * (1 - g_reload.at); }
 
 Vec HandShift(bool right) {
-    return right ? g_sights.right : g_sights.left - Vec{0, 0, g_sights.pump * g_pumped};
+    return right ? g_sights.right : g_sights.left - Vec{0, 0, g_sights.pump.far * g_pumped};
 }
 
 const Fingers& LeftFingers() { return g_sights.around; }
@@ -687,10 +998,7 @@ void KickGun() {
         g_climb = g_climb_speed = {};
     }
     g_since_shot = 0.0f;
-    if (!g_kick.snap) {
-        g_push = std::min(g_push + 1, 1.5f);
-        return;
-    }
+    g_shot_ms = R32(SYM_TimerMs);
     static std::minstd_rand dice;
     static float stray = 0.0f;
     // up to most either way, mostly less
@@ -706,7 +1014,8 @@ void KickGun() {
     g_climb_speed = g_climb_speed + Vec{1 + about(kUnevenClimb), stray, about(kAside)} * punch;
 }
 
-Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, const Place& off_ready, float into) {
+Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, const Place& off_ready,
+              const Action& doing) {
     static uint32_t last_type = 0;
     static Share lowered;
     static Weight weight;
@@ -738,35 +1047,44 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     bool usable = shoots || reloading || melees || (lost < kLostSeconds && type && R32(type + kTypeUse) < 2);
     bool ready = type && usable && kind < std::size(kKicks);
     bool small = kind <= kSmg;
+    g_launcher = kind == kLauncher;
     Vec wanted = small ? kShortShift : kLongShift;
     Ease(shift, ready ? wanted : Vec{}, 1 / kHoldSeconds, seconds);
     g_sway = Sway(player, kind, seconds);
     SettleKick(item, kind, seconds);
     Place own = gun;
     own.at = own.at + shift;
-    if (type == last_type) g_reload.Go(reloading ? 1.0f : 0.0f, seconds, kReloadSeconds);
+    if (type == last_type) WorkPump(reloading, doing.into);
     else g_reload = {};
+    g_reload.Go(type == last_type && reloading && Loads() ? 1.0f : 0.0f, seconds, kReloadSeconds);
     Place reload = TurnedBy(-kReloadTurn * kDegree, 0, 0) * Inverse(chest) * gun;
-    reload.at = (small ? kShortReload : kLongReload) - Turned(reload, Unturned(gun, grip - gun.at));
+    Vec reloads_at = small ? kShortReload : kLongReload;
+    if (kind == kShotgun) reloads_at = reloads_at + (Unturned(chest, grip - chest.at) - kLoadsAt) * kLoadMoves;
+    reload.at = reloads_at - Turned(reload, Unturned(gun, grip - gun.at));
+    reload = Place{reloads_at} * g_pump_moves * Place{reloads_at * -1} * reload;
 
     if (type != last_type) g_look = g_melee = {};
     const Blow(&blows)[kBlows] = small ? kWhip : kButt;
-    bool hits = melees && into >= 0 && into < blows[kBlows - 1].at;
+    bool hits = melees && doing.into >= 0 && doing.into < blows[kBlows - 1].at;
     g_melee.Go(hits ? 1.0f : 0.0f, seconds, hits ? kBlowSeconds : kBackSeconds);
-    bool works = type && Firing(player) && (kind == kLauncher || (kind == kRifle && SlowFire(type)));
-    float pumped = Firing(player) ? std::clamp((into - kPumps[0]) / (kPumps[1] - kPumps[0]), 0.0f, 1.0f) : 0.0f;
-    g_pumped = std::sin(pumped * kTurn / 2);
-    g_pumped *= g_pumped;
+    // on the move he has another pose, which would twist it
+    bool works = type && Firing(player) && kind == kLauncher && !R32(player + kGait);
     g_work.Go(works ? 1.0f : 0.0f, seconds, works ? kWorkSeconds : kWorkedSeconds);
 
     auto placed = [&] { return shown = Mix(Mix(own, last, g_held.at), g_sway * reload, g_reload.at); };
     if (!ready) {
         Aim(0, seconds);
         g_held.Go(0, seconds, kHoldSeconds);
+        g_look.Go(0, seconds, kLookedSeconds);
         if (!type || type != last_type) {
-            g_held = {};
+            g_held = g_look = {};
             last_type = 0;
         }
+        g_spin = std::min(g_spin, g_look.at);
+        g_handled = std::min(g_handled, g_look.at);
+        g_let_go = std::min(g_let_go, g_look.at);
+        g_turning = std::min(g_turning, g_look.at);
+        g_left_hand = {};
         return placed();
     }
     bool drawn = type != last_type;
@@ -774,6 +1092,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
         lowered = {1, 0};
         Aim(0, kAimSeconds);
         g_sights = SightsOf(ReadCString(R32(type), 32));
+        g_shot_ms = 0;
     }
     last_type = type;
 
@@ -797,38 +1116,91 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     Place carry = kind == kSmg ? kSmgCarry : small ? kShortCarry : kLongCarry;
     Place pose = Mix(carry, small ? kShortFire : kLongFire, GunFiring());
     pose = Mix(pose, small ? SwungFist(g_fists + kTurn / 2) : SwungLongGun(g_phase + kTurn / 2), GunSprint());
-    static float looked = 0.0f;
-    bool looks = Idles(action) && !reloading && !up && into >= 0;
-    if (looks) looked = std::min(into / kLookSeconds, 1.0f);
+    Vec off = Unturned(gun, grip - gun.at);
+    static Action look;
+    bool looks = Idles(action) && !reloading && !up && doing.into >= 0;
+    if (looks) {
+        look = doing;
+        look.other = action % 2;
+    }
     g_look.Go(looks ? 1.0f : 0.0f, seconds, Firing(player) ? kFireSeconds : kLookedSeconds);
-    float lifts = std::sin(looked * kTurn / 2);
-    lifts *= lifts * g_look.at;
-    float side = std::sin(looked * kTurn) * lifts * kDegree;
-    Turn(pose, TurnedBy(kLookTurn * side, 0, 0));
-    pose = pose * TurnedBy(0, 0, kLookRoll * side);
-    pose.at = pose.at + kLook * lifts;
+    g_spin = g_spun = g_handled = g_let_go = 0;
+    g_left_hand = {};
+    if (small) {
+        bool spins = look.spun > 0 && g_sights.hole.z != 0;
+        bool checks = look.spun <= 0;
+        std::span<const Key> keys = kAfterSpin;
+        if (checks) keys = kMagCheck;
+        pose = Mix(pose, Keyed(keys, look.into, pose), g_look.at);
+        const auto& [come, go] = kLeftWorks[checks];
+        g_handled = Eased((look.into - come) / kLeftComes + 1) * Eased((go - look.into) / kLeftGoes + 1) * g_look.at;
+        if (g_handled > 0) {
+            float pulls = look.into - kPulls[checks];
+            Place on_top{{g_sights.rear.x - off.x, g_sights.rear.y - off.y, 0}};
+            g_left_hand.wrist = on_top * Keyed(kPull, pulls, pose);
+            g_left_hand.on_slide = Eased((pulls - 0.15f) / 0.23f) * (1 - Eased((pulls - 0.6f) / 0.1f));
+            if (checks) {
+                g_left_hand.magazine = true;
+                g_left_hand.magazine_at = Place{off} * Keyed(kMagazine, look.into, pose);
+                Place holds = Keyed(kMagHand, look.into, pose) * kOnMagazine;
+                float over = Eased((look.into - kToSlide) / kToSlideSeconds);
+                g_left_hand.wrist = Mix(holds, g_left_hand.wrist, over);
+                g_left_hand.wrist.at.x -= kRoundTheGun * Bump(over);
+            }
+            g_left_hand.wrist = Place{off} * g_left_hand.wrist;
+        }
+        float from = look.into - look.spins + kSpinEarly;
+        float left = look.spun + kSpinLate - look.into;
+        if (spins && from > 0 && left > 0) {
+            g_spin = Eased(from / kOntoFinger) * Eased(left / kOntoFinger) * g_look.at;
+            // it leaves the palm before it turns, and never slows down for the catch
+            float share = std::max(from - kSpinWaits, 0.0f) / (from + left - kSpinWaits);
+            g_spun = kTurn * (kSpinTurns * share - kSpinRamp * std::sin(kTurn * share));
+        }
+        Place round = TurnedBy(0, g_spun + kTurn / 4, 0);  // a quarter turn ahead, so it pulls the gun along
+        Place spin_pose = kSpinPose;
+        spin_pose.at = spin_pose.at + Turned(kSpinPose, round.row[2] * kSwirl);
+        Turn(spin_pose, TurnedBy(round.row[2].y * kSwirlTurn * kDegree, round.row[2].z * kSwirlTurn * kDegree, 0));
+        spin_pose.at = spin_pose.at + Turned(spin_pose, off - g_sights.hole);
+        pose = Mix(pose, spin_pose, g_spin);
+        if (spins) {
+            float dips = Bump((from + 0.15f) / kThrowSeconds) + 0.8f * Bump(1 - left / kThrowSeconds);
+            float arm = kThrow * Bump((from - 0.2f) / (2 * kThrowSeconds)) - kDip * dips;
+            arm *= g_look.at;
+            Turn(pose, TurnedBy(0, arm * kThrowTip * kDegree, 0));
+            pose.at.y += arm;
+        }
+    } else {
+        const LongIdle& idle = kind == kLauncher ? kLauncherIdle : look.other ? kLongIdles[1] : kLongIdles[0];
+        pose = Mix(pose, Keyed(idle.keys, look.into, pose), g_look.at);
+        if (idle.on > 0) {
+            g_let_go = Eased((look.into - idle.off) / kLetGoSeconds);
+            g_let_go *= Eased((idle.on - look.into) / kLetGoSeconds + 1) * g_look.at;
+        }
+    }
+    pose = Restless(pose, seconds);
     static Place blow;
-    if (hits) blow = Swing(blows, into);
+    if (hits) blow = Swing(blows, doing.into);
     pose = Mix(pose, blow, g_melee.at);
     if (drawn) weight = {pose};
-    weight.Follow(pose, snaps || hits ? kFireStiffness : kStiffness, seconds);
+    // the slide and the magazine need a steady gun
+    float trails = g_look.at * (1 - g_handled);
+    weight.Follow(pose, snaps || hits ? kFireStiffness : kStiffness, trails, seconds);
+    g_turning = std::min(Length(weight.speed[1]) + Length(weight.speed[2]), kTurnsFast) / kTurnsFast * g_look.at;
     pose = weight.at;
     float down = lowered.at;
     float tip = kLoweredTip * down * kDegree;
-    Vec off = Unturned(gun, grip - gun.at);
     Place hold = TurnedBy(0, tip, 0);
     hold.at = pose.at + kLowered * down;
-    bool launcher = kind == kLauncher;
-    if (launcher) hold.at = hold.at + kLoadShift * g_work.at;
-    Place kicked = Kicked(1, 1) * Worked(off_ready, launcher ? kLoadTurn : 1);
+    hold.at = hold.at + kLoadShift * g_work.at;
+    Place kicked = Kicked(1, 1) * Worked(off_ready) * g_pump_moves;
     Place level = hold * kicked * Place{{}, {pose.row[0], pose.row[1], pose.row[2]}} * Place{off * -1};
     if (g_aimed > 0) {
         const auto& [right, top] = small ? kSideways : kUpright;
         Place aimed = TurnedBy(0, tip * kAimLowered, 0) * AtEye(g_sights, right, top);
         Vec held = (aimed * Place{off}).at;
-        kicked = Kicked(kAimKick, kAimPush) * Worked(off_ready, kAimWork);
-        // a shotgun tips about the eye, so its sights stay lined up
-        aimed = g_kick.snap ? Place{held} * kicked * Place{held * -1} * aimed : Kicked(kAimJump, 1) * aimed;
+        kicked = Kicked(kAimKick, kAimPush) * Mix(Place{}, g_pump_moves, kAimPump);
+        aimed = Place{held} * kicked * Place{held * -1} * aimed;
         level = Mix(level, aimed, g_aimed);
     }
     last = g_sway * level;
@@ -882,7 +1254,7 @@ Place HoldCarGun(uint32_t player, const Place& gun, Vec grip, bool left) {
     pose.at = pose.at + kCarLowered * (1 - CarGunUp());
     if (left) pose = Mirrored(pose);
     if (fresh) weight = {pose};
-    weight.Follow(pose, kStiffness, seconds);
+    weight.Follow(pose, kStiffness, 0, seconds);
     const auto& [at, rows] = weight.at;
     Place hold = TurnedBy(-lag.yaw * kCarLag * kDegree, (tip - lag.pitch * kCarLag) * kDegree, 0);
     hold.at = at;

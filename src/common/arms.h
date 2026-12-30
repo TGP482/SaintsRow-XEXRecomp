@@ -2,18 +2,30 @@
 #pragma once
 #include <cstdint>
 
+#include "common/head_view.h"
 #include "common/place.h"
 
 struct PPCContext;
 
 namespace sr {
 
+struct SteeringWheel;
+
 // writes the arms' bones of the model's palette. The eyes are off the body's middle, and off them gun is where the
 // game's pose has it and held where it goes
 void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun, const Place& held);
 
-// writes all of the palette of a body at own. Its hips, back and shoulders go upright under the neck, by share of the
-// way from the game's pose, and its hands stay on what the game's animation has them on. Returns the neck off own
-Vec PoseUpright(uint32_t palette, uint32_t anims, const Place& own, const Place& neck, float share);
+// a gun off its owner's place, where the game's pose has it and where it is held
+struct HeldGun {
+    Place from, to;
+    bool left = false;    // the hand it is in
+    float share = 0.0f;  // of the way the arms have gone along with it
+};
+
+// writes all of the model's palette for a body at own. Its hands stay on what the game's animation has them on, the
+// right one takes the wheel or they go with the gun, which comes back as far as the arm reaches. The wheel is off own,
+// as is the neck this returns
+Vec PoseUpright(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& own, const Upright& upright,
+                const SteeringWheel& wheel, HeldGun& gun);
 
 }  // namespace sr

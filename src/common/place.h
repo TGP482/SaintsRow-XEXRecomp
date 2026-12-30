@@ -47,6 +47,13 @@ inline Place Inverse(const Place& p) {
     return out;
 }
 
+// what a right hand holds, for the left one. A gun is no mirror image, so its right side stays its right
+inline Place Mirrored(const Place& p) {
+    auto& [right, up, ahead] = p.row;
+    return {{-p.at.x, p.at.y, p.at.z},
+            {{right.x, -right.y, -right.z}, {-up.x, up.y, up.z}, {-ahead.x, ahead.y, ahead.z}}};
+}
+
 // radians, right, up and to the right
 inline Place TurnedBy(float yaw, float pitch, float roll) {
     float cy = std::cos(yaw), sy = std::sin(yaw);

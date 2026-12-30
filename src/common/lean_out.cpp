@@ -56,6 +56,8 @@ bool Settled(uint32_t player) {
     return Drives(state) || Rides(state);
 }
 
+bool AtTheWheel(uint32_t player) { return Drives(R32(player + kState)); }
+
 bool InsideCar(uint32_t player) {
     return Settled(player) || ShutsDoor(player) || R32(player + kState) == kGettingOut;
 }

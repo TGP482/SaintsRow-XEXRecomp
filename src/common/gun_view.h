@@ -12,6 +12,16 @@ Vec SwayEyes(uint32_t player);
 // each frame drawn: from where the game's pose has the gun, its grip and the chest, off the eyes, to where the gun goes
 Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest);
 
+// each frame in a seat, then 0 to 1 as his gun comes up to shoot from there
+void RaiseCarGun(uint32_t player, float seconds);
+float CarGunUp();
+
+// how much of that takes both hands, short guns and reloads don't
+float CarGunBothHands();
+
+// the same as HoldGun for that, mirrored for a gun in the left hand
+Place HoldCarGun(uint32_t player, const Place& gun, Vec grip, bool left);
+
 // how much of the gun is held up at the view, 0 leaves it to the game's pose
 float GunHeld();
 

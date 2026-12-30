@@ -58,6 +58,17 @@ constexpr Place kShortCarry = {{0.2f, -0.15f, 0.48f},
                               {{0.9f, -0.41f, -0.17f}, {0.01f, 0.41f, -0.91f}, {0.44f, 0.82f, 0.37f}}};
 constexpr Place kShortFire = {{0.15f, -0.12f, 0.42f},
                               {{-0.04f, 1, 0.05f}, {-1, -0.04f, -0.02f}, {-0.01f, -0.05f, 1}}};
+// from a seat a gun is closer, the arm that holds it isn't stretched out through the windscreen
+constexpr Vec kCarShort = {0.15f, -0.11f, 0.36f};
+constexpr Vec kCarLong = {0.13f, -0.17f, 0.34f};
+constexpr Place kCarReload = {{0.07f, -0.16f, 0.36f},
+                              {{0.94f, 0.0f, 0.34f}, {-0.14f, 0.91f, 0.4f}, {-0.31f, -0.42f, 0.85f}}};
+// a long one stays level, only lower
+constexpr Vec kCarLongReload = {0.09f, -0.21f, 0.38f};
+constexpr float kCarUpSeconds = 0.25f;
+constexpr float kCarDownSeconds = 0.4f;
+constexpr Vec kCarLowered = {0, -0.32f, -0.08f};
+constexpr float kCarLag = 0.35f;  // degrees behind a turn of the view, for each a 60th of a second
 // a sprint swings between two of these, a step to each. A fist goes by its wrist, thumb up and along the forearm
 struct Swing {
     Place back, front;
@@ -206,6 +217,8 @@ float g_fists = 0.0f;  // the same for fists and short guns in a sprint
 float g_dip = 0.0f;  // metres a landing has the eyes down
 float g_step = 0.0f;  // metres they are behind the feet on a step
 Share g_sprint;
+Share g_car;
+float g_car_both = 0.0f;
 bool g_airborne = false;  // off the ground, by the feet
 Share g_air;
 
@@ -609,6 +622,56 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     }
     last = g_sway * level;
     return placed();
+}
+
+void RaiseCarGun(uint32_t player, float seconds) {
+    uint32_t held = R32(player + XDK_Human_HeldItem);
+    uint32_t item = held ? R32(held + kItemGun) : 0;
+    uint32_t type = item ? R32(item + kGunType) : 0;
+    bool up = type && R32(type + kTypeUse) < 2 && (R32(player + XDK_Human_PoseFlags) & kRaised);
+    g_car.Go(up ? 1.0f : 0.0f, seconds, up ? kCarUpSeconds : kCarDownSeconds);
+}
+
+float CarGunUp() { return std::clamp(g_car.at, 0.0f, 1.0f); }
+
+float CarGunBothHands() { return g_car_both; }
+
+Place HoldCarGun(uint32_t player, const Place& gun, Vec grip, bool left) {
+    static Weight weight;
+    static Share reload;
+    static ViewTurn lag{};
+    static uint32_t last_ms = 0;
+    float seconds = std::max(FrameSeconds(), 0.0001f);
+    uint32_t now_ms = R32(SYM_TimerMs);
+    bool fresh = now_ms - last_ms > kAwayMs;
+    last_ms = now_ms;
+    uint32_t item = R32(R32(player + XDK_Human_HeldItem) + kItemGun);
+    uint32_t type = R32(item + kGunType);
+    uint32_t kind = std::min(R32(type + kTypeClass), uint32_t(std::size(kKicks) - 1));
+    bool small = kind <= kSmg;
+    g_sights = SightsOf(ReadCString(R32(type), 32));
+    if (fresh) reload = {};
+    reload.Go(Reloading(item) ? 1.0f : 0.0f, seconds, kReloadSeconds);
+    g_car_both = small ? 0.0f : 1 - reload.at;
+    Ease(g_kick, 0, kKickFade, seconds);
+    ViewTurn turn = TurnView(seconds);
+    if (fresh) turn = lag = {};
+    Ease(lag.yaw, turn.yaw, 12.0f, seconds);
+    Ease(lag.pitch, turn.pitch, 12.0f, seconds);
+
+    Place pose = small ? kShortFire : kLongFire;
+    pose.at = small ? kCarShort : kCarLong;
+    Place lower = small ? kCarReload : kLongFire;
+    if (!small) lower.at = kCarLongReload;
+    pose = Mix(pose, lower, reload.at);
+    float tip = kLoweredTip * (1 - CarGunUp()) + kKicks[kind][1] * g_kick;
+    pose.at = pose.at + kCarLowered * (1 - CarGunUp()) - Vec{0, 0, kKicks[kind][0] * g_kick};
+    if (left) pose = Mirrored(pose);
+    if (fresh) weight = {pose};
+    weight.Follow(pose, kStiffness, seconds);
+    Place held = TurnedBy(-lag.yaw * kCarLag * kDegree, (tip - lag.pitch * kCarLag) * kDegree, 0) * weight.at;
+    held.at = weight.at.at - Turned(held, Unturned(gun, grip - gun.at));
+    return held;
 }
 
 }  // namespace sr

@@ -18,9 +18,11 @@
 #include "common/gun_view.h"
 #include "common/head_view.h"
 #include "common/keys.h"
+#include "common/lean_out.h"
 #include "common/mouse.h"
 #include "common/place.h"
 #include "common/settings.h"
+#include "common/steering_wheel.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -39,7 +41,14 @@ constexpr uint32_t kModel = 0x238;
 constexpr uint32_t kAlpha = 0x9B4;  // float, the camera fades it as it gets close
 constexpr uint32_t kFades = 0xD4;
 constexpr uint32_t kComesOrGoes = 0x180;  // kFades bits, it appears or disappears on its own
-constexpr uint32_t kLeftProp = 0x920;  // of its rig, what the left hand holds
+constexpr uint32_t kRightProp = 0x91C;  // of its rig, what a hand holds
+constexpr uint32_t kLeftProp = 0x920;
+constexpr uint32_t kGunRaised = 0x80000000;  // an XDK_Human_PoseFlags bit
+constexpr uint32_t kGunHidden = 0x8000;      // a kFades one
+constexpr uint32_t kItemGun = 0x10;  // the held item's, then that one's type and what it does
+constexpr uint32_t kGunType = 8;
+constexpr uint32_t kTypeUse = 0x64;
+constexpr uint32_t kLaunches = 1;
 constexpr uint32_t kStickRight = 0x1144;
 constexpr uint32_t kStickAhead = 0x1148;
 // kState
@@ -59,6 +68,7 @@ constexpr uint32_t kBonePlace = 0x24;
 constexpr uint32_t kChest = 8;
 constexpr uint32_t kNeck = 12;
 constexpr uint32_t kGrip = 33;  // in the right hand
+constexpr uint32_t kLeftGrip = 29;
 constexpr uint32_t kHeadBones[] = {17, 43, 44, 49};  // head, both sides of the hair, hood
 
 // Camera
@@ -104,6 +114,7 @@ thread_local Pass g_pass = Pass::kWhole;
 Place g_gun;
 Place g_game_gun;
 bool g_gun_moved = false;  // the two differ
+HeldGun g_car_gun;         // the same from a seat, off his place. A fast car would leave one off the eyes behind
 thread_local bool g_at_gun = false;  // the game asks for its muzzle or a shell's way out
 
 // seen by a camera the player turns, or was a moment ago as that goes between him and his car
@@ -186,14 +197,17 @@ Vec ClimbingEyes(PPCContext& ctx, uint32_t player, Vec eyes) {
 
 // the body as its own eyes see it: all of the head goes to one point in the neck, which leaves nothing of it to draw
 void HideHead(PPCContext& ctx, uint32_t human) {
-    uint32_t palette = R32(R32(human + kModel) + kPalette);
+    uint32_t model = R32(human + kModel);
+    uint32_t palette = R32(model + kPalette);
     if (!palette) return;
     uint32_t anims = Anims(ctx, human);
     Vec neck = BoneAt(anims, kNeck);
     const Upright& upright = UprightBody();
-    if (g_pass == Pass::kHeadless && upright.share > 0) {
+    SteeringWheel wheel = WheelInHand();
+    if (g_pass == Pass::kHeadless && (upright.share > 0 || wheel.held > 0)) {
         Place own = ReadPlace(human + kPosition, human + kRows);
-        neck = PoseUpright(palette, anims, own, upright.neck, upright.share);
+        wheel.at = Inverse(own) * wheel.at;
+        neck = PoseUpright(ctx, model, anims, own, upright, wheel, g_car_gun);
     }
     for (uint32_t bone : kHeadBones) {
         uint32_t at = palette + bone * kBoneSize;
@@ -328,6 +342,35 @@ void MoveGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) 
     g_game_gun = gun;
 }
 
+// the same for one he shoots from a car, the body is posed later on
+void MoveCarGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) {
+    static const uint32_t place = mem::AllocSystem(48);
+    g_car_gun = {};
+    if (CarGunUp() <= 0) return;
+    ctx.r[3] = human;
+    ctx.r[4] = place;
+    ctx.r[5] = place + 12;
+    GUEST_ORIG(Weapon_Place)(ctx, base);
+    Place gun = ReadPlace(place, place + 12);
+    Place to_eyes = Inverse(Eyes());
+    uint32_t anims = Anims(ctx, human);
+    bool in_left = WindowSide(human) < 0;  // it is in the hand next to the window
+    Vec grip = body.at + Turned(body, BoneAt(anims, in_left ? kLeftGrip : kGrip));
+    Place held = HoldCarGun(human, to_eyes * gun, (to_eyes * Place{grip}).at, in_left);
+    Place off_body = Inverse(body);
+    g_car_gun = {off_body * gun, off_body * Eyes() * held, in_left, std::min(CarGunUp() * 2, 1.0f)};
+    g_gun_moved = true;
+}
+
+// a rocket starts at the muzzle, held inside the car it would hit that
+bool LaunchesFromCar(uint32_t human) {
+    if (!sr::ByHead()) return false;
+    uint32_t held = R32(human + XDK_Human_HeldItem);
+    uint32_t gun = held ? R32(held + kItemGun) : 0;
+    uint32_t type = gun ? R32(gun + kGunType) : 0;
+    return type && R32(type + kTypeUse) == kLaunches;
+}
+
 void MoveArms(PPCContext& ctx, uint32_t human) {
     uint32_t model = R32(human + kModel);
     if (!g_gun_moved || !R32(model + kPalette)) return;
@@ -337,6 +380,11 @@ void MoveArms(PPCContext& ctx, uint32_t human) {
 
 // the player's, held to the eyes
 bool HasGun(uint32_t human) { return human == R32(SYM_Player) && g_gun_moved && sr::FirstPerson(); }
+
+Place GunAt(uint32_t human) {
+    if (!sr::ByHead()) return Eyes() * g_gun;
+    return ReadPlace(human + kPosition, human + kRows) * g_car_gun.to;
+}
 
 }  // namespace
 
@@ -385,11 +433,22 @@ PPC_FUNC(GUEST(Human_Render)) {
         WritePlace(human + kPosition, human + kRows, body);
         MoveGun(ctx, base, human, body);
         g_pass = Pass::kArms;
+    } else {
+        MoveCarGun(ctx, base, human, place);
+    }
+    uint32_t pose_flags = R32(human + XDK_Human_PoseFlags);
+    uint32_t flags = R32(human + kFades);
+    if (sr::ByHead() && g_gun_moved) {
+        // it stays in hand until it is down
+        W32(human + XDK_Human_PoseFlags, pose_flags | kGunRaised);
+        W32(human + kFades, flags & ~kGunHidden);
     }
     ctx.r[3] = human;
     GUEST_ORIG(Human_Render)(ctx, base);
 
     g_pass = Pass::kWhole;
+    W32(human + XDK_Human_PoseFlags, pose_flags);
+    W32(human + kFades, flags);
     WritePlace(human + kPosition, human + kRows, place);
     W32(palette_at, palette);
     W32(human + kAlpha, alpha);
@@ -416,10 +475,13 @@ PPC_FUNC(GUEST(Human_RenderWorn)) {
 
 // f1 its shadow distance, r3 the mesh, r4 its place, r5 its rows, r6 what to queue it with
 PPC_FUNC(GUEST(Mesh_Render)) {
+    uint32_t mesh = uint32_t(ctx.r[3]);
+    uint32_t place = uint32_t(ctx.r[4]);
     uint32_t flags_at = uint32_t(ctx.r[6]);
     if (OwnView()) W32(flags_at, R32(flags_at) | kNoShadow);
     GUEST_ORIG(Mesh_Render)(ctx, base);
     MarkEntry(uint32_t(ctx.r[3]));
+    sr::QueuedMesh(mesh, place, uint32_t(ctx.r[3]));
 }
 
 // a narrow view still shows the arms and gun at the sides
@@ -458,7 +520,7 @@ PPC_FUNC(GUEST(Weapon_Place)) {
     uint32_t at = uint32_t(ctx.r[4]);
     uint32_t rows = uint32_t(ctx.r[5]);
     GUEST_ORIG(Weapon_Place)(ctx, base);
-    if (g_at_gun || (g_pass == Pass::kArms && HasGun(human))) WritePlace(at, rows, Eyes() * g_gun);
+    if (g_at_gun || (OwnView() && HasGun(human))) WritePlace(at, rows, GunAt(human));
 }
 
 // r4 a prop of the rig, r7 where it is, r8 its rows. A magazine goes with the left hand
@@ -467,8 +529,16 @@ PPC_FUNC(GUEST(Anims_PropPlace)) {
     uint32_t at = uint32_t(ctx.r[7]);
     uint32_t rows = uint32_t(ctx.r[8]);
     GUEST_ORIG(Anims_PropPlace)(ctx, base);
-    if (g_pass != Pass::kArms || !g_gun_moved || prop != R32(R32(SYM_Player) + kLeftProp)) return;
+    uint32_t player = R32(SYM_Player);
+    if (!OwnView() || !g_gun_moved) return;
     Place own = ReadPlace(at, rows);
+    if (sr::ByHead()) {
+        if (prop != R32(player + (g_car_gun.left ? kRightProp : kLeftProp))) return;
+        Place body = ReadPlace(player + kPosition, player + kRows);
+        WritePlace(at, rows, body * g_car_gun.to * Inverse(body * g_car_gun.from) * own);
+        return;
+    }
+    if (prop != R32(player + kLeftProp)) return;
     Place moved = Eyes() * g_gun * Inverse(Eyes() * g_game_gun) * own;
     WritePlace(at, rows, Mix(moved, own, GunHeld()));
 }
@@ -477,9 +547,10 @@ PPC_FUNC(GUEST(Anims_PropPlace)) {
 PPC_FUNC(GUEST(Weapon_Muzzle)) {
     uint32_t at = uint32_t(ctx.r[4]);
     uint32_t rows = uint32_t(ctx.r[5]);
-    g_at_gun = g_pass == Pass::kWhole && HasGun(uint32_t(ctx.r[3]));
+    uint32_t human = uint32_t(ctx.r[3]);
+    g_at_gun = g_pass == Pass::kWhole && HasGun(human) && !LaunchesFromCar(human);
     GUEST_ORIG(Weapon_Muzzle)(ctx, base);
-    if (g_at_gun && ctx.r[3]) PutOnScreen(at, rows);
+    if (g_at_gun && ctx.r[3] && !sr::ByHead()) PutOnScreen(at, rows);
     g_at_gun = false;
 }
 
@@ -491,6 +562,6 @@ PPC_FUNC(GUEST(Weapon_ThrowShell)) {
 
 // r5 where the shell starts, r6 its rows
 PPC_FUNC(GUEST(Shell_Spawn)) {
-    if (g_at_gun) PutOnScreen(uint32_t(ctx.r[5]), uint32_t(ctx.r[6]));
+    if (g_at_gun && !sr::ByHead()) PutOnScreen(uint32_t(ctx.r[5]), uint32_t(ctx.r[6]));
     GUEST_ORIG(Shell_Spawn)(ctx, base);
 }

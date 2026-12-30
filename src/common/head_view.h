@@ -23,10 +23,12 @@ void NodHead(bool level);
 // the follow camera's own spot and way, for what the game aims from
 void HoldCamera();
 
-// getting in and out of cars his own body is drawn upright under the view, the game's bends over into it
+// getting in and out of cars and shooting from them his own body is drawn upright under the view, the game's bends over
+// into it
 struct Upright {
     Place neck;
-    float share = 0.0f;  // of the way there from the game's pose
+    float share = 0.0f;   // of the way there from the game's pose
+    float seated = 0.0f;  // his hips and legs stay in the seat and his back leans over to the neck
 };
 const Upright& UprightBody();
 

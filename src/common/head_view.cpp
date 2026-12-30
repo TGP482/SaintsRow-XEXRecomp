@@ -7,7 +7,9 @@
 #include <numbers>
 
 #include "common/first_person.h"
+#include "common/gun_view.h"
 #include "common/lean_out.h"
+#include "common/steering_wheel.h"
 #include "kernel/kernel.h"
 
 using namespace kernel;
@@ -76,6 +78,7 @@ constexpr float kFaceAhead = 3.5f;     // shares a second
 constexpr float kFaceSeconds = 0.6f;   // until it does so in full
 constexpr Neck kMoving = {0, 30 * kDegree, 30 * kDegree};  // walking up to a car, he can look all the way round
 constexpr float kAcross = 80 * kDegree;  // the body faces the view's way within this
+constexpr float kAcrossSeat = 25 * kDegree;  // the same to shoot
 constexpr float kFaceRate = 8.0f;        // shares a second
 constexpr float kUprightSeconds = 0.3f;
 // he looks along at a hand that reaches out for a door or a driver
@@ -213,12 +216,16 @@ void HoldUpright(uint32_t player, const Place& neck, const Place& body, float se
     float way = std::atan2(ahead.x, ahead.z);
     g_faces = changed ? way : g_faces + std::remainder(way - g_faces, kTurn) * Share(kFaceRate, seconds);
     float across = std::remainder(g_faces - g_yaw, kTurn);
-    g_upright.neck = neck * TurnedBy(g_yaw + std::clamp(across, -kAcross, kAcross), 0, 0);
-    float step = seconds / kUprightSeconds;
-    float share = g_upright.share + (Settled(player) ? -step : step);
+    static float moving = 0.0f;  // getting in or out
+    float step = Settled(player) ? -seconds / kUprightSeconds : seconds / kUprightSeconds;
     // coming from the feet, nothing of the game's pose was in view before
-    if (changed) share = Settled(player) ? 0.0f : 1.0f;
-    g_upright.share = std::clamp(share, 0.0f, 1.0f);
+    moving = changed ? (Settled(player) ? 0.0f : 1.0f) : std::clamp(moving + step, 0.0f, 1.0f);
+    float seated = changed ? 1 - moving : std::clamp(g_upright.seated - step, 0.0f, 1.0f);
+    RaiseCarGun(player, seconds);
+    float most = std::lerp(kAcross, kAcrossSeat, seated);
+    g_upright.neck = neck * TurnedBy(g_yaw + std::clamp(across, -most, most), 0, 0);
+    g_upright.share = std::max(moving, Smooth(CarGunUp()));
+    g_upright.seated = seated;
 }
 
 // off the way he looks: tipping along as he ducks and slides in, and after his hands
@@ -343,6 +350,7 @@ void PlaceHeadView(PPCContext& frame) {
     static Place limp;          // the head's way, eased
     static Vec last_at{};
     uint32_t player = R32(SYM_Player);
+    TurnSteeringWheel(FirstPerson() ? player : 0, FirstPerson() && AtTheWheel(player));
     if (!FirstPerson()) {
         g_shown = false;
         g_in_vehicle = 0;

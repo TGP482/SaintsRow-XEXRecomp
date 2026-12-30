@@ -7,7 +7,10 @@ namespace sr {
 // sitting in a car, not on the way in, out or across
 bool Settled(uint32_t player);
 
-// the same, or closing the door behind him or getting out
+// one that drives
+bool AtTheWheel(uint32_t player);
+
+// Settled, or closing the door behind him or getting out
 bool InsideCar(uint32_t player);
 
 // still on his way to a car, opening its door or pulling someone out, then past that

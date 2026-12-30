@@ -11,6 +11,9 @@ namespace sr {
 
 struct SteeringWheel;
 
+// what a shot's animation does to the gun: how it is turned and how many metres it is off where the gun is held to fire
+Place OffReady(PPCContext& ctx, uint32_t model, uint32_t anims);
+
 // writes the arms' bones of the model's palette. The eyes are off the body's middle, and off them gun is where the
 // game's pose has it and held where it goes
 void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun, const Place& held);

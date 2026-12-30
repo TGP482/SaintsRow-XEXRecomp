@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "common/gun_view.h"
+#include "common/sights.h"
 #include "common/steering_wheel.h"
 
 using namespace kernel;
@@ -52,16 +53,15 @@ constexpr uint32_t kTorso[] = {2, 5, 8, 11, 12, 13, 47, 48, 49, 54, 57, 59, 62};
 constexpr float kShoulders = 0.12f;  // metres under the neck
 constexpr float kReach = 0.98f;  // of a straight arm
 constexpr float kHighestHand = -0.08f;  // metres over the neck of the view, so none crosses it
-// on a steering wheel, radians to the right of its top and how far the palm goes over the rim, then metres from the
-// wrist to the middle of the rim: along the hand and out of its palm
+// on a steering wheel, radians to the right of its top. Past the ends of that the rim slides through the hand, or the
+// wrist would fold over
 constexpr float kOnWheel = 0.9f;
-constexpr float kOverRim[] = {0.2f, 1.3f};
+constexpr float kOnWheelEnds[] = {-0.1f, 1.3f};
+constexpr float kOverRim[] = {0.2f, 1.3f};  // radians the palm goes over the rim
 constexpr float kAslant = 0.4f;  // of the way across the rim his forearm goes, that his hand does too
 constexpr float kForearmTwists[] = {0.5f, 0.75f};  // of the hand's, halfway along it and at the sleeve
-constexpr float kToRim = 0.07f;
-constexpr float kFromPalm = 0.036f;
 constexpr uint32_t kPasses = 3;
-constexpr float kStretch[] = {1.35f, 1.6f};  // of an arm, as far as it steers and too far
+constexpr float kStretch[] = {1.7f, 1.95f};  // of an arm, as far as it steers and too far
 // shoulder, halfway, elbow, halfway, sleeve, wrist, then the fingers
 constexpr uint32_t kArmBones = 12;
 constexpr uint32_t kElbow = 2;
@@ -81,17 +81,24 @@ constexpr float kBarrel = 0.7f;
 constexpr Vec kFromBelow = {0, -0.08f, 0};  // off the shoulder, keeps a straight arm's upper half out of view
 constexpr float kDropElbow = 0.6f;  // radians at most, keeps elbows under the view with a long gun
 
-// radians the fingers turn at the knuckles and in all past the middle, the index finger's own, then the thumb's halves
-// by how far they go along the hand, into the palm and to the thumb's side
-struct Fingers {
-    float knuckles, curled;
-    float index, index_curled;
-    Vec thumb, thumb_tip;
-};
 constexpr Fingers kFist = {1.55f, 3.35f, 1.55f, 3.1f, {0.97f, 0.2f, 0.14f}, {0.5f, 0.2f, -0.84f}};
-constexpr Fingers kUnderBarrel = {0.66f, 1.15f, 0.52f, 1.05f, {0.8f, 0.27f, 0.53f}, {0.72f, 0.33f, 0.61f}};
 constexpr Fingers kOnGrip = {0.77f, 2.09f, 0.02f, 1.01f, {0.95f, 0.18f, 0.22f}, {0.98f, 0.14f, -0.1f}};
-constexpr Fingers kOnRim = {0.65f, 1.6f, 0.65f, 1.6f, {0.5f, 0.75f, 0.45f}, {0.9f, 0.15f, 0.4f}};
+// around a rim, then metres from the wrist to its middle, along the hand and out of the palm. By how thick the rim is,
+// the cars have 15 to 52 mm. The thumbs are close to those the game's animations have on a gun
+struct RimGrip {
+    Fingers closed;
+    float along, palm;
+};
+constexpr RimGrip kThinGrip = {
+    {0.95f, 2.37f, 0.91f, 2.39f, {0.92f, 0.02f, 0.38f}, {0.98f, -0.15f, -0.12f}}, 0.079f, 0.003f};
+constexpr RimGrip kThickGrip = {
+    {0.8f, 1.13f, 0.47f, 0.94f, {0.78f, 0.57f, 0.24f}, {0.94f, 0.31f, -0.16f}}, 0.085f, 0.027f};
+constexpr float kThin = 0.02f;
+constexpr float kThick = 0.05f;
+constexpr float kThicknesses[] = {0.015f, 0.052f};
+constexpr float kThumbAhead = 0.053f;  // metres along the rim to where the thumb crosses it
+constexpr float kThumbLean = 14.5f;    // into the palm for each metre the rim goes that way by then
+constexpr float kMostLean = 0.25f;
 constexpr float kCloseFist = 3.0f;  // closed a third of the way into a sprint
 
 // a standing animation's arms, off the grip
@@ -100,17 +107,29 @@ struct Hold {
     Place bones[kRigBones];
 };
 
-Place Skin(uint32_t anims, uint32_t bone) {
-    uint32_t at = anims + bone * kBoneSize;
-    return ReadPlace(at + kBonePlace, at);
+// the game's rows are as long as the body is large, and it shrinks anyone tall in a seat to fit (8244C468)
+Place Bone(uint32_t anims, uint32_t bone) {
+    uint32_t at = anims + kBones + bone * kBoneSize;
+    Place posed = ReadPlace(at + kBonePlace, at);
+    for (Vec& row : posed.row) row = Unit(row);
+    return posed;
 }
 
-Place Bone(uint32_t anims, uint32_t bone) { return Skin(anims + kBones, bone); }
+float RowSize(uint32_t anims, uint32_t bone, uint32_t row) {
+    return Length(ReadVec(anims + kBones + bone * kBoneSize + row * 12));
+}
 
-// where the bone is on the unposed mesh
+// where the bone is on the unposed mesh, at the body's size
 Vec Rest(uint32_t anims, uint32_t bone) {
     Place posed = Bone(anims, bone);
-    return Unturned(posed, posed.at - Skin(anims, bone).at);
+    return Unturned(posed, posed.at - ReadVec(anims + bone * kBoneSize + kBonePlace));
+}
+
+void WriteSkin(uint32_t anims, uint32_t palette, uint32_t bone, Place posed) {
+    posed.at = posed.at - Turned(posed, Rest(anims, bone));
+    for (uint32_t i = 0; i < 3; i++) posed.row[i] = posed.row[i] * RowSize(anims, bone, i);
+    uint32_t at = palette + bone * kBoneSize;
+    WritePlace(at + kBonePlace, at, posed);
 }
 
 // the turn that takes a onto b, unit both
@@ -143,11 +162,12 @@ Hold ReadHold(PPCContext& ctx, uint32_t model, uint32_t anims, uint32_t state) {
         CallGuest(ctx, SYM_Anim_BoneTurn, {anim, out, joint.bone, 0});
         Place turn = FromQuaternion(out);
         CallGuest(ctx, SYM_Anim_BoneMove, {anim, out, joint.bone, 0});
-        turn.at = Rest(anims, joint.bone) - Rest(anims, joint.parent) + ReadVec(out);
+        turn.at = Rest(anims, joint.bone) - Rest(anims, joint.parent) + ReadVec(out) * RowSize(anims, kChest, 0);
         hold.bones[joint.bone] = hold.bones[joint.parent] * turn;
     }
     Place off_grip = Inverse(hold.bones[kGrip]);
     for (const Joint& joint : kJoints) hold.bones[joint.bone] = off_grip * hold.bones[joint.bone];
+    hold.bones[kChest] = off_grip;
     hold.known = true;
     return hold;
 }
@@ -159,11 +179,15 @@ struct Holds {
 const Holds& StandingHolds(PPCContext& ctx, uint32_t model, uint32_t anims) {
     static uint32_t last_set = 0;
     static uint32_t last_group = 0;
+    static float last_size = 0.0f;
     static Holds holds;
+    float size = RowSize(anims, kChest, 0);
     bool same = R32(model + kAnimSet) == last_set && R32(model + kAnimGroup) == last_group;
+    same = same && std::abs(size - last_size) < 0.0001f;
     if (!same || !holds.carry.known || !holds.fire.known) {
         last_set = R32(model + kAnimSet);
         last_group = R32(model + kAnimGroup);
+        last_size = size;
         holds = {ReadHold(ctx, model, anims, kStand), ReadHold(ctx, model, anims, kStandReady)};
     }
     return holds;
@@ -188,12 +212,7 @@ void WriteArm(uint32_t anims, uint32_t palette, const uint32_t (&arm)[kArmBones]
     turn.at = elbow - Turned(turn, elbow);
     for (uint32_t i = 0; i < kElbow; i++) bones[i] = turn * bones[i];
 
-    for (uint32_t i = 0; i < kArmBones; i++) {
-        Place skin = bones[i];
-        skin.at = skin.at - Turned(skin, Rest(anims, arm[i]));
-        uint32_t at = palette + arm[i] * kBoneSize;
-        WritePlace(at + kBonePlace, at, skin);
-    }
+    for (uint32_t i = 0; i < kArmBones; i++) WriteSkin(anims, palette, arm[i], bones[i]);
 }
 
 // brings an arm to another shoulder and its hand to a place, on_gun as that turns it and not as the forearm does.
@@ -263,22 +282,53 @@ void Curl(uint32_t anims, const uint32_t (&arm)[kArmBones], Place (&bones)[kArmB
     close(kThumb, turned(to.thumb), turned(to.thumb_tip));
 }
 
-// the wrist of the right hand on the rim, off the wheel as is the way his forearm goes. Its forward is its thumb's
-// side, which goes up along the rim, and it turns about that to stay in line with his arm
-Place OnRim(uint32_t anims, float rim, Vec forearm) {
-    float s = std::sin(kOnWheel), c = std::cos(kOnWheel);
+RimGrip GripOf(float thick) {
+    float share = (std::clamp(thick, kThicknesses[0], kThicknesses[1]) - kThin) / (kThick - kThin);
+    auto mix = [&](float a, float b) { return std::lerp(a, b, share); };
+    const Fingers& thin = kThinGrip.closed;
+    const Fingers& wide = kThickGrip.closed;
+    Fingers closed = {mix(thin.knuckles, wide.knuckles), mix(thin.curled, wide.curled),
+                      mix(thin.index, wide.index),       mix(thin.index_curled, wide.index_curled),
+                      Mix(thin.thumb, wide.thumb, share), Mix(thin.thumb_tip, wide.thumb_tip, share)};
+    return {closed, mix(kThinGrip.along, kThickGrip.along), mix(kThinGrip.palm, kThickGrip.palm)};
+}
+
+// the right hand on the rim, off the wheel, by the way its fingers go, out of its palm and to its thumb's side
+struct HandOnRim {
+    Vec fingers, palm, thumb;
+    Place wrist;
+};
+
+// it follows the way his forearm goes, turning about the rim, with its thumb up along that
+HandOnRim OnRim(uint32_t anims, float on, const RimCut& cut, Vec forearm) {
+    float s = std::sin(on), c = std::cos(on);
     Vec out = {s, c, 0};
     Vec up = {-c, s, 0};
     float over = std::clamp(std::atan2(Dot(forearm, out), forearm.z), kOverRim[0], kOverRim[1]);
-    Vec fingers = Unit(Vec{0, 0, std::cos(over)} + out * std::sin(over) + up * (Dot(forearm, up) * kAslant));
-    Vec thumb = Unit(up - fingers * Dot(up, fingers));
-    Vec palm = Cross(fingers, thumb);
+    HandOnRim hand;
+    hand.fingers = Unit(Vec{0, 0, std::cos(over)} + out * std::sin(over) + up * (Dot(forearm, up) * kAslant));
+    hand.thumb = Unit(up - hand.fingers * Dot(up, hand.fingers));
+    hand.palm = Cross(hand.fingers, hand.thumb);
     // the unposed one points down to the side
     Vec rest = Rest(anims, kRight[kFingers]) - Rest(anims, kRight[kWrist]);
     rest = Unit({rest.x, rest.y, 0});
-    Place hand{{}, {fingers * rest.x + palm * rest.y, fingers * rest.y - palm * rest.x, thumb}};
-    hand.at = out * rim - fingers * kToRim - palm * kFromPalm;
+    RimGrip grip = GripOf(cut.thick);
+    hand.wrist.at = cut.at - hand.fingers * grip.along - hand.palm * grip.palm;
+    hand.wrist.row[0] = hand.fingers * rest.x + hand.palm * rest.y;
+    hand.wrist.row[1] = hand.fingers * rest.y - hand.palm * rest.x;
+    hand.wrist.row[2] = hand.thumb;
     return hand;
+}
+
+// the thumb leans after a rim that bends away from it, as a whole and no further than a real one
+Fingers CloseOnRim(const HandOnRim& hand, float on, const RimCut& cut) {
+    float radius = std::hypot(cut.at.x, cut.at.y);
+    Vec bends = CutRim(on - kThumbAhead / radius).at - cut.at;
+    float lean = std::clamp(Dot(bends, hand.palm) * kThumbLean, -kMostLean, kMostLean);
+    Fingers closed = GripOf(cut.thick).closed;
+    closed.thumb.y += lean;
+    closed.thumb_tip.y += lean;
+    return closed;
 }
 
 // a forearm turns along its length with the hand, or all of it is at the wrist
@@ -309,6 +359,18 @@ float OnGun(const Place& gun, Vec wrist) {
 
 }  // namespace
 
+Place OffReady(PPCContext& ctx, uint32_t model, uint32_t anims) {
+    const Hold& fire = StandingHolds(ctx, model, anims).fire;
+    if (!fire.known) return {};
+    Place ready = Bone(anims, kChest) * Inverse(fire.bones[kChest]);
+    Place grip = Bone(anims, kGrip);
+    Vec moved = grip.at - ready.at;
+    ready.at = grip.at = {};
+    grip = grip * Inverse(ready);
+    grip.at = moved;
+    return grip;
+}
+
 void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes, const Place& gun,
               const Place& held) {
     const Holds& holds = StandingHolds(ctx, model, anims);
@@ -327,6 +389,7 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     // the firing hold has the left hand up against a long gun, the carry leaves it well under
     float firing = std::max({GunFiring(), GunAimed(), on_gun});
     Place left[kArmBones], right[kArmBones];
+    float busy = OnGun(eyes * gun, Bone(anims, kLeft[kWrist]).at);
     for (uint32_t i = 0; i < kArmBones; i++) {
         // a hand busy with the gun goes along with it
         left[i] = Mix(move * Bone(anims, kLeft[i]), Bone(anims, kLeft[i]), GunHeld());
@@ -345,11 +408,25 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
     for (Place& bone : right) bone.at = bone.at + grip_shift;
     Vec onto = Turned(eyes * held, HandShift(false)) * steady;
     for (uint32_t i = 0; i < kArmBones; i++) {
-        Place on = posed(kLeft[i], firing);
+        Place on = Mix(posed(kLeft[i], firing), move * Bone(anims, kLeft[i]), GunWorked());
         on.at = on.at + onto;
         left[i] = Mix(left[i], on, on_gun);
     }
-    Curl(anims, kLeft, left, kUnderBarrel, on_gun * steady);
+    Curl(anims, kLeft, left, LeftFingers(), on_gun * steady * std::lerp(1.0f, busy, GunWorked()));
+    // from under the view, or the game's bent elbows come up into it
+    float from_below = GunSwung();
+    for (bool right_one : {false, true}) {
+        if (from_below <= 0) break;
+        const auto& arm = right_one ? kRight : kLeft;
+        auto& bones = right_one ? right : left;
+        Vec shoulder = Bone(anims, arm[0]).at;
+        Vec out = Unit({right_one ? 1.0f : -1.0f, -1.5f, 0});
+        Place reach[kArmBones];
+        std::copy(std::begin(bones), std::end(bones), reach);
+        Vec missed = ReachArm(reach, shoulder, bones[kWrist], 1, out);
+        ReachArm(reach, shoulder - missed, bones[kWrist], 1, out);
+        for (uint32_t i = 0; i < kArmBones; i++) bones[i] = Mix(bones[i], reach[i], from_below);
+    }
     uint32_t palette = R32(model + kPalette);
     WriteArm(anims, palette, kLeft, left, on_gun * kDropElbow, 0);
     // one hand holds the gun out on a straight arm to aim
@@ -412,18 +489,23 @@ Vec PoseUpright(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& ow
         Place chest = straight(kChest);
         Vec out = Unit(Turned(chest, {left ? -1.0f : 1.0f, -0.8f, 0}));
         Vec shoulder = Mix(reach[0].at, straight(arm[0]).at, share);
+        Fingers around_rim{};
         if (steers > 0) {
             Vec forearm = Unit(Unturned(wheel.at, wheel.at.at - shoulder));
+            float spot = std::clamp(kOnWheel + wheel.turned, kOnWheelEnds[0], kOnWheelEnds[1]) - wheel.turned;
+            RimCut cut = CutRim(spot);
             // where the elbow goes depends on the hand, and the other way round
             for (uint32_t pass = 0; pass < kPasses; pass++) {
                 Place tried[kArmBones];
                 std::copy(std::begin(reach), std::end(reach), tried);
-                Place rim = wheel.at * OnRim(anims, wheel.rim, forearm);
+                Place rim = wheel.at * OnRim(anims, spot, cut, forearm).wrist;
                 Vec missed = ReachArm(tried, shoulder, rim, 1, out);
                 ReachArm(tried, shoulder - missed, rim, 1, out);
                 forearm = Unit(Unturned(wheel.at, tried[kWrist].at - tried[kElbow].at));
             }
-            Place rim = wheel.at * OnRim(anims, wheel.rim, forearm);
+            HandOnRim on_rim = OnRim(anims, spot, cut, forearm);
+            around_rim = CloseOnRim(on_rim, spot, cut);
+            Place rim = wheel.at * on_rim.wrist;
             float length = Length(reach[kElbow].at - reach[0].at) + Length(wrist.at - reach[kElbow].at);
             float far = Length(rim.at - shoulder) / length;
             steers *= std::clamp((kStretch[1] - far) / (kStretch[1] - kStretch[0]), 0.0f, 1.0f);
@@ -437,8 +519,8 @@ Vec PoseUpright(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& ow
         float ahead = grips ? steers * (1 - on_gun) : std::max(both, steers);
         if (ahead > 0) ReachArm(reach, shoulder - missed * ahead, hand, held, out);
         if (steers > 0) TwistForearm(reach, steers * (1 - on_gun));
-        Curl(anims, arm, reach, kOnRim, steers * (1 - on_gun));
-        Curl(anims, arm, reach, grips ? kOnGrip : kUnderBarrel, grips ? on_gun : on_gun * both);
+        Curl(anims, arm, reach, around_rim, steers * (1 - on_gun));
+        Curl(anims, arm, reach, grips ? kOnGrip : LeftFingers(), grips ? on_gun : on_gun * both);
         if (grips) {
             gun.to.at = gun.to.at + missed * on_gun;
             move = gun.to * Inverse(gun.from);
@@ -446,11 +528,7 @@ Vec PoseUpright(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& ow
         for (uint32_t i = 0; i < kArmBones; i++) bones[arm[i]] = reach[i];
     }
     uint32_t palette = R32(model + kPalette);
-    for (uint32_t i = 0; i < kRigBones; i++) {
-        Place skin = bones[i];
-        skin.at = skin.at - Turned(skin, Rest(anims, i));
-        WritePlace(palette + i * kBoneSize + kBonePlace, palette + i * kBoneSize, skin);
-    }
+    for (uint32_t i = 0; i < kRigBones; i++) WriteSkin(anims, palette, i, bones[i]);
     return bones[kNeck].at;
 }
 

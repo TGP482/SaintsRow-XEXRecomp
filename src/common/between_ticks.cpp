@@ -323,18 +323,29 @@ void SetBone(Pose& p, uint32_t at, const sr::Place& bone) {
     std::memcpy(&p.bones[at], parts, sizeof(parts));
 }
 
+// not one a loose coat or hood stretches along one way (821320D8), and not an unused one
+bool Rigid(const sr::Place& bone) {
+    const auto& [right, up, ahead] = bone.row;
+    float size = Dot(right, right);
+    float most = size * 0.01f;
+    bool even = std::abs(Dot(up, up) - size) < most && std::abs(Dot(ahead, ahead) - size) < most;
+    return even && std::abs(Dot(right, up)) < most && std::abs(Dot(up, ahead)) < most &&
+           std::abs(Dot(ahead, right)) < most;
+}
+
 // Halfway through a turn blended rows come out short, and the first person arms take each bone's place on the unposed
-// mesh from them. So bones keep their size, and the skin that turns with one stays where it is on it (826F2230)
+// mesh from them. So rigid bones keep their size, and the skin that turns with one stays where it is on it (826F2230)
 void BlendBones(Pose& out, const Pose& a, const Pose& b, float share) {
     Lerp(out.bones.data(), a.bones.data(), b.bones.data(), uint32_t(out.bones.size()), share);
     for (uint32_t skin = 0, at = b.skin; at < b.bones.size(); skin += kBoneFloats, at += kBoneFloats) {
         sr::Place from = BoneOf(a, at);
         sr::Place to = BoneOf(b, at);
+        if (!Rigid(from) || !Rigid(to)) continue;
         sr::Place bone = Mix(from, to, share);
         float from_size = Length(from.row[0]);
         float to_size = Length(to.row[0]);
         float size = Length(bone.row[0]);
-        if (std::min({from_size, to_size, size}) < 0.01f) continue;  // unused, or half a turn in one step
+        if (size < 0.01f) continue;  // half a turn in one step
         for (sr::Vec& row : bone.row) row = row * (std::lerp(from_size, to_size, share) / size);
         SetBone(out, at, bone);
 

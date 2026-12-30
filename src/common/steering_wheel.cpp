@@ -80,6 +80,10 @@ constexpr float kFlat = 0.2f;
 constexpr float kRound = 0.3f;  // of its size, that it is wider than high at most
 constexpr uint32_t kFewest = 40;  // triangles
 constexpr float kThickness = 0.4f;  // of the rim, from its edge to its middle
+constexpr float kInnermost = 0.75f;  // of its edge, further in are the spokes
+constexpr float kUsualThickness = 0.039f;
+constexpr float kUneven = 0.08f;  // of its size, a rim of flat pieces at most
+constexpr uint32_t kCuts = 72;
 // the rest of the wheel: past the rim's edge, towards the driver and down the column
 constexpr float kPastRim = 0.02f;
 constexpr float kNearer = -0.06f;
@@ -87,6 +91,7 @@ constexpr float kFurther = 0.13f;
 constexpr float kWeld = 1000.0f;  // corners within a millimetre are one
 
 constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
+constexpr float kTurn = 360 * kDegree;
 constexpr float kGear = 2.2f;  // the wheel's turn for that of the tyres, at their usual 35 degrees one hand can follow
 constexpr float kMostTurned = 80 * kDegree;
 constexpr float kHoldSeconds = 0.35f;
@@ -103,7 +108,10 @@ struct Model {
     uint32_t mesh = 0, buffers = 0, counts = 0;
     Vec tag{};
     Place middle;  // of the wheel, off the car
-    float rim = 0.0f;
+    float rim = 0.0f;  // metres from the middle to that of the rim, roughly
+    std::vector<Vec> ring;  // the rim's triangles, off the middle
+    float thick = kUsualThickness;
+    float depth = 0.0f;  // of the rim's middle, down the column
     std::vector<Strip> strips;
 };
 
@@ -206,6 +214,42 @@ Place LevelWith(const Piece& rim) {
     return level;
 }
 
+// where a half plane to the right of the top cuts the rim: how far out, then down the column
+Box CutRing(const Model& model, float right) {
+    Vec out = {std::sin(right), std::cos(right), 0};
+    Vec along = {-out.y, out.x, 0};
+    std::vector<Vec> cuts;
+    for (size_t i = 0; i < model.ring.size(); i++) {
+        Vec a = model.ring[i];
+        Vec b = model.ring[i % 3 == 2 ? i - 2 : i + 1];
+        float from = Dot(a, along), to = Dot(b, along);
+        if ((from < 0) == (to < 0)) continue;
+        Vec cut = Mix(a, b, from / (from - to));
+        float far = Dot(cut, out);
+        if (far > model.rim * kInnermost) cuts.push_back({far, 0, cut.z});
+    }
+    return BoxOf(cuts, {});
+}
+
+// a spoke makes some of the cuts thicker
+void MeasureRim(Model& model) {
+    std::vector<float> thick, depth;
+    for (uint32_t i = 0; i < kCuts; i++) {
+        Box cut = CutRing(model, kTurn * float(i) / kCuts);
+        Vec size = cut.Size();
+        if (size.x <= 0) continue;
+        thick.push_back((size.x + size.z) / 2);
+        depth.push_back(cut.Middle().z);
+    }
+    if (thick.empty()) return;
+    auto middle = [](std::vector<float>& of) {
+        std::nth_element(of.begin(), of.begin() + of.size() / 2, of.end());
+        return of[of.size() / 2];
+    };
+    model.thick = middle(thick);
+    model.depth = middle(depth);
+}
+
 // the largest ring about the tags and what lies within it
 void FindStrips(Model& model, uint32_t detail) {
     uint32_t vertices = R32(model.buffers + kVertices);
@@ -243,6 +287,15 @@ void FindStrips(Model& model, uint32_t detail) {
         Vec size = BoxOf(rim->corners, level).Size();
         edge = (size.x + size.y) / 4;
         model.rim = edge - size.z * kThickness;
+        for (const Strip& strip : rim->strips) {
+            for (uint32_t at = strip.first; at <= strip.last; at++) {
+                for (uint32_t k = 0; k < 3; k++) {
+                    uint32_t corner = std::min(uint32_t(R16(indices + (at + k) * 2)), uint32_t(corners.size() - 1));
+                    model.ring.push_back(Unturned(level, corners[corner] - level.at));
+                }
+            }
+        }
+        MeasureRim(model);
     }
     for (const Piece& piece : pieces) {
         bool within = std::all_of(piece.corners.begin(), piece.corners.end(), [&](Vec corner) {
@@ -384,7 +437,7 @@ void TurnSteeringWheel(uint32_t player, bool drives) {
     Place wheel = g_model.middle * TurnedBy(0, 0, turned);
     g_turn = wheel * Inverse(g_model.middle);
     g_wheel.at = place * wheel;
-    g_wheel.rim = g_model.rim;
+    g_wheel.turned = turned;
 
     // the game's own animations take the hand off it, but he steers on while he shoots
     float seconds = std::min(GF(SYM_FrameTime), kLongestFrame);
@@ -394,6 +447,14 @@ void TurnSteeringWheel(uint32_t player, bool drives) {
 }
 
 const SteeringWheel& WheelInHand() { return g_wheel; }
+
+RimCut CutRim(float right) {
+    Vec out = {std::sin(right), std::cos(right), 0};
+    Box cut = CutRing(g_model, right);
+    float far = cut.Size().x > 0 ? cut.high.x - g_model.thick / 2 : g_model.rim;
+    far = std::clamp(far, g_model.rim * (1 - kUneven), g_model.rim * (1 + kUneven));
+    return {out * far + Vec{0, 0, g_model.depth}, g_model.thick};
+}
 
 void QueuedMesh(uint32_t mesh, uint32_t place, uint32_t entry) {
     if (g_car && entry && mesh == g_model.mesh && place == g_car + kPosition) g_object = R32(entry);

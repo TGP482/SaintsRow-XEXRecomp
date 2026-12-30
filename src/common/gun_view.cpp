@@ -7,9 +7,9 @@
 #include <cmath>
 #include <iterator>
 #include <numbers>
+#include <random>
 
 #include "common/fine_aim.h"
-#include "common/sights.h"
 #include "kernel/kernel.h"
 
 using namespace kernel;
@@ -35,15 +35,20 @@ constexpr uint32_t kLastFire = 0x9E;
 // going up and down, stops from a pose
 constexpr uint32_t kLegActions[][2] = {{0x20, 0x3F},   {0x74, 0x75},   {0x122, 0x127},
                                        {0x14C, 0x150}, {0x21F, 0x226}, {0x22F, 0x230}};
+constexpr uint32_t kLastIdle = 8;
+constexpr uint32_t kFirstMelee = 0xAE;
+constexpr uint32_t kLastMelee = 0xB1;
 constexpr uint32_t kFirstReload = 0xA4;
 constexpr uint32_t kLastReload = 0xA8;
 // the held item, its gun and that one's type
 constexpr uint32_t kItemType = 8;  // 0 for bare hands
 constexpr uint32_t kItemGun = 0x10;
 constexpr uint32_t kGunType = 8;
+constexpr uint32_t kGunLoaded = 0x10;  // rounds
 constexpr uint32_t kGunReload = 0x1C;  // when it is done, -1 while not reloading
 constexpr uint32_t kTypeClass = 0x14;  // pistol, smg, rifle, shotgun, launcher
 constexpr uint32_t kTypeUse = 0x64;    // below 2 shoots, then thrown and melee
+constexpr uint32_t kTypeRefire = 0x7A;  // u16 ms between shots
 
 constexpr float kInch = 0.0254f;
 constexpr float kDegree = std::numbers::pi_v<float> / 180.0f;
@@ -54,8 +59,12 @@ constexpr Place kLongCarry = {{0.13f, -0.22f, 0.38f},
                               {{0.59f, 0.63f, 0.5f}, {-0.54f, 0.77f, -0.34f}, {-0.6f, -0.07f, 0.8f}}};
 constexpr Place kLongFire = {{0.12f, -0.2f, 0.38f},
                               {{0.96f, 0.27f, 0.01f}, {-0.27f, 0.96f, -0.01f}, {-0.01f, 0, 1}}};
-constexpr Place kShortCarry = {{0.2f, -0.15f, 0.48f},
-                              {{0.9f, -0.41f, -0.17f}, {0.01f, 0.41f, -0.91f}, {0.44f, 0.82f, 0.37f}}};
+// across his mouth like his walk has them (gml1_ps_walk), only further from the eyes. SMGs are longer and go more to
+// the side
+constexpr Place kShortCarry = {{0.18f, -0.18f, 0.42f},
+                              {{0.85f, 0.5f, 0.19f}, {-0.15f, 0.57f, -0.81f}, {-0.51f, 0.65f, 0.56f}}};
+constexpr Place kSmgCarry = {{0.23f, -0.2f, 0.43f},
+                              {{0.84f, 0.5f, 0.19f}, {-0.2f, 0.62f, -0.76f}, {-0.5f, 0.6f, 0.62f}}};
 constexpr Place kShortFire = {{0.15f, -0.12f, 0.42f},
                               {{-0.04f, 1, 0.05f}, {-1, -0.04f, -0.02f}, {-0.01f, -0.05f, 1}}};
 // from a seat a gun is closer, the arm that holds it isn't stretched out through the windscreen
@@ -104,13 +113,72 @@ constexpr Vec kLongReload = {0.05f, -0.15f, 0.45f};
 constexpr float kReloadTurn = 32.0f;
 constexpr float kReloadSeconds = 0.5f;
 constexpr int32_t kReloadEnd = 250;  // ms before it is done that the gun starts back
+// the game's idles swing the whole body. Here he turns the gun about its barrel to look at one side, then the other
+constexpr float kLookSeconds = 3.4f;
+constexpr Vec kLook = {-0.05f, 0.045f, 0.02f};  // metres it comes up for that
+constexpr float kLookRoll = 45.0f;  // degrees, two thirds of it shows
+constexpr float kLookTurn = 14.0f;
+constexpr float kLookedSeconds = 0.4f;  // back when he does something else
+// In the game's melee his whole body spins, which seen from the eyes would spin the gun. Here it is one blow: back, out
+// a little before the game's lands (0.3 s) and through. Down with a short gun, across with a long one
+struct Blow {
+    float at;  // seconds into it
+    Place pose;
+};
+constexpr uint32_t kBlows = 3;
+constexpr Blow kWhip[kBlows] = {
+    {0.09f, {{0.22f, -0.03f, 0.36f}, {{0.99f, 0.13f, -0.01f}, {-0.05f, 0.3f, -0.95f}, {-0.12f, 0.94f, 0.3f}}}},
+    {0.2f, {{-0.02f, -0.1f, 0.58f}, {{0.93f, 0.19f, 0.32f}, {-0.11f, 0.96f, -0.25f}, {-0.35f, 0.2f, 0.91f}}}},
+    {0.29f, {{-0.1f, -0.22f, 0.52f}, {{0.73f, 0.2f, 0.65f}, {-0.28f, 0.96f, 0.02f}, {-0.62f, -0.2f, 0.76f}}}},
+};
+constexpr Blow kButt[kBlows] = {
+    {0.09f, {{0.2f, -0.2f, 0.3f}, {{0.56f, 0.64f, 0.53f}, {-0.22f, 0.73f, -0.65f}, {-0.8f, 0.25f, 0.55f}}}},
+    {0.2f, {{-0.08f, -0.1f, 0.56f}, {{0.06f, 0.71f, 0.7f}, {0.34f, 0.65f, -0.68f}, {-0.94f, 0.28f, -0.2f}}}},
+    {0.29f, {{-0.04f, -0.13f, 0.52f}, {{0.19f, 0.69f, 0.7f}, {0.19f, 0.68f, -0.71f}, {-0.96f, 0.27f, 0}}}},
+};
+constexpr float kBlowSeconds = 0.1f;  // into it, then back
+constexpr float kBackSeconds = 0.4f;
+constexpr float kWorkSeconds = 0.12f;
+constexpr float kWorkedSeconds = 0.3f;
+constexpr float kWorkMoves = 0.4f;  // of the way it moves the gun, all of how it turns it
+constexpr float kAimWork = 0.4f;  // of both, down the sights
+// a launcher turns less and goes lower for its new rocket, or the back of the tube gets into the near plane
+constexpr float kLoadTurn = 0.6f;
+constexpr Vec kLoadShift = {0.02f, -0.03f, 0};
 // brings the game's other poses up into view
 constexpr Vec kLongShift = {-0.09f, 0.14f, 0.37f};
 constexpr Vec kShortShift = {-0.12f, -0.08f, 0.2f};
 
-// by class: how far a shot pushes the gun back in metres, then how many degrees it tips up
-constexpr float kKicks[][2] = {{0.02f, 5}, {0.01f, 1.2f}, {0.015f, 1}, {0.04f, 5}, {0.04f, 3}};
+// by class: how far a shot pushes the gun back and up in metres, the degrees it tips up and at most turns and rolls,
+// then how quick that is in radians a second. Heavy ones take longer
+struct Kick {
+    float back, up, tip, turn, roll, snap;
+};
+constexpr Kick kKicks[] = {
+    {0.05f, 0.012f, 11, 2, 4, 26},
+    {0.032f, 0.004f, 3, 1.5f, 2.5f, 42},
+    {0.045f, 0.006f, 3.8f, 1.5f, 3, 36},
+    {0.04f, 0, 5, 0, 0, 0},  // no snap, it jumps back and fades
+    {0.08f, 0.015f, 7, 2, 3, 17},
+};
+constexpr Kick kSniperKick = {0.085f, 0.018f, 11, 2.5f, 4, 21};
+constexpr float kKickFade = 12.0f;  // shares a second
+constexpr float kPush = 1.5f;     // how much quicker it goes back than its muzzle climbs
+constexpr float kPunch = 1.92f;   // the speed that takes a spring just as far as kKicks says
+constexpr float kSettle = 0.55f;  // it dips past where it was once
+// how far shots are from each other: how hard they are, how much of that goes up, how quick they are. Much harder ones
+// would bring the sights of a long gun into the near plane
+constexpr float kUnevenShot = 0.35f;
+constexpr float kUnevenClimb = 0.3f;
+constexpr float kUnevenSnap = 0.25f;
+constexpr float kAside = 1.3f;    // of a kKicks turn and roll
+constexpr float kStray = 0.7f;    // of the way the last shot turned that this one keeps, so a burst wanders
 constexpr uint32_t kSmg = 1;  // it and pistols are the short ones
+constexpr uint32_t kRifle = 2;
+constexpr uint32_t kLauncher = 4;
+constexpr uint32_t kSlowFire = 1000;  // ms, a sniper rifle
+// when the game has him pump a shotgun, seconds after the shot
+constexpr float kPumps[] = {0.36f, 0.64f};
 constexpr float kZooms[] = {55, 50, 46, 50, 50};  // degrees at 4:3 down the sights, of the game's 60
 constexpr float kOtherZoom = 50.0f;
 
@@ -133,7 +201,8 @@ constexpr float kStepSeconds = 0.1f;
 constexpr float kHoldSeconds = 0.35f;
 constexpr float kFireSeconds = 0.06f;  // to the firing pose
 constexpr float kCarrySeconds = 0.45f;  // and back
-constexpr float kLinger = 1.0f;        // seconds it stays up past a shot
+constexpr float kLinger = 20.0f;       // seconds it stays up past a shot
+constexpr float kSnapSeconds = 1.0f;   // and is quick to follow
 constexpr uint32_t kAwayMs = 200;
 constexpr float kRaiseSeconds = 0.4f;
 // the gun's weight: it trails its pose and swings past it a little
@@ -149,12 +218,13 @@ struct Carriage {
     float idle;
 };
 constexpr Carriage kCarriages[] = {
-    {{0.025f, -0.025f, 0}, {0.03f, -0.025f, -0.02f}, 0.3f},
-    {{0, -0.025f, 0}, {0.02f, -0.005f, -0.025f}, 0.3f},
-    {{0, -0.025f, 0}, {0.02f, -0.025f, -0.025f}, 0.5f},
-    {{0, -0.043f, 0}, {0.02f, -0.005f, -0.003f}, 0.3f},
-    {{0, -0.025f, 0}, {0.02f, -0.025f, -0.025f}, 0.3f},
+    {{0.025f, -0.025f, 0}, {0.03f, -0.025f, -0.02f}, 0.9f},
+    {{0, -0.025f, 0}, {0.02f, -0.005f, -0.025f}, 0.9f},
+    {{0, -0.025f, 0}, {0.02f, -0.025f, -0.025f}, 1.1f},
+    {{0, -0.043f, 0}, {0.02f, -0.005f, -0.003f}, 1.0f},
+    {{0, -0.025f, 0}, {0.02f, -0.025f, -0.025f}, 0.8f},
 };
+constexpr float kBreath = 0.004f;  // metres it goes up and down with that
 constexpr float kGunBob = 0.35f;  // degrees for an inch of the eyes' bob
 constexpr float kTouchdown = 0.035f;  // seconds without falling any further
 constexpr float kShortestFall = 0.05f;
@@ -168,7 +238,6 @@ constexpr float kLeaveSeconds = 0.2f;  // for the steps to stop, then to start a
 constexpr float kLandSeconds = 0.06f;
 constexpr float kAirSwing = 0.4f;     // of a sprint's arm swing in the air
 constexpr float kLostSeconds = 0.3f;  // the game takes the gun away for a moment around a jump
-constexpr float kKickFade = 12.0f;  // shares a second
 // down the sights
 constexpr float kAimSeconds = 0.2f;  // the zoom's, in fine_aim.cpp
 constexpr float kAimLift = 0.2f;  // of a jump's sink and float at the hip
@@ -182,7 +251,10 @@ constexpr AimSway kAimSways[] = {
     {0.3f, 0.8f, 5, 0.1f, 0.2f, 0.45f},    {0.35f, 0.8f, 2, 0.14f, 0.25f, 0.45f},
 };
 constexpr float kAimTurn = 0.1f;  // degrees it turns ahead for a degree
-constexpr float kAimKick = 0.3f;  // of how far a shot tips the gun
+constexpr float kAimLowered = 0.3f;  // of kLoweredTip
+constexpr float kAimKick = 0.45f;  // of how far a shot tips the gun
+constexpr float kAimPush = 0.7f;  // and pushes it back
+constexpr float kAimJump = 0.3f;  // the same as kAimKick for a shotgun
 constexpr Vec kUpright[] = {{1, 0, 0}, {0, 1, 0}};  // its right and up
 constexpr Vec kSideways[] = {{0, 1, 0}, {-1, 0, 0}};
 
@@ -190,6 +262,17 @@ constexpr Vec kSideways[] = {{0, 1, 0}, {-1, 0, 0}};
 void Ease(float& a, float b, float rate, float seconds) { a += (b - a) * std::min(1.0f, rate * seconds); }
 
 void Ease(Vec& a, Vec b, float rate, float seconds) { a = Mix(a, b, std::min(1.0f, rate * seconds)); }
+
+// swings past to and settles on it
+template <typename T>
+void Spring(T& at, T& speed, T to, float stiffness, float damping, float seconds) {
+    int steps = int(std::ceil(seconds / kSpringStep));
+    float step = seconds / steps;
+    for (int i = 0; i < steps; i++) {
+        speed = speed + ((to - at) * stiffness - speed * (2 * damping)) * (stiffness * step);
+        at = at + speed * step;
+    }
+}
 
 // 0 to 1 and back. Starts and lands softly and keeps its speed when it is turned around halfway
 struct Share {
@@ -307,12 +390,7 @@ float Lift(uint32_t player, float seconds) {
     last = height;
     Ease(rise, now, 15.0f, seconds);
     float to = -kHeavy * rise - 0.25f * g_dip;
-    int steps = int(std::ceil(seconds / kSpringStep));
-    float step = seconds / steps;
-    for (int i = 0; i < steps; i++) {
-        speed += ((to - at) * kLiftStiffness - speed * 2 * kLiftDamping) * kLiftStiffness * step;
-        at += speed * step;
-    }
+    Spring(at, speed, to, kLiftStiffness, kLiftDamping, seconds);
     return at;
 }
 
@@ -367,12 +445,21 @@ struct Trail {
 Place g_sway;
 Share g_held;
 Share g_reload;
+Share g_look;  // an idle
+Share g_melee;
+Share g_work;  // a bolt, a new rocket
+float g_pumped = 0.0f;  // 0 to 1 with the pump back
 float g_aim_time = 0.0f;  // the way to the sights, 0 to 1
 float g_aimed = 0.0f;     // the same along the zoom's curve
 Sights g_sights;
 bool g_bare = false;
 Share g_firing;
-float g_kick = 0.0f;
+// shares of what kKicks has
+Kick g_kick = kKicks[0];
+float g_quick = 1.0f;  // times its snap
+float g_push = 0.0f, g_push_speed = 0.0f;
+Vec g_climb{}, g_climb_speed{};  // up, turned and rolled
+uint32_t g_settled_ms = 0;
 float g_since_shot = kLinger;
 
 bool Firing(uint32_t player) {
@@ -388,10 +475,18 @@ void Aim(float to, float seconds) {
     g_aimed = g_aim_time < 0.5f ? 2 * g_aim_time * g_aim_time : 1 - 2 * left * left;
 }
 
+bool Idles(uint32_t action) { return action <= kLastIdle; }
+
+bool Melees(uint32_t action) { return action >= kFirstMelee && action <= kLastMelee; }
+
+// the world stands still, and the gun with it
+bool Paused() { return int32_t(R32(SYM_PauseDepth)) > 0; }
+
 bool HandsBusy(uint32_t player) {
     uint32_t action = R32(player + kAction);
     if (int32_t(action) < 0 || Firing(player) || InAir(player)) return false;
     if (action >= kFirstReload && action <= kLastReload) return false;  // has its own place
+    if (Idles(action) || Melees(action)) return false;  // so do these
     return std::none_of(std::begin(kLegActions), std::end(kLegActions),
                         [&](const auto& legs) { return action >= legs[0] && action <= legs[1]; });
 }
@@ -431,7 +526,8 @@ Place Sway(uint32_t player, uint32_t kind, float seconds) {
     float pitch = trail.pitch + idle * std::sin(time) + UpBob(phase, up) + lift * kHeavyTilt;
     float roll = idle * std::sin(0.5f * time) + std::min(0.0f, SideBob(phase - 0.471f, 1.5f * side));
     Place hip = TurnedBy(yaw * kDegree, pitch * kDegree, roll * kDegree);
-    hip.at = carriage.moving * moving + carriage.crouched * crouch + Vec{trail.right, trail.up + lift, 0};
+    hip.at = carriage.moving * moving + carriage.crouched * crouch;
+    hip.at = hip.at + Vec{trail.right, trail.up + lift + kBreath * calm * std::sin(time), 0};
 
     idle = aim.idle * calm;
     lift *= kAimLift;
@@ -445,6 +541,14 @@ Place Sway(uint32_t player, uint32_t kind, float seconds) {
 
 Place Swung(const Swing& swing, float phase) {
     return Mix(swing.back, swing.front, 0.5f + SideBob(phase, 0.5f));
+}
+
+// where a melee has it, up to its end and then there
+Place Swing(const Blow (&blows)[kBlows], float seconds) {
+    const Blow* to = std::find_if(blows + 1, blows + kBlows - 1, [&](const Blow& b) { return seconds < b.at; });
+    const Blow& from = to[-1];
+    float share = std::clamp((seconds - from.at) / (to->at - from.at), 0.0f, 1.0f);
+    return Mix(from.pose, to->pose, share * share * (3 - 2 * share));
 }
 
 void Turn(Place& p, const Place& by) {
@@ -476,22 +580,53 @@ struct Weight {
     Vec speed[3]{};
 
     void Follow(const Place& pose, float stiffness, float seconds) {
-        int steps = int(std::ceil(seconds / kSpringStep));
-        float step = seconds / steps;
-        const Vec to[] = {pose.at, pose.row[1], pose.row[2]};
-        Vec* parts[] = {&at.at, &at.row[1], &at.row[2]};
-        for (int i = 0; i < steps; i++) {
-            for (int k = 0; k < 3; k++) {
-                Vec pull = (to[k] - *parts[k]) * (stiffness * stiffness) - speed[k] * (2 * kDamping * stiffness);
-                speed[k] = speed[k] + pull * step;
-                *parts[k] = *parts[k] + speed[k] * step;
-            }
-        }
+        Spring(at.at, speed[0], pose.at, stiffness, kDamping, seconds);
+        Spring(at.row[1], speed[1], pose.row[1], stiffness, kDamping, seconds);
+        Spring(at.row[2], speed[2], pose.row[2], stiffness, kDamping, seconds);
         at.row[2] = Unit(at.row[2]);
         at.row[0] = Unit(Cross(at.row[1], at.row[2]));
         at.row[1] = Cross(at.row[2], at.row[0]);
     }
 };
+
+bool SlowFire(uint32_t type) { return R16(type + kTypeRefire) > kSlowFire; }
+
+void SettleKick(uint32_t gun, uint32_t kind, float seconds) {
+    static uint32_t last_gun = 0;
+    static int32_t last_loaded = 0;
+    int32_t loaded = gun ? int32_t(R32(gun + kGunLoaded)) : 0;
+    if (kind == kLauncher && gun == last_gun && loaded < last_loaded) KickGun();  // only bullets are a FineAimShot
+    last_gun = gun;
+    last_loaded = loaded;
+    g_settled_ms = R32(SYM_TimerMs);
+    bool sniper = kind == kRifle && SlowFire(R32(gun + kGunType));
+    if (kind < std::size(kKicks)) g_kick = sniper ? kSniperKick : kKicks[kind];
+    if (!g_kick.snap) {
+        Ease(g_push, 0, kKickFade, seconds);
+        g_climb = {g_push, 0, 0};
+        g_push_speed = 0;
+        g_climb_speed = {};
+        return;
+    }
+    float snap = g_kick.snap * g_quick;
+    Spring(g_push, g_push_speed, 0.0f, snap * kPush, kSettle, seconds);
+    Spring(g_climb, g_climb_speed, Vec{}, snap, kSettle, seconds);
+}
+
+// where a bolt or a new rocket has the gun, about its grip
+Place Worked(const Place& off_ready, float share) {
+    Place worked = Mix(Place{}, off_ready, g_work.at * share);
+    worked.at = worked.at * kWorkMoves;
+    return worked;
+}
+
+// the same for the shots
+Place Kicked(float tips, float pushes) {
+    Vec turned = Vec{g_climb.y * g_kick.turn, g_climb.x * g_kick.tip, g_climb.z * g_kick.roll} * (tips * kDegree);
+    Place kicked = TurnedBy(turned.x, turned.y, turned.z);
+    kicked.at = {g_climb.y * g_kick.up * tips, g_climb.x * g_kick.up * tips, -g_push * g_kick.back * pushes};
+    return kicked;
+}
 
 }  // namespace
 
@@ -517,6 +652,10 @@ Place RunningHand(bool right) {
 
 float GunHeld() { return g_held.at * (1 - g_reload.at); }
 
+float GunSwung() { return g_melee.at; }
+
+float GunWorked() { return g_work.at; }
+
 float GunGripped() { return g_held.at; }
 
 float GunFiring() { return g_firing.at; }
@@ -525,7 +664,11 @@ float GunSprint() { return g_sprint.at; }
 
 float GunAimed() { return g_aimed * (1 - g_reload.at); }
 
-Vec HandShift(bool right) { return right ? g_sights.right : g_sights.left; }
+Vec HandShift(bool right) {
+    return right ? g_sights.right : g_sights.left - Vec{0, 0, g_sights.pump * g_pumped};
+}
+
+const Fingers& LeftFingers() { return g_sights.around; }
 
 float AimedFov(uint32_t player) {
     uint32_t held = R32(player + XDK_Human_HeldItem);
@@ -538,23 +681,47 @@ float AimedFov(uint32_t player) {
 bool BareHands() { return g_bare; }
 
 void KickGun() {
-    g_kick = std::min(g_kick + 1.0f, 1.5f);
+    // third person shots would pile up
+    if (R32(SYM_TimerMs) - g_settled_ms > kAwayMs) {
+        g_push = g_push_speed = 0;
+        g_climb = g_climb_speed = {};
+    }
     g_since_shot = 0.0f;
+    if (!g_kick.snap) {
+        g_push = std::min(g_push + 1, 1.5f);
+        return;
+    }
+    static std::minstd_rand dice;
+    static float stray = 0.0f;
+    // up to most either way, mostly less
+    auto about = [](float most) {
+        std::uniform_real_distribution<float> half(-most / 2, most / 2);
+        return half(dice) + half(dice);
+    };
+    float hard = 1 + about(kUnevenShot);
+    stray = stray * kStray + about(kAside);
+    g_quick = 1 + about(kUnevenSnap);
+    float punch = kPunch * g_kick.snap * g_quick * hard;
+    g_push_speed += punch * kPush;
+    g_climb_speed = g_climb_speed + Vec{1 + about(kUnevenClimb), stray, about(kAside)} * punch;
 }
 
-Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
+Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, const Place& off_ready, float into) {
     static uint32_t last_type = 0;
     static Share lowered;
     static Weight weight;
     static Place last;  // where it was held
     static bool was_raised = false;
     static Vec shift{};
+    static Place shown;
     float seconds = std::max(FrameSeconds(), 0.0001f);
     // it comes up again after a ride or a fall
     static uint32_t last_ms = 0;
     uint32_t now_ms = R32(SYM_TimerMs);
-    if (now_ms - last_ms > kAwayMs) last_type = 0;
+    bool away = now_ms - last_ms > kAwayMs;
+    if (away) last_type = 0;
     last_ms = now_ms;
+    if (Paused() && !away) return shown;
     uint32_t held = R32(player + XDK_Human_HeldItem);
     uint32_t item = held ? R32(held + kItemGun) : 0;
     g_bare = !item && (!held || !R32(held + kItemType));
@@ -566,19 +733,33 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     bool running = R32(player + kGait) == kSprint || InAir(player);
     lost = shoots || running ? 0.0f : lost + seconds;
     bool reloading = type && Reloading(item);
-    bool usable = shoots || reloading || (lost < kLostSeconds && type && R32(type + kTypeUse) < 2);
+    uint32_t action = R32(player + kAction);
+    bool melees = type && Melees(action);
+    bool usable = shoots || reloading || melees || (lost < kLostSeconds && type && R32(type + kTypeUse) < 2);
     bool ready = type && usable && kind < std::size(kKicks);
     bool small = kind <= kSmg;
     Vec wanted = small ? kShortShift : kLongShift;
     Ease(shift, ready ? wanted : Vec{}, 1 / kHoldSeconds, seconds);
     g_sway = Sway(player, kind, seconds);
+    SettleKick(item, kind, seconds);
     Place own = gun;
     own.at = own.at + shift;
     if (type == last_type) g_reload.Go(reloading ? 1.0f : 0.0f, seconds, kReloadSeconds);
     else g_reload = {};
     Place reload = TurnedBy(-kReloadTurn * kDegree, 0, 0) * Inverse(chest) * gun;
     reload.at = (small ? kShortReload : kLongReload) - Turned(reload, Unturned(gun, grip - gun.at));
-    auto placed = [&] { return Mix(Mix(own, last, g_held.at), g_sway * reload, g_reload.at); };
+
+    if (type != last_type) g_look = g_melee = {};
+    const Blow(&blows)[kBlows] = small ? kWhip : kButt;
+    bool hits = melees && into >= 0 && into < blows[kBlows - 1].at;
+    g_melee.Go(hits ? 1.0f : 0.0f, seconds, hits ? kBlowSeconds : kBackSeconds);
+    bool works = type && Firing(player) && (kind == kLauncher || (kind == kRifle && SlowFire(type)));
+    float pumped = Firing(player) ? std::clamp((into - kPumps[0]) / (kPumps[1] - kPumps[0]), 0.0f, 1.0f) : 0.0f;
+    g_pumped = std::sin(pumped * kTurn / 2);
+    g_pumped *= g_pumped;
+    g_work.Go(works ? 1.0f : 0.0f, seconds, works ? kWorkSeconds : kWorkedSeconds);
+
+    auto placed = [&] { return shown = Mix(Mix(own, last, g_held.at), g_sway * reload, g_reload.at); };
     if (!ready) {
         Aim(0, seconds);
         g_held.Go(0, seconds, kHoldSeconds);
@@ -601,32 +782,53 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest) {
     if (Firing(player) || (raised && !was_raised && !FineAiming())) g_since_shot = 0.0f;
     was_raised = raised;
     g_since_shot += seconds;
-    bool up = g_since_shot < kLinger || (FineAiming() && g_sights.distance <= 0);
+    bool sightless = FineAiming() && g_sights.distance <= 0;
+    bool up = g_since_shot < kLinger || sightless;
+    bool snaps = g_since_shot < kSnapSeconds || sightless;
     bool busy = HandsBusy(player);
     g_held.Go(busy ? 0.0f : 1.0f, seconds, kHoldSeconds);
-    float aims = FineAiming() && g_sights.distance > 0 && !busy ? 1.0f : 0.0f;
+    float aims = FineAiming() && g_sights.distance > 0 && !busy && !melees ? 1.0f : 0.0f;
     // the aim waits behind a reload, so the gun goes straight there and back and not by the hip
     if (!reloading) Aim(aims, seconds);
     else if (g_reload.at > 0.99f) Aim(aims, kAimSeconds);
     g_firing.Go(up ? 1.0f : 0.0f, seconds, up ? kFireSeconds : kCarrySeconds);
     lowered.Go(0, seconds, kRaiseSeconds);
-    Ease(g_kick, 0, kKickFade, seconds);
 
-    Place carry = small ? kShortCarry : kLongCarry;
+    Place carry = kind == kSmg ? kSmgCarry : small ? kShortCarry : kLongCarry;
     Place pose = Mix(carry, small ? kShortFire : kLongFire, GunFiring());
     pose = Mix(pose, small ? SwungFist(g_fists + kTurn / 2) : SwungLongGun(g_phase + kTurn / 2), GunSprint());
+    static float looked = 0.0f;
+    bool looks = Idles(action) && !reloading && !up && into >= 0;
+    if (looks) looked = std::min(into / kLookSeconds, 1.0f);
+    g_look.Go(looks ? 1.0f : 0.0f, seconds, Firing(player) ? kFireSeconds : kLookedSeconds);
+    float lifts = std::sin(looked * kTurn / 2);
+    lifts *= lifts * g_look.at;
+    float side = std::sin(looked * kTurn) * lifts * kDegree;
+    Turn(pose, TurnedBy(kLookTurn * side, 0, 0));
+    pose = pose * TurnedBy(0, 0, kLookRoll * side);
+    pose.at = pose.at + kLook * lifts;
+    static Place blow;
+    if (hits) blow = Swing(blows, into);
+    pose = Mix(pose, blow, g_melee.at);
     if (drawn) weight = {pose};
-    weight.Follow(pose, up ? kFireStiffness : kStiffness, seconds);
+    weight.Follow(pose, snaps || hits ? kFireStiffness : kStiffness, seconds);
     pose = weight.at;
     float down = lowered.at;
-    float tip = kLoweredTip * down + kKicks[kind][1] * g_kick;
-    Place level = TurnedBy(0, tip * kDegree, 0) * Place{{}, {pose.row[0], pose.row[1], pose.row[2]}};
-    level.at = pose.at - Turned(level, Unturned(gun, grip - gun.at));
-    level.at = level.at + kLowered * down - Vec{0, 0, kKicks[kind][0] * g_kick};
+    float tip = kLoweredTip * down * kDegree;
+    Vec off = Unturned(gun, grip - gun.at);
+    Place hold = TurnedBy(0, tip, 0);
+    hold.at = pose.at + kLowered * down;
+    bool launcher = kind == kLauncher;
+    if (launcher) hold.at = hold.at + kLoadShift * g_work.at;
+    Place kicked = Kicked(1, 1) * Worked(off_ready, launcher ? kLoadTurn : 1);
+    Place level = hold * kicked * Place{{}, {pose.row[0], pose.row[1], pose.row[2]}} * Place{off * -1};
     if (g_aimed > 0) {
         const auto& [right, top] = small ? kSideways : kUpright;
-        Place aimed = TurnedBy(0, tip * kAimKick * kDegree, 0) * AtEye(g_sights, right, top);
-        aimed.at = aimed.at - Vec{0, 0, kKicks[kind][0] * g_kick};
+        Place aimed = TurnedBy(0, tip * kAimLowered, 0) * AtEye(g_sights, right, top);
+        Vec held = (aimed * Place{off}).at;
+        kicked = Kicked(kAimKick, kAimPush) * Worked(off_ready, kAimWork);
+        // a shotgun tips about the eye, so its sights stay lined up
+        aimed = g_kick.snap ? Place{held} * kicked * Place{held * -1} * aimed : Kicked(kAimJump, 1) * aimed;
         level = Mix(level, aimed, g_aimed);
     }
     last = g_sway * level;
@@ -654,15 +856,18 @@ Place HoldCarGun(uint32_t player, const Place& gun, Vec grip, bool left) {
     uint32_t now_ms = R32(SYM_TimerMs);
     bool fresh = now_ms - last_ms > kAwayMs;
     last_ms = now_ms;
+    static Place shown;
+    if (Paused() && !fresh) return shown;
     uint32_t item = R32(R32(player + XDK_Human_HeldItem) + kItemGun);
     uint32_t type = R32(item + kGunType);
     uint32_t kind = std::min(R32(type + kTypeClass), uint32_t(std::size(kKicks) - 1));
     bool small = kind <= kSmg;
     g_sights = SightsOf(ReadCString(R32(type), 32));
+    g_pumped = 0;
     if (fresh) reload = {};
     reload.Go(Reloading(item) ? 1.0f : 0.0f, seconds, kReloadSeconds);
     g_car_both = small ? 0.0f : 1 - reload.at;
-    Ease(g_kick, 0, kKickFade, seconds);
+    SettleKick(item, kind, seconds);
     ViewTurn turn = TurnView(seconds);
     if (fresh) turn = lag = {};
     Ease(lag.yaw, turn.yaw, 12.0f, seconds);
@@ -673,14 +878,16 @@ Place HoldCarGun(uint32_t player, const Place& gun, Vec grip, bool left) {
     Place lower = small ? kCarReload : kLongFire;
     if (!small) lower.at = kCarLongReload;
     pose = Mix(pose, lower, reload.at);
-    float tip = kLoweredTip * (1 - CarGunUp()) + kKicks[kind][1] * g_kick;
-    pose.at = pose.at + kCarLowered * (1 - CarGunUp()) - Vec{0, 0, kKicks[kind][0] * g_kick};
+    float tip = kLoweredTip * (1 - CarGunUp());
+    pose.at = pose.at + kCarLowered * (1 - CarGunUp());
     if (left) pose = Mirrored(pose);
     if (fresh) weight = {pose};
     weight.Follow(pose, kStiffness, seconds);
-    Place held = TurnedBy(-lag.yaw * kCarLag * kDegree, (tip - lag.pitch * kCarLag) * kDegree, 0) * weight.at;
-    held.at = weight.at.at - Turned(held, Unturned(gun, grip - gun.at));
-    return held;
+    const auto& [at, rows] = weight.at;
+    Place hold = TurnedBy(-lag.yaw * kCarLag * kDegree, (tip - lag.pitch * kCarLag) * kDegree, 0);
+    hold.at = at;
+    Place turned = Kicked(1, 1) * Place{{}, {rows[0], rows[1], rows[2]}};
+    return shown = hold * turned * Place{Unturned(gun, grip - gun.at) * -1};
 }
 
 }  // namespace sr

@@ -36,6 +36,7 @@ constexpr uint32_t kPosition = 0x14;  // its feet, then 3x3 rows: right, up, for
 constexpr uint32_t kRows = 0x20;
 constexpr uint32_t kHandle = 0x44;
 constexpr uint32_t kState = 0x1FC;
+constexpr uint32_t kPlays = 0x2F8;  // the action's track, then its number from bit 8
 constexpr uint32_t kGait = 0x200;
 constexpr uint32_t kModel = 0x238;
 constexpr uint32_t kAlpha = 0x9B4;  // float, the camera fades it as it gets close
@@ -64,6 +65,14 @@ constexpr uint32_t kPalette = 0xE20;  // the bones this frame's draws share, 0 u
 constexpr uint32_t kBones = 0xC00;
 constexpr uint32_t kBoneSize = 0x30;
 constexpr uint32_t kBonePlace = 0x24;
+// what an anim player plays (826F47C0): its number, +0xC how far into it, +0x10 flags
+constexpr uint32_t kTracks = 0x1C5C;
+constexpr uint32_t kTrackSize = 0x54;
+constexpr uint32_t kMostTracks = 9;
+constexpr uint32_t kTrackTime = 0xC;
+constexpr uint32_t kTrackFlags = 0x10;
+constexpr uint32_t kTrackOn = 0x400;
+constexpr float kTrackTicks = 4800.0f;  // a second
 // the same on every human rig
 constexpr uint32_t kChest = 8;
 constexpr uint32_t kNeck = 12;
@@ -324,6 +333,16 @@ PPC_EXTERN_FUNC(GUEST_ORIG(Weapon_ThrowShell));
 
 namespace {
 
+// seconds into his action, -1 for none. As he stops walking the game changes a melee for the standing one halfway
+// (82445540), which keeps its time
+float ActionTime(uint32_t human, uint32_t anims) {
+    uint32_t plays = R32(human + kPlays);
+    uint32_t track = plays & 0xFF;
+    uint32_t at = anims + kTracks + track * kTrackSize;
+    if (track >= kMostTracks || R32(at) != plays >> 8 || !(R32(at + kTrackFlags) & kTrackOn)) return -1.0f;
+    return float(int32_t(R32(at + kTrackTime))) / kTrackTicks;
+}
+
 // the player stands at body, held to the eyes
 void MoveGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) {
     static const uint32_t place = mem::AllocSystem(48);
@@ -337,16 +356,24 @@ void MoveGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) 
     Vec grip = body.at + Turned(body, BoneAt(anims, kGrip));
     uint32_t chest = anims + kBones + kChest * kBoneSize;
     g_gun = HoldGun(human, gun, to_eyes.at + Turned(to_eyes, grip),
-                    to_eyes * body * ReadPlace(chest + kBonePlace, chest));
+                    to_eyes * body * ReadPlace(chest + kBonePlace, chest),
+                    OffReady(ctx, R32(human + kModel), anims), ActionTime(human, anims));
     g_gun_moved = GunHeld() > 0 || GunSprint() > 0 || Length(g_gun.at - gun.at) > 0.001f;
     g_game_gun = gun;
+}
+
+// 0 with no gun in hand
+uint32_t TypeInHand(uint32_t human) {
+    uint32_t held = R32(human + XDK_Human_HeldItem);
+    uint32_t gun = held ? R32(held + kItemGun) : 0;
+    return gun ? R32(gun + kGunType) : 0;
 }
 
 // the same for one he shoots from a car, the body is posed later on
 void MoveCarGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) {
     static const uint32_t place = mem::AllocSystem(48);
     g_car_gun = {};
-    if (CarGunUp() <= 0) return;
+    if (CarGunUp() <= 0 || !TypeInHand(human)) return;  // it can be gone before it is down
     ctx.r[3] = human;
     ctx.r[4] = place;
     ctx.r[5] = place + 12;
@@ -365,9 +392,7 @@ void MoveCarGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& bod
 // a rocket starts at the muzzle, held inside the car it would hit that
 bool LaunchesFromCar(uint32_t human) {
     if (!sr::ByHead()) return false;
-    uint32_t held = R32(human + XDK_Human_HeldItem);
-    uint32_t gun = held ? R32(held + kItemGun) : 0;
-    uint32_t type = gun ? R32(gun + kGunType) : 0;
+    uint32_t type = TypeInHand(human);
     return type && R32(type + kTypeUse) == kLaunches;
 }
 
@@ -540,7 +565,7 @@ PPC_FUNC(GUEST(Anims_PropPlace)) {
     }
     if (prop != R32(player + kLeftProp)) return;
     Place moved = Eyes() * g_gun * Inverse(Eyes() * g_game_gun) * own;
-    WritePlace(at, rows, Mix(moved, own, GunHeld()));
+    WritePlace(at, rows, Mix(moved, own, GunHeld() * (1 - GunWorked())));
 }
 
 // flashes, tracers and shells leave the gun the player sees

@@ -6,6 +6,15 @@
 
 namespace sr {
 
+// radians the fingers turn at the knuckles and in all past the middle, the index finger's own, then the thumb's halves
+// by how far they go along the hand, into the palm and to the thumb's side
+struct Fingers {
+    float knuckles, curled;
+    float index, index_curled;
+    Vec thumb, thumb_tip;
+};
+constexpr Fingers kUnderBarrel = {0.83f, 0.85f, 0.53f, 0.86f, {0.68f, 0.28f, 0.68f}, {0.63f, 0.02f, 0.78f}};
+
 // off the model's middle, in metres. No distance is a gun that isn't raised to the eye
 struct Sights {
     Vec rear, front;
@@ -14,6 +23,8 @@ struct Sights {
     // from the game's hands to ones that touch the gun
     Vec left = {-0.013f, 0.025f, 0};
     Vec right = {-0.016f, 0, -0.006f};
+    Fingers around = kUnderBarrel;  // the left hand
+    float pump = 0.0f;              // metres it slides back after a shot
 };
 
 // by the name in weapons.xtbl

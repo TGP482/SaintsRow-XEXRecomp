@@ -42,6 +42,10 @@ constexpr uint32_t kFirstMelee = 0xAE;
 constexpr uint32_t kLastMelee = 0xB1;
 constexpr uint32_t kFirstReload = 0xA4;
 constexpr uint32_t kLastReload = 0xA8;
+constexpr uint32_t kFirstAttack = 0x76;  // with what is in his hand
+constexpr uint32_t kLastAttack = 0x7C;
+constexpr uint32_t kFirstThrow = 0xF2;
+constexpr uint32_t kLastThrow = 0xF7;
 // the held item, its gun and that one's type
 constexpr uint32_t kItemType = 8;  // 0 for bare hands
 constexpr uint32_t kItemGun = 0x10;
@@ -50,6 +54,7 @@ constexpr uint32_t kGunLoaded = 0x10;  // rounds
 constexpr uint32_t kGunReload = 0x1C;  // when it is done, -1 while not reloading
 constexpr uint32_t kTypeClass = 0x14;  // pistol, smg, rifle, shotgun, launcher
 constexpr uint32_t kTypeUse = 0x64;    // below 2 shoots, then thrown and melee
+constexpr uint32_t kThrows = 2;
 constexpr uint32_t kTypeRefire = 0x7A;  // u16 ms between shots
 
 constexpr float kInch = 0.0254f;
@@ -69,6 +74,15 @@ constexpr Place kSmgCarry = {{0.23f, -0.2f, 0.43f},
                               {{0.84f, 0.5f, 0.19f}, {-0.2f, 0.62f, -0.76f}, {-0.5f, 0.6f, 0.62f}}};
 constexpr Place kShortFire = {{0.15f, -0.12f, 0.42f},
                               {{-0.04f, 1, 0.05f}, {-1, -0.04f, -0.02f}, {-0.01f, -0.05f, 1}}};
+// held up to swing or throw, by the handle with its other end up
+constexpr Place kBatCarry = {{0.16f, -0.08f, 0.65f},
+                              {{0.82f, -0.48f, 0.3f}, {0.22f, 0.76f, 0.61f}, {-0.52f, -0.44f, 0.73f}}};
+constexpr Place kStickCarry = {{0.19f, -0.17f, 0.52f},
+                              {{0.92f, -0.35f, 0.2f}, {0.21f, 0.84f, 0.5f}, {-0.34f, -0.42f, 0.84f}}};
+constexpr Place kKnifeCarry = {{0.19f, -0.14f, 0.44f},
+                              {{0.97f, -0.12f, 0.21f}, {0.06f, 0.96f, 0.28f}, {-0.23f, -0.26f, 0.94f}}};
+constexpr Place kThrownCarry = {{0.18f, -0.1f, 0.42f},
+                              {{0.98f, -0.07f, 0.21f}, {0.03f, 0.98f, 0.2f}, {-0.22f, -0.19f, 0.96f}}};
 // from a seat a gun is closer, the arm that holds it isn't stretched out through the windscreen
 constexpr Vec kCarShort = {0.15f, -0.11f, 0.36f};
 constexpr Vec kCarLong = {0.13f, -0.17f, 0.34f};
@@ -92,6 +106,14 @@ constexpr Swing kLongRun = {{{0.18f, -0.27f, 0.38f},
                              {{0.8f, 0.32f, 0.5f}, {-0.25f, 0.95f, -0.21f}, {-0.54f, 0.05f, 0.84f}}},
                             {{0.13f, -0.23f, 0.4f},
                              {{0.76f, 0.34f, 0.56f}, {-0.19f, 0.93f, -0.31f}, {-0.63f, 0.13f, 0.77f}}}};
+constexpr Swing kBatRun = {{{0.23f, -0.02f, 0.53f},
+                            {{0.86f, -0.41f, 0.31f}, {0.28f, 0.88f, 0.38f}, {-0.43f, -0.24f, 0.87f}}},
+                           {{0.14f, -0.05f, 0.6f},
+                            {{0.81f, -0.44f, 0.38f}, {0.12f, 0.77f, 0.63f}, {-0.57f, -0.47f, 0.68f}}}};
+constexpr Swing kStickRun = {{{0.3f, -0.25f, 0.44f},
+                              {{0.94f, -0.28f, 0.17f}, {0.22f, 0.92f, 0.32f}, {-0.24f, -0.27f, 0.93f}}},
+                             {{0.23f, -0.1f, 0.5f},
+                              {{0.93f, -0.17f, 0.34f}, {-0.02f, 0.87f, 0.49f}, {-0.38f, -0.46f, 0.8f}}}};
 // what keeps a sprint loose: how far a hand swings out on its way, the lift of a step, how late the wrist turns and
 // how much one stride differs from the next. A long gun rolls and nods with the steps as well
 constexpr float kArc = 0.035f;    // metres
@@ -322,6 +344,9 @@ constexpr uint32_t kSmg = 1;  // it and pistols are the short ones
 constexpr uint32_t kRifle = 2;
 constexpr uint32_t kShotgun = 3;
 constexpr uint32_t kLauncher = 4;
+constexpr uint32_t kThrown = 5;
+constexpr uint32_t kKnife = 6;
+constexpr uint32_t kBat = 9;
 constexpr uint32_t kSlowFire = 1000;  // ms, a sniper rifle
 // He pumps with the sound, which is one with the shot's or the reload's. These are the seconds after a shot with the
 // pump shotgun, back at 1 s and shut at 1.15, others go by it
@@ -633,6 +658,8 @@ float g_handled = 0.0f;
 float g_let_go = 0.0f;
 float g_turning = 0.0f;  // 0 to 1, how fast an idle turns the gun
 bool g_launcher = false;
+uint32_t g_melee_hands = 0;
+bool g_hand_hangs = false;
 LeftHand g_left_hand;
 Share g_melee;
 Share g_work;  // a new rocket
@@ -676,11 +703,16 @@ bool Paused() { return int32_t(R32(SYM_PauseDepth)) > 0; }
 
 bool HandsBusy(uint32_t player) {
     uint32_t action = R32(player + kAction);
-    if (int32_t(action) < 0 || Firing(player) || InAir(player)) return false;
+    bool fires = Firing(player) && !g_melee_hands;
+    if (int32_t(action) < 0 || fires || InAir(player)) return false;
     if (action >= kFirstReload && action <= kLastReload) return false;  // has its own place
     if (Idles(action) || Melees(action)) return false;  // so do these
     return std::none_of(std::begin(kLegActions), std::end(kLegActions),
                         [&](const auto& legs) { return action >= legs[0] && action <= legs[1]; });
+}
+
+bool Attacks(uint32_t action) {
+    return (action >= kFirstAttack && action <= kLastAttack) || (action >= kFirstThrow && action <= kLastThrow);
 }
 
 bool Reloading(uint32_t gun) {
@@ -791,29 +823,35 @@ Place Restless(const Place& pose, float seconds) {
 }
 
 // where a melee has it, up to its end and then there
-Place Swing(const Blow (&blows)[kBlows], float seconds) {
+Place Struck(const Blow (&blows)[kBlows], float seconds) {
     const Blow* to = std::find_if(blows + 1, blows + kBlows - 1, [&](const Blow& b) { return seconds < b.at; });
     const Blow& from = to[-1];
     return Mix(from.pose, to->pose, Eased((seconds - from.at) / (to->at - from.at)));
 }
 
 // the right one
-Place SwungFist(float phase) {
+Place SwungFist(const Swing& fist, float phase) {
     float stride = 1 + kUneven * std::sin(phase * 3 / kStrides);
     float swing = phase + kDrive * std::cos(phase);
-    Place hand = Swung(kFist, swing - kLate);
-    hand.at = Mix(kFist.back.at, kFist.front.at, 0.5f + 0.46f * stride * std::sin(swing));
+    Place hand = Swung(fist, swing - kLate);
+    hand.at = Mix(fist.back.at, fist.front.at, 0.5f + 0.46f * stride * std::sin(swing));
     hand.at = hand.at + Vec{-kArc * std::cos(swing), -kLift * std::sin(2 * phase), 0};
     Turn(hand, TurnedBy(0, 0, kTwist * kDegree * std::cos(swing)));
     return hand;
 }
 
-Place SwungLongGun(float phase) {
-    Place gun = Swung(kLongRun, phase - kLate);
-    gun.at = Swung(kLongRun, phase).at + Vec{0, -kLongLift * std::sin(2 * phase), 0};
+Place SwungLong(const Swing& swing, float phase) {
+    Place gun = Swung(swing, phase - kLate);
+    gun.at = Swung(swing, phase).at + Vec{0, -kLongLift * std::sin(2 * phase), 0};
     Turn(gun, TurnedBy(kLongTurn * kDegree * std::sin(phase - kLate), kLongNod * kDegree * std::sin(2 * phase - kLate),
                        kLongRoll * kDegree * std::cos(phase)));
     return gun;
+}
+
+const Place& MeleeCarry(uint32_t kind) {
+    if (kind == kBat) return kBatCarry;
+    if (kind == kKnife) return kKnifeCarry;
+    return kind == kThrown ? kThrownCarry : kStickCarry;
 }
 
 // where the gun is as it follows its pose
@@ -925,7 +963,7 @@ Vec SwayEyes(uint32_t player) {
 }
 
 Place RunningHand(bool right) {
-    Place hand = SwungFist(right ? g_fists + kTurn / 2 : g_fists);
+    Place hand = SwungFist(kFist, right ? g_fists + kTurn / 2 : g_fists);
     if (!right) {
         for (Vec* v : {&hand.at, &hand.row[1], &hand.row[2]}) v->x = -v->x;
         hand.row[0] = Cross(hand.row[1], hand.row[2]);
@@ -965,6 +1003,10 @@ float GunGripped() { return g_held.at; }
 
 float GunReloads() { return g_reload.at; }
 
+uint32_t MeleeHands() { return g_melee_hands; }
+
+bool FreeHandHangs() { return g_hand_hangs; }
+
 float PumpedBack() { return g_pumped; }
 
 const Pump& GunPump() { return g_sights.pump; }
@@ -980,6 +1022,8 @@ Vec HandShift(bool right) {
 }
 
 const Fingers& LeftFingers() { return g_sights.around; }
+
+const Fingers& RightFingers() { return g_sights.grip; }
 
 float AimedFov(uint32_t player) {
     uint32_t held = R32(player + XDK_Human_HeldItem);
@@ -1036,15 +1080,24 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     g_bare = !item && (!held || !R32(held + kItemType));
     uint32_t type = item ? R32(item + kGunType) : 0;
     uint32_t kind = type ? R32(type + kTypeClass) : 0;
+    bool melee = type && R32(type + kTypeUse) >= kThrows;
+    const Place& melee_carry = MeleeCarry(kind);
+    bool bat = kind == kBat;
+    uint32_t hands = bat ? 2 : 1;
+    g_melee_hands = melee ? hands : 0;
+    g_hand_hangs = g_melee_hands == 1 && (!HandsBusy(player) || Attacks(R32(player + kAction)));
+    if (melee) kind = bat ? kRifle : 0;  // as heavy as one, or a pistol
     // a sprint and a jump take the shooting bits away
     static float lost = 0.0f;
     bool shoots = R32(player + XDK_Human_FootActions) & kGuns;
+    if (melee) shoots = R32(player + kState) == kStanding;  // it goes away to climb or swim
     bool running = R32(player + kGait) == kSprint || InAir(player);
     lost = shoots || running ? 0.0f : lost + seconds;
     bool reloading = type && Reloading(item);
     uint32_t action = R32(player + kAction);
     bool melees = type && Melees(action);
-    bool usable = shoots || reloading || melees || (lost < kLostSeconds && type && R32(type + kTypeUse) < 2);
+    bool held_on = lost < kLostSeconds && type && (melee || R32(type + kTypeUse) < kThrows);
+    bool usable = shoots || reloading || melees || held_on;
     bool ready = type && usable && kind < std::size(kKicks);
     bool small = kind <= kSmg;
     g_launcher = kind == kLauncher;
@@ -1102,8 +1155,8 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     was_raised = raised;
     g_since_shot += seconds;
     bool sightless = FineAiming() && g_sights.distance <= 0;
-    bool up = g_since_shot < kLinger || sightless;
-    bool snaps = g_since_shot < kSnapSeconds || sightless;
+    bool up = !melee && (g_since_shot < kLinger || sightless);
+    bool snaps = !melee && (g_since_shot < kSnapSeconds || sightless);
     bool busy = HandsBusy(player);
     g_held.Go(busy ? 0.0f : 1.0f, seconds, kHoldSeconds);
     float aims = FineAiming() && g_sights.distance > 0 && !busy && !melees ? 1.0f : 0.0f;
@@ -1115,10 +1168,16 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
 
     Place carry = kind == kSmg ? kSmgCarry : small ? kShortCarry : kLongCarry;
     Place pose = Mix(carry, small ? kShortFire : kLongFire, GunFiring());
-    pose = Mix(pose, small ? SwungFist(g_fists + kTurn / 2) : SwungLongGun(g_phase + kTurn / 2), GunSprint());
+    if (melee) pose = melee_carry;
+    const Swing& one_hand = melee ? kStickRun : kFist;
+    const Swing& both_hands = melee ? kBatRun : kLongRun;
+    Place runs = small ? SwungFist(one_hand, g_fists + kTurn / 2) : SwungLong(both_hands, g_phase + kTurn / 2);
+    pose = Mix(pose, runs, GunSprint());
+    // a bottle held low comes up as far, so the hand stays in view
+    if (R32(type + kTypeUse) == kThrows) pose.at = pose.at - pose.row[1] * g_sights.right.y;
     Vec off = Unturned(gun, grip - gun.at);
     static Action look;
-    bool looks = Idles(action) && !reloading && !up && doing.into >= 0;
+    bool looks = Idles(action) && !reloading && !up && !melee && doing.into >= 0;
     if (looks) {
         look = doing;
         look.other = action % 2;
@@ -1180,7 +1239,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     }
     pose = Restless(pose, seconds);
     static Place blow;
-    if (hits) blow = Swing(blows, doing.into);
+    if (hits) blow = Struck(blows, doing.into);
     pose = Mix(pose, blow, g_melee.at);
     if (drawn) weight = {pose};
     // the slide and the magazine need a steady gun

@@ -76,6 +76,10 @@ float GunGripped();
 // 0 to 1 in the pose of a reload
 float GunReloads();
 
+// how many hands are on what he swings or throws, 0 with a gun or nothing
+uint32_t MeleeHands();
+bool FreeHandHangs();  // the other one isn't doing anything
+
 // 0 to 1 with the pump back, of the gun in hand
 float PumpedBack();
 const Pump& GunPump();
@@ -92,8 +96,9 @@ float GunAimed();
 // brings a hand onto the gun, along the gun's right, up and forward
 Vec HandShift(bool right);
 
-// and closes the left one around it
+// and closes it around that
 const Fingers& LeftFingers();
+const Fingers& RightFingers();
 
 // horizontal degrees at 4:3 fine aim zooms to with what is in hand
 float AimedFov(uint32_t player);

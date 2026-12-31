@@ -24,6 +24,7 @@ struct HeldGun {
     Place from, to;
     bool left = false;    // the hand it is in
     float share = 0.0f;  // of the way the arms have gone along with it
+    Place eyes;           // the view it is held under
 };
 
 // writes all of the model's palette for a body at own. Its hands stay on what the game's animation has them on, the

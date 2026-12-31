@@ -470,7 +470,8 @@ void MoveCarGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& bod
     Vec grip = body.at + Turned(body, BoneAt(anims, in_left ? kLeftGrip : kGrip));
     Place held = HoldCarGun(human, to_eyes * gun, (to_eyes * Place{grip}).at, in_left);
     Place off_body = Inverse(body);
-    g_car_gun = {off_body * gun, off_body * LevelEyes() * held, in_left, std::min(CarGunUp() * 2, 1.0f)};
+    Place eyes = off_body * LevelEyes();
+    g_car_gun = {off_body * gun, eyes * held, in_left, std::min(CarGunUp() * 2, 1.0f), eyes};
     g_gun_moved = true;
 }
 

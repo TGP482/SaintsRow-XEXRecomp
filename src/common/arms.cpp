@@ -67,6 +67,7 @@ constexpr float kOnWheel = 0.9f;
 constexpr float kOnWheelEnds[] = {-0.1f, 1.3f};
 constexpr float kOverRim[] = {0.2f, 1.3f};  // radians the palm goes over the rim
 constexpr float kAslant = 0.4f;  // of the way across the rim his forearm goes, that his hand does too
+constexpr float kFrontElbow = -0.35f;  // of the way out to the side, for the hand under a barrel
 constexpr float kForearmTwists[] = {0.5f, 0.75f};  // of the hand's, halfway along it and at the sleeve
 constexpr uint32_t kPasses = 3;
 constexpr float kStretch[] = {1.7f, 1.95f};  // of an arm, as far as it steers and too far
@@ -738,6 +739,13 @@ Vec PoseUpright(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& ow
         Place chest = straight(kChest);
         Vec out = Unit(Turned(chest, {left ? -1.0f : 1.0f, -0.8f, 0}));
         Vec shoulder = Mix(reach[0].at, straight(arm[0]).at, share);
+        // his body turns after the view, an arm on the gun would swing under it
+        float holds = gun.share * (grips ? 1.0f : both);
+        Place level = gun.eyes * Place{kEyesOffNeck * -1.0f - Rest(anims, kNeck)};
+        shoulder = Mix(shoulder, (level * Place{Rest(anims, arm[0])}).at, holds);
+        // palm up under a barrel, an elbow out to the side wrings the forearm
+        float aside = grips ? 1.0f : kFrontElbow;
+        out = Unit(Mix(out, Turned(level, Unit({left ? -aside : aside, -0.8f, 0})), holds));
         Fingers around_rim{};
         if (steers > 0) {
             Vec forearm = Unit(Unturned(wheel.at, wheel.at.at - shoulder));
@@ -769,6 +777,14 @@ Vec PoseUpright(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& ow
         if (ahead > 0) ReachArm(reach, shoulder - missed * ahead, hand, held, out);
         // at a car door the game turns the sleeve against the hand
         TwistForearm(reach, share * (1 - on_gun));
+        if (holds > 0) {
+            // and the game's poses to each side roll it
+            Place squared[kArmBones];
+            std::copy(std::begin(reach), std::end(reach), squared);
+            SquareElbow(anims, arm, squared);
+            TwistForearm(squared, 1);
+            for (uint32_t i = 0; i < kArmBones; i++) reach[i] = Mix(reach[i], squared[i], holds);
+        }
         Curl(anims, arm, reach, around_rim, steers * (1 - on_gun));
         Curl(anims, arm, reach, grips ? kOnGrip : LeftFingers(), grips ? on_gun : on_gun * both);
         if (grips) {

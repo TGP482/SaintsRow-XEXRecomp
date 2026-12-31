@@ -8,6 +8,7 @@
 #include "common/gun_view.h"
 #include "common/sights.h"
 #include "common/steering_wheel.h"
+#include "common/swim.h"
 
 using namespace kernel;
 
@@ -94,6 +95,12 @@ constexpr float kElbowsUp = 0.1f;
 constexpr float kShoulderAlong = 0.8f;  // of how far a meal is off his face, more would show it
 constexpr float kArmTurns = 0.7f;  // of how far a meal is turned
 constexpr float kSlant = 0.44f;
+// Swimming, his hands are this much higher and further ahead than the game's, which stay under the view. Treading
+// water, then lying on his front with the neck that far ahead
+constexpr Vec kStrokes[] = {{0, 0.24f, 0.36f}, {0, 0.17f, 0.36f}};
+constexpr float kLies = 0.35f;
+constexpr Vec kStrokeFrom = {0, 0.05f, 0.26f};  // his shoulders
+constexpr float kStrokeTurns = 0.4f;  // of the way his hand stays turned as the game has it, the rest goes along
 // metres from the food, a left hand on it and one that isn't
 constexpr float kOnFood = 0.07f;
 constexpr float kOffFood = 0.2f;
@@ -639,6 +646,22 @@ void PoseArms(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& eyes
         if (melee || Consumes()) TwistForearm(reach, 1);
         else if (!right_one) TwistForearm(reach, handled);
         for (uint32_t i = 0; i < kArmBones; i++) bones[i] = Mix(bones[i], reach[i], from_below);
+    }
+    Vec stroke = Mix(kStrokes[0], kStrokes[1], std::clamp(Bone(anims, kNeck).at.z / kLies, 0.0f, 1.0f));
+    for (bool right_one : {false, true}) {
+        if (Swimming() <= 0) break;
+        const auto& arm = right_one ? kRight : kLeft;
+        auto& bones = right_one ? right : left;
+        Place reach[kArmBones];
+        for (uint32_t i = 0; i < kArmBones; i++) reach[i] = Bone(anims, arm[i]);
+        Vec shoulder = reach[0].at;
+        Vec out = Unit(reach[kElbow].at - shoulder);
+        Place hand = reach[kWrist];
+        hand.at = hand.at + stroke;
+        ReachArm(reach, shoulder + kStrokeFrom, hand, kStrokeTurns, out);
+        SquareElbow(anims, arm, reach);
+        TwistForearm(reach, 1);
+        for (uint32_t i = 0; i < kArmBones; i++) bones[i] = Mix(bones[i], reach[i], Swimming());
     }
     float reloads = GunReloads();
     JoinForearm(anims, kLeft, left);

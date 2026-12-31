@@ -25,6 +25,7 @@
 #include "common/place.h"
 #include "common/settings.h"
 #include "common/steering_wheel.h"
+#include "common/swim.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -114,6 +115,7 @@ constexpr uint32_t kReflected = 0x18;
 constexpr float kEyes[] = {1.6f, 1.05f};  // over the feet, standing then crouched
 constexpr float kCrouchSeconds = 0.25f;
 constexpr float kSteepest = 1.4835f;  // 85 degrees
+constexpr float kSteepestAfloat = 0.8727f;  // 50, further down his body comes into view without its head
 constexpr float kClimbSeconds = 0.15f;
 constexpr float kElsewhere = 0.3f;  // seconds
 constexpr float kClimbEyes = 0.15f;  // off the neck
@@ -317,7 +319,8 @@ bool PlaceFirstPerson(PPCContext& ctx, uint32_t camera, uint32_t player) {
     Vec sway = SwayEyes(player);
     Vec eyes = ReadVec(player + kPosition) + ReadVec(SYM_Camera + kTargetRight) * sway.x;
     eyes.y += EyeHeight(player) + sway.y;
-    WriteVec(camera, ClimbingEyes(ctx, player, eyes));
+    eyes = ClimbingEyes(ctx, player, eyes);
+    WriteVec(camera, FloatingEyes(player, eyes, BoneAt(Anims(ctx, player), kNeck)));
     return true;
 }
 
@@ -326,6 +329,9 @@ void StopTrailing() { WF(SYM_Camera + kPulledIn, GF(SYM_Camera + kReach)); }
 void SwapPitchLimits() {
     static float up = -kSteepest;
     static float down = kSteepest;
+    static bool own = true;  // those two are first person's, or the game's until the next call
+    if (own) down = std::lerp(kSteepest, kSteepestAfloat, ByHead() ? 0.0f : Swimming());
+    own = !own;
     float game_up = GF(SYM_Camera + kPitchUp);
     float game_down = GF(SYM_Camera + kPitchDown);
     WF(SYM_Camera + kPitchUp, std::exchange(up, game_up));
@@ -434,7 +440,8 @@ void MoveGun(PPCContext& ctx, uint8_t* base, uint32_t human, const Place& body) 
                      to_eyes * body * ReadPlace(chest + kBonePlace, chest),
                      OffReady(ctx, R32(human + kModel), anims), Doing(ctx, human, anims));
     g_gun = g_grip * SpunGun();
-    g_gun_moved = GunHeld() > 0 || GunSprint() > 0 || Length(g_gun.at - gun.at) > 0.001f;
+    g_gun_moved = GunHeld() > 0 || GunSprint() > 0 || Swimming() > 0;
+    g_gun_moved = g_gun_moved || Length(g_gun.at - gun.at) > 0.001f;
     g_game_gun = gun;
     if (MealHands().held > 0) g_prop = RightProp(ctx, base, human);
 }
@@ -531,7 +538,9 @@ PPC_FUNC(GUEST(Human_Render)) {
     g_gun_moved = false;
     g_pass = Pass::kHeadless;
     if (!sr::ByHead()) {
-        Place body = LevelEyes() * Inverse(EyesOnBody(Anims(ctx, human)));
+        uint32_t anims = Anims(ctx, human);
+        Place body = LevelEyes() * Inverse(EyesOnBody(anims));
+        if (Swimming() > 0) body = Mix(body, SwimmingBody(human, LevelEyes(), BoneAt(anims, kNeck)), Swimming());
         WritePlace(human + kPosition, human + kRows, body);
         MoveGun(ctx, base, human, body);
         g_pass = Pass::kArms;
@@ -544,7 +553,7 @@ PPC_FUNC(GUEST(Human_Render)) {
         // it stays in hand until it is down
         W32(human + XDK_Human_PoseFlags, pose_flags | kGunRaised);
         W32(human + kFades, flags & ~kGunHidden);
-    } else if (!sr::ByHead() && (sr::HandEmpty() || sr::Consumes())) {
+    } else if (!sr::ByHead() && (sr::HandEmpty() || sr::Consumes() || (Swims(human) && !sr::PutsAway()))) {
         W32(human + kFades, flags | kGunHidden);
     }
     uint32_t consumed = R32(human + kConsumed);

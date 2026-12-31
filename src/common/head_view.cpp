@@ -10,6 +10,7 @@
 #include "common/gun_view.h"
 #include "common/lean_out.h"
 #include "common/steering_wheel.h"
+#include "common/swim.h"
 #include "kernel/kernel.h"
 
 using namespace kernel;
@@ -434,7 +435,9 @@ void PlaceHeadView(PPCContext& frame) {
         left = std::max(left - seconds / kSettle, 0.0f);
         view = view * Mix(Place{}, off, Smooth(left));
     }
-    bool moved = kind != Body::kOnFeet || left > 0 || NeckCracks() > 0;
+    Vec dry = OverWater(player, view.at);
+    bool moved = kind != Body::kOnFeet || left > 0 || NeckCracks() > 0 || dry.y > view.at.y;
+    view.at = dry;
     if (moved) WritePlace(SYM_FrameCamera, SYM_FrameCamera + kFrameRows, view);
     g_view = view;
     g_shown = true;

@@ -12,6 +12,7 @@
 
 #include "common/fine_aim.h"
 #include "common/head_view.h"
+#include "common/swim.h"
 #include "kernel/kernel.h"
 
 using namespace kernel;
@@ -844,7 +845,7 @@ void Step(uint32_t player, float seconds) {
     Vec feet = ReadVec(player + kFeet);
     float speed = std::hypot(feet.x - last.x, feet.z - last.z) / seconds;
     last = feet;
-    if (speed > kFastest) speed = 0;
+    if (speed > kFastest || Swims(player)) speed = 0;
     // the steps die away after a stop and hold still in the air
     Ease(g_speed, speed, speed < g_speed ? 5.0f : 10.0f, seconds);
     // a sprint keeps its pose through a jump
@@ -1437,12 +1438,13 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     uint32_t type = item ? R32(item + kGunType) : 0;
     if (!type && Throws(R32(player + kAction))) type = last_type;  // the last one he had is on its way
     uint32_t kind = type ? R32(type + kTypeClass) : 0;
-    static float consuming = 0.0f;  // seconds
+    static float without = 0.0f;  // seconds
     bool consumes = Consumes(R32(player + kAction));
-    consuming = consumes ? consuming + seconds : 0.0f;
-    g_puts_away = consumes && type && consuming < kPutAwaySeconds;
+    bool hands_free = consumes || Swims(player);
+    without = hands_free ? without + seconds : 0.0f;
+    g_puts_away = hands_free && type && without < kPutAwaySeconds;
     g_consumes = consumes && !g_puts_away;
-    if (g_consumes) {
+    if (hands_free && !g_puts_away) {
         item = type = kind = 0;
         g_bare = true;
         g_sprint = {};
@@ -1576,7 +1578,7 @@ Place HoldGun(uint32_t player, const Place& gun, Vec grip, const Place& chest, c
     if (!reloading) Aim(aims, seconds);
     else if (g_reload.at > 0.99f) Aim(aims, kAimSeconds);
     g_firing.Go(up ? 1.0f : 0.0f, seconds, up ? kFireSeconds : kCarrySeconds);
-    lowered.Go(consumes ? 1.0f : 0.0f, seconds, consumes ? kPutAwaySeconds : kRaiseSeconds);
+    lowered.Go(hands_free ? 1.0f : 0.0f, seconds, hands_free ? kPutAwaySeconds : kRaiseSeconds);
 
     Place carry = kind == kSmg ? kSmgCarry : small ? kShortCarry : kLongCarry;
     Place pose = Mix(carry, small ? kShortFire : kLongFire, GunFiring());

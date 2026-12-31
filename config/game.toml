@@ -456,6 +456,7 @@ AimTargetHeight = 0x83B97F04  # float metres up a person the assist aims for, of
 CustomizeDistance = 0x827D9390  # float, the customize view's distance, half to one and a half times the item's
 CustomizeView = 0x8370D01C  # u8 pair, a shop or the character creator has the camera, then it eases back (82108FD8)
 CustomizeTurnLocked = 0x827B05AA  # u8, set while a customize view's player may not turn (822882C0)
+Object_Water = 0x7C  # off any object, u8 flags: 0x80 in water; +8 float the height of its surface (8226EB20)
 Player = 0x8309ABEC  # the local player, 0 outside a game
 RadialSlot = 0x8370DE98  # s32, the radial's picked sector, 0 to 7 (8229DFB0)
 RadialFood = 0x82FFE654  # u32, the radial's picked food item, 0 for a weapon, -1 for none
@@ -978,3 +979,7 @@ sha1 = "ed7ebfd0897b558c209a0971fbf007007a333194"
 0x83710070 = 0x835F4A80  # CityAskedCount
 0x8371007C = 0x835F4A8C  # CityVariant
 0x83710080 = 0x835F4A90  # CityYacht
+
+# objects lost 4 bytes before these
+[update.data]
+Object_Water = 0x78

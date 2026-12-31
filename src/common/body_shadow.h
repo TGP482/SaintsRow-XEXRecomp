@@ -11,4 +11,8 @@ void AddHeld(uint32_t entry);
 // render threads: what an entry draws is part of the arms and gun in view
 bool IsHeld(uint32_t object);
 
+// how much of its depth that keeps this frame, in front of anything it would go through
+float HeldDepth();
+bool HeldOnFoot();  // and not in a car
+
 }  // namespace sr

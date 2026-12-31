@@ -32,4 +32,7 @@ struct HeldGun {
 Vec PoseUpright(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& own, const Upright& upright,
                 const SteeringWheel& wheel, HeldGun& gun);
 
+// leaves only the arms on a gun in a car in the palette, or all but those. What goes shrinks into the shoulders
+void SplitArms(uint32_t anims, uint32_t palette, bool gun_in_left, bool arms);
+
 }  // namespace sr

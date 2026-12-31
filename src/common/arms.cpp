@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 #include "common/gun_view.h"
 #include "common/sights.h"
@@ -54,6 +55,7 @@ constexpr uint32_t kRigBones = 64;
 constexpr uint32_t kPelvis = 1;
 constexpr uint32_t kChest = 8;
 constexpr uint32_t kNeck = 12;
+constexpr uint32_t kCollars[] = {11, 13};
 // what stays straight on an upright body: back, shoulders, neck, jewellery, hood and the back and sides of a coat
 constexpr uint32_t kTorso[] = {2, 5, 8, 11, 12, 13, 47, 48, 49, 54, 57, 59, 62};
 constexpr float kShoulders = 0.12f;  // metres under the neck
@@ -778,6 +780,36 @@ Vec PoseUpright(PPCContext& ctx, uint32_t model, uint32_t anims, const Place& ow
     uint32_t palette = R32(model + kPalette);
     for (uint32_t i = 0; i < kRigBones; i++) WriteSkin(anims, palette, i, bones[i]);
     return bones[kNeck].at;
+}
+
+void SplitArms(uint32_t anims, uint32_t palette, bool gun_in_left, bool arms) {
+    auto joint = [&](uint32_t bone) {
+        uint32_t at = palette + bone * kBoneSize;
+        Place skin = ReadPlace(at + kBonePlace, at);
+        for (Vec& row : skin.row) row = Unit(row);
+        return skin.at + Turned(skin, Rest(anims, bone));
+    };
+    auto in = [](const uint32_t (&arm)[kArmBones], uint32_t bone) {
+        return std::find(std::begin(arm), std::end(arm), bone) != std::end(arm);
+    };
+    bool both = CarGunBothHands() > 0;
+    bool left_holds = gun_in_left || both;
+    bool right_holds = !gun_in_left || both;
+    Vec left = joint(kLeft[0]);
+    Vec right = joint(kRight[0]);
+    Vec middle = both ? joint(kNeck) : left_holds ? left : right;
+    bool split = !arms || both;  // a single arm keeps nothing of the other shoulder
+    for (uint32_t bone = 0; bone < kRigBones; bone++) {
+        bool on_left = in(kLeft, bone);
+        bool on_right = in(kRight, bone);
+        bool holds = (on_left && left_holds) || (on_right && right_holds);
+        if (holds == arms) continue;
+        Vec to = middle;
+        if (split && (on_left || bone == kCollars[0])) to = left;
+        if (split && (on_right || bone == kCollars[1])) to = right;
+        uint32_t at = palette + bone * kBoneSize;
+        WritePlace(at + kBonePlace, at, {to, {}});
+    }
 }
 
 }  // namespace sr

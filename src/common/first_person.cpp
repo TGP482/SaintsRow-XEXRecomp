@@ -126,7 +126,7 @@ constexpr uint32_t kFading = 6;  // of CameraFades
 bool g_on = false;
 
 // the frame's draws of the player, which may run on a job thread
-enum class Pass { kWhole, kUnseen, kArms, kHeadless };
+enum class Pass { kWhole, kUnseen, kArms, kHeadless, kCarGun };
 thread_local Pass g_pass = Pass::kWhole;
 
 // off the eyes, where the gun is held and where the game's pose has it
@@ -223,7 +223,7 @@ void HideHead(PPCContext& ctx, uint32_t human) {
     Vec neck = BoneAt(anims, kNeck);
     const Upright& upright = UprightBody();
     SteeringWheel wheel = WheelInHand();
-    if (g_pass == Pass::kHeadless && (upright.share > 0 || wheel.held > 0)) {
+    if (g_pass != Pass::kArms && (upright.share > 0 || wheel.held > 0)) {
         Place own = ReadPlace(human + kPosition, human + kRows);
         wheel.at = Inverse(own) * wheel.at;
         neck = PoseUpright(ctx, model, anims, own, upright, wheel, g_car_gun);
@@ -233,10 +233,11 @@ void HideHead(PPCContext& ctx, uint32_t human) {
         for (uint32_t i = 0; i < kBonePlace; i += 4) W32(at + i, 0);
         WriteVec(at + kBonePlace, neck);
     }
+    if (g_pass != Pass::kArms && g_gun_moved) SplitArms(anims, palette, g_car_gun.left, g_pass == Pass::kCarGun);
 }
 
 // the pass draws what only the player's own eyes see
-bool OwnView() { return g_pass == Pass::kArms || g_pass == Pass::kHeadless; }
+bool OwnView() { return g_pass != Pass::kWhole && g_pass != Pass::kUnseen; }
 
 // an entry just queued by the pass, 0 when the game left it out
 void MarkEntry(uint32_t entry) {
@@ -246,7 +247,7 @@ void MarkEntry(uint32_t entry) {
         sr::AddUnseen(entry);
     }
     if (OwnView()) W8(entry + kReflected, 0);
-    if (g_pass == Pass::kArms) sr::AddHeld(entry);
+    if (g_pass == Pass::kArms || g_pass == Pass::kCarGun) sr::AddHeld(entry);
 }
 
 // how much wider than the game's 60 degrees at 4:3 the frame sees
@@ -550,6 +551,14 @@ PPC_FUNC(GUEST(Human_Render)) {
     uint32_t pose_flags = R32(human + XDK_Human_PoseFlags);
     uint32_t flags = R32(human + kFades);
     if (sr::ByHead() && g_gun_moved) {
+        // his body without the arms on the gun, then those and the gun in front of the car
+        HeldGun gun = g_car_gun;
+        W32(human + kFades, flags | kGunHidden);
+        ctx.r[3] = human;
+        GUEST_ORIG(Human_Render)(ctx, base);
+        g_car_gun = gun;
+        W32(palette_at, 0);
+        g_pass = Pass::kCarGun;
         // it stays in hand until it is down
         W32(human + XDK_Human_PoseFlags, pose_flags | kGunRaised);
         W32(human + kFades, flags & ~kGunHidden);
@@ -612,7 +621,8 @@ PPC_FUNC(GUEST(Drawn_InView)) {
     if (OwnView()) ctx.r[3] = 1;
 }
 
-// r3 the place of what is about to draw. The arms and gun keep the game's field of view
+// r3 the place of what is about to draw. On foot the arms and gun keep the game's field of view, and nothing cuts into
+// them there or in a car
 PPC_FUNC(GUEST(World_Push)) {
     if (!sr::IsHeld(sr::ObjectAt(uint32_t(ctx.r[3])))) {
         GUEST_ORIG(World_Push)(ctx, base);
@@ -620,19 +630,20 @@ PPC_FUNC(GUEST(World_Push)) {
     }
     uint64_t place = ctx.r[3], rows = ctx.r[4], scale = ctx.r[5], unused = ctx.r[6];
     uint32_t to_clip = uint32_t(CallGuest(ctx, SYM_RenderState, {})) + kStateToClip;
-    float own[4][2];
-    float widened = Widened();
+    float own[4][3];
+    float widened = sr::HeldOnFoot() ? Widened() : 1.0f;
+    const float scales[3] = {widened, widened, sr::HeldDepth()};
     for (uint32_t i = 0; i < 4; i++) {
-        for (uint32_t axis = 0; axis < 2; axis++) {
+        for (uint32_t axis = 0; axis < 3; axis++) {
             uint32_t at = to_clip + i * 16 + axis * 4;
             own[i][axis] = GF(at);
-            WF(at, own[i][axis] * widened);
+            WF(at, own[i][axis] * scales[axis]);
         }
     }
     ctx.r[3] = place, ctx.r[4] = rows, ctx.r[5] = scale, ctx.r[6] = unused;
     GUEST_ORIG(World_Push)(ctx, base);
     for (uint32_t i = 0; i < 4; i++) {
-        for (uint32_t axis = 0; axis < 2; axis++) WF(to_clip + i * 16 + axis * 4, own[i][axis]);
+        for (uint32_t axis = 0; axis < 3; axis++) WF(to_clip + i * 16 + axis * 4, own[i][axis]);
     }
 }
 

@@ -3,9 +3,13 @@
 #include "common/body_shadow.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
+#include "common/gun_view.h"
+#include "common/head_view.h"
 #include "common/mesh_parts.h"
+#include "common/swim.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -53,6 +57,8 @@ constexpr uint32_t kReplace = 2;
 constexpr uint32_t kGreaterEqual = 6;
 constexpr uint32_t kAlways = 7;
 
+constexpr float kFlatten = 0.1f;  // all of it is as near as 11 cm then, no wall gets that close
+
 struct Queued {
     uint32_t drawn[32];
     uint32_t count = 0;
@@ -64,6 +70,8 @@ struct Queued {
 };
 Queued g_unseen;
 Queued g_held;
+float g_held_depth = 1.0f;
+bool g_on_foot = true;
 
 thread_local bool g_own_drawn = false;  // the light's loop is past the player's own volumes
 
@@ -106,6 +114,8 @@ namespace sr {
 void AddUnseen(uint32_t entry) { g_unseen.Add(entry); }
 void AddHeld(uint32_t entry) { g_held.Add(entry); }
 bool IsHeld(uint32_t object) { return g_held.Has(object); }
+float HeldDepth() { return g_held_depth; }
+bool HeldOnFoot() { return g_on_foot; }
 
 }  // namespace sr
 
@@ -113,6 +123,10 @@ bool IsHeld(uint32_t object) { return g_held.Has(object); }
 void FirstPersonFrame(PPCContext&, uint8_t*) {
     g_unseen.count = 0;
     g_held.count = 0;
+    g_on_foot = !sr::ByHead();
+    // his arms go into the water, and in a car they come off the wheel to shoot
+    float own = g_on_foot ? sr::Swimming() : 1 - std::min(sr::CarGunUp() * 2, 1.0f);
+    g_held_depth = std::lerp(kFlatten, 1.0f, own);
     sr::g_gun_pump.object = 0;
 }
 
